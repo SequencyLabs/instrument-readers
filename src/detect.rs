@@ -45,7 +45,8 @@ fn detect_by_magic(base_lower: &str, data: &[u8]) -> Option<VendorFormat> {
                     has_injection_acaml = true;
                 } else if entry.name.eq_ignore_ascii_case("injection.acmd")
                     || (entry.name.len() > 3
-                        && entry.name[entry.name.len() - 3..].eq_ignore_ascii_case(".ch"))
+                        && entry.name.as_bytes()[entry.name.len() - 3..]
+                            .eq_ignore_ascii_case(b".ch"))
                 {
                     has_dx_member = true;
                 }

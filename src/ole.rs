@@ -280,6 +280,12 @@ fn collect_fat_sectors(
     first_difat_sector: u32,
     num_difat_sectors: usize,
 ) -> Result<Vec<u32>> {
+    let max_sectors = data.len() / sector_size;
+    if num_fat_sectors > max_sectors {
+        return Err(InstrumentError::InvalidOle(
+            "FAT sector count exceeds file size",
+        ));
+    }
     let mut out = Vec::with_capacity(num_fat_sectors);
     for idx in 0..109 {
         if out.len() >= num_fat_sectors {
@@ -292,7 +298,6 @@ fn collect_fat_sectors(
         }
     }
 
-    let max_sectors = data.len() / sector_size;
     let per_difat = (sector_size / 4).saturating_sub(1);
     let mut difat = first_difat_sector;
     let mut seen = 0usize;

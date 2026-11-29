@@ -10,7 +10,15 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+
   crates-io:
+    needs: [test]
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -76,7 +84,7 @@ jobs:
           path: dist
 
   pypi:
-    needs: [wheels, sdist]
+    needs: [test, wheels, sdist]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

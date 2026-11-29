@@ -930,3 +930,14 @@ fn shimadzu_read_run_includes_parsed_method_and_all_peaks() {
     assert_eq!(run.method.column_temp_c, Some(30.0));
     assert_eq!(run.method.injection_volume_ul, Some(3.0));
 }
+
+#[test]
+fn ole_rejects_fat_sector_count_exceeding_file_size() {
+    let mut header = vec![0u8; 512];
+    header[0..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    header[30..32].copy_from_slice(&9u16.to_le_bytes());
+    header[32..34].copy_from_slice(&6u16.to_le_bytes());
+    header[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
+    let err = OleFile::parse(&header).unwrap_err();
+    assert!(matches!(err, InstrumentError::InvalidOle(_)));
+}

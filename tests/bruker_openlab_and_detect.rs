@@ -541,3 +541,12 @@ fn openlab_dx_decodes_chemstation_130_single_delta_and_181_double_delta() {
         vec![(0.0, 100.0), (0.5, 110.0), (1.0, 125.0)]
     );
 }
+
+#[test]
+fn detect_handles_non_ascii_zip_member_names_without_panicking() {
+    let zip = build_zip(&[("\u{1F9EA}.x", b"hello", false)]);
+    assert_eq!(
+        sequency_instruments::detect(Some("archive.zip"), &zip),
+        VendorFormat::Unknown
+    );
+}
