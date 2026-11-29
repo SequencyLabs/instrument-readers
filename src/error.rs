@@ -69,6 +69,10 @@ pub enum InstrumentError {
     #[error("invalid MestReNova data: {0}")]
     InvalidMnova(String),
 
+    /// A MestReNova `.mnova` file table stream at this byte does not inflate.
+    #[error("invalid MestReNova data: corrupt zlib stream at byte {0}")]
+    CorruptStream(usize),
+
     /// A ZIP container (`.dx` or `.rx`) is truncated, corrupt, or uses unsupported compression.
     #[error("invalid ZIP container: {0}")]
     InvalidZip(&'static str),

@@ -37,6 +37,7 @@ const FILETIME_UNIX_DIFF_SECS: i64 = 11_644_473_600;
 
 /// Run summary extracted directly from a Shimadzu `.lcd` compound file.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ShimadzuRun {
     /// UTC injection time as an ISO-8601 string, if recorded.
     pub injected: Option<String>,

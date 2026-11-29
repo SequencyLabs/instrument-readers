@@ -94,6 +94,30 @@ pub(crate) fn round_digits(val: f64, decimals: i32) -> f64 {
     (val * factor).round() / factor
 }
 
+/// `bytes` as 8-bit text, each byte the code point it numbers.
+pub(crate) fn latin_1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+/// Each UTF-16 code unit of `bytes`, read by `unit` (`u16::from_le_bytes` or `u16::from_be_bytes`), without a trailing
+/// odd byte.
+pub(crate) fn utf16_units(
+    bytes: &[u8],
+    unit: fn([u8; 2]) -> u16,
+) -> impl Iterator<Item = u16> + '_ {
+    bytes.as_chunks::<2>().0.iter().map(move |&p| unit(p))
+}
+
+/// `bytes` as UTF-16 read by `unit`, or `None` for an odd length or an unpaired surrogate.
+pub(crate) fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+    if !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    char::decode_utf16(utf16_units(bytes, unit))
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
 /// Decodes UTF-16LE bytes, stripping an optional BOM and trailing NUL characters.
 pub(crate) fn decode_utf16le(data: &[u8]) -> String {
     let body = data.strip_prefix(&[0xFF, 0xFE]).unwrap_or(data);
@@ -121,6 +145,16 @@ pub(crate) fn decode_text_auto(data: &[u8]) -> Cow<'_, str> {
     }
     let body = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
     String::from_utf8_lossy(body)
+}
+
+/// Whether Python's `str.isspace()` holds for `c`: Unicode's whitespace, and the four ASCII separators.
+pub(crate) fn is_py_space(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
+
+/// `text` without the whitespace Python's `str.strip()` removes.
+pub(crate) fn py_strip(text: &str) -> &str {
+    text.trim_matches(is_py_space)
 }
 
 /// Decodes an even-length ASCII hex slice into bytes.

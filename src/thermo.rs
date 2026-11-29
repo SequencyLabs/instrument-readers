@@ -31,6 +31,7 @@ const FILETIME_EPOCH_DIFF_SECS: i64 = 11_644_473_600;
 
 /// One sample row from a Thermo Finnigan `.raw` run or `.sld` sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ThermoRow {
     pub sample_name: String,
     pub sample_id: String,
@@ -41,6 +42,7 @@ pub struct ThermoRow {
 
 /// Parsed Thermo Finnigan `.raw` or `.sld` metadata header and sample rows.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ThermoFile {
     pub first: String,
     pub second: String,

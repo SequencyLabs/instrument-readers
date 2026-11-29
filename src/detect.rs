@@ -67,7 +67,7 @@ fn detect_by_magic(base_lower: &str, data: &[u8]) -> Option<VendorFormat> {
         return Some(VendorFormat::ThermoRaw);
     }
 
-    if data.starts_with(b"SignHdr\0") {
+    if data.starts_with(crate::chromeleon::SIGNAL_TAG) {
         return Some(VendorFormat::ChromeleonRaw);
     }
 

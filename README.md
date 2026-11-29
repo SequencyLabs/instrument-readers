@@ -17,7 +17,7 @@ The library extracts unified metadata, method settings, peak tables, and traces 
 - reads Waters MassLynx `.raw` LC-MS directories (`_HEADER.TXT`, `_extern.inf`, `_FUNC*.IDX`, and 2-, 4-, 6-, and 8-byte `_FUNC*.DAT` traces)
 - reads Newstyle (Qingbohua) NU3000 prep-HPLC XML datasets (`.Data`, `.FilterData`, `.icm` peaks, and `.sys` device metadata)
 
-`detect` identifies file formats from magic bytes and filenames. `Trace::downsample_lttb` and `Trace::downsample_minmax` reduce dense curves for plotting while preserving narrow peaks.
+`detect` identifies file formats from magic bytes and filenames. `minmax_bins` reduces a dense curve for plotting and keeps its narrow peaks.
 
 ## Rust usage
 
@@ -25,7 +25,7 @@ Add `sequency-instruments` to `Cargo.toml`:
 
 ```toml
 [dependencies]
-sequency-instruments = "0.1"
+sequency-instruments = "0.2"
 ```
 
 Read a single file with automatic format detection:
@@ -43,8 +43,8 @@ Read a multi-file bundle such as a Bruker NMR directory or an OpenLab result set
 ```rust
 let reading = sequency_instruments::bruker::read_dir(std::path::Path::new("10"))?;
 for trace in &reading.traces {
-    let preview = trace.downsample_minmax(400);
-    println!("{}: {} points", preview.label, preview.points.len());
+    let preview = sequency_instruments::minmax_bins(&trace.points, 400);
+    println!("{}: {} points", trace.label, preview.len());
 }
 ```
 
@@ -56,24 +56,21 @@ Install the prebuilt wheel from PyPI:
 pip install sequency-instruments
 ```
 
-Parse files from Python:
+Parse a Shimadzu run from Python:
 
 ```python
 from pathlib import Path
 import sequency_instruments as si
 
 data = Path("sample.lcd").read_bytes()
-print(si.detect(data, "sample.lcd"))
+run = si.shimadzu_read_run(data)
+print(run.sample_name, run.instrument, len(run.peaks))
 
-reading = si.read(data, "sample.lcd")
-print(reading.technique, reading.sample_name, len(reading.peaks))
-
-for trace in reading.traces:
-    preview = trace.downsample_minmax(400)
-    print(trace.label, len(preview.points))
+for trace in si.shimadzu_chromatograms(data):
+    print(trace.label, len(trace.points))
 ```
 
-Format-specific helpers are also exported for OLE2 containers (`ole_layout`, `ole_place`), Shimadzu `.lcd` and `.lcm` files (`shimadzu_read`, `shimadzu_read_run`, `shimadzu_read_lcm`, `shimadzu_properties`, `shimadzu_filetime`, `shimadzu_peak_table`, `shimadzu_deltas`, `shimadzu_trace`, `shimadzu_chromatograms`), Bruker NMR files (`bruker_parse_acqus`, `bruker_read_acqus`, `bruker_read_pdata`, `bruker_read_dir`), and OpenLab archives (`openlab_parse_acaml`, `openlab_read_acaml`, `openlab_read_dx`, `openlab_read_rx`, `openlab_parse_rx_peaks`).
+Format-specific helpers are also exported for OLE2 containers (`ole_layout`), Shimadzu `.lcd` and `.lcm` files (`shimadzu_read_run`, `shimadzu_read_lcm`, `shimadzu_deltas`, `shimadzu_chromatograms`), Bruker NMR files (`bruker_parse_acqus`, `bruker_read_pdata`, `bruker_read_dir`), and OpenLab archives (`openlab_parse_acaml`, `openlab_read_dx`, `openlab_parse_rx_peaks`). Version 0.2.0 removed the Python `detect`, `read` and `read_files`, the other single-format readers, `Trace.downsample_lttb`, `Trace.downsample_minmax` and `InstrumentReading.main_peak`, and the Rust `Trace::downsample_lttb`, `Trace::downsample_minmax` and `lttb`.
 
 ## Development
 

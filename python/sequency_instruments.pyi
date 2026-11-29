@@ -34,8 +34,7 @@ class Trace:
     x_unit: str
     y_unit: str
     points: list[tuple[float, float]]
-    def downsample_lttb(self, threshold: int) -> Trace: ...
-    def downsample_minmax(self, bins: int) -> Trace: ...
+    points_bytes: bytes
 
 class InstrumentReading:
     technique: str
@@ -46,7 +45,6 @@ class InstrumentReading:
     method: InstrumentMethod
     peaks: list[Peak]
     traces: list[Trace]
-    def main_peak(self) -> Peak | None: ...
 
 class ShimadzuRun:
     injected: str | None
@@ -95,30 +93,18 @@ class OpenLabInjection:
 
 class AcamlResultSet:
     injections: list[OpenLabInjection]
-    logins: list[str]
+    logins: set[str]
 
-def detect(data: bytes, filename: str | None = None) -> str: ...
-def read(data: bytes, filename: str | None = None) -> InstrumentReading: ...
-def read_files(files: Sequence[tuple[str, bytes]]) -> InstrumentReading: ...
 def ole_layout(data: bytes) -> OleLayout: ...
-def ole_place(extents: Sequence[tuple[int, int]], start: int, end: int) -> list[tuple[int, int]]: ...
-def shimadzu_read(data: bytes) -> InstrumentReading: ...
 def shimadzu_read_run(data: bytes) -> ShimadzuRun: ...
 def shimadzu_read_lcm(data: bytes) -> InstrumentReading: ...
-def shimadzu_properties(stream: bytes) -> dict[str, str]: ...
-def shimadzu_filetime(low: str | None = None, high: str | None = None) -> str | None: ...
-def shimadzu_peak_table(stream: bytes) -> list[Peak]: ...
-def shimadzu_deltas(sub_block: bytes) -> list[int]: ...
-def shimadzu_trace(stream: bytes) -> tuple[list[float], list[int]]: ...
+def shimadzu_deltas(sub_block: bytes) -> bytes: ...
 def shimadzu_chromatograms(data: bytes) -> list[Trace]: ...
 def bruker_parse_acqus(text: str) -> AcqusParams: ...
-def bruker_read_acqus(data: bytes) -> InstrumentReading: ...
 def bruker_read_pdata(procs: bytes, data_1r: bytes, acqus: bytes | None = None) -> InstrumentReading: ...
 def bruker_read_dir(exp_dir: str) -> InstrumentReading: ...
 def openlab_parse_acaml(acaml: bytes) -> AcamlResultSet: ...
-def openlab_read_acaml(acaml: bytes) -> InstrumentReading: ...
 def openlab_read_dx(dx: bytes) -> InstrumentReading: ...
-def openlab_read_rx(rx: bytes) -> InstrumentReading: ...
 def openlab_parse_rx_peaks(rx: bytes) -> list[Peak]: ...
 
 class AndiDataset:
@@ -132,21 +118,44 @@ class AndiDataset:
     peaks: list[Peak]
     traces: list[Trace]
 
+class ChromeleonInjection:
+    id: str
+    path: str
+    sequence: str
+    sample_name: str
+    injection_type: str
+    acquired_at: str | None
+    channels: list[str]
+    files: list[str]
+
+class ChromeleonSequence:
+    path: str
+    name: str
+    file: str
+    methods: list[str]
+
+class ChromeleonHeader:
+    host: str
+    instrument: str | None
+    technique: str | None
+    sequences: list[ChromeleonSequence]
+    injections: list[ChromeleonInjection]
+
 class OmnicHeader:
     title: str
     y_unit: str | None
     acquired_epoch_secs: int
 
 class OmnicSpectrum:
-    wavenumbers: list[float]
-    intensities: list[float]
+    wavenumbers: bytes
+    intensities: bytes
     title: str
     y_unit: str | None
     acquired_epoch_secs: int
 
 class UvTextTable:
-    wavelengths: list[float]
-    scans: list[list[float]]
+    wavelengths: bytes
+    scans: bytes
 
 class ThermoRow:
     sample_name: str
@@ -158,28 +167,24 @@ class ThermoRow:
 class ThermoFile:
     first: str
     second: str
-    logins: list[str]
+    logins: set[str]
     rows: list[ThermoRow]
     instrument: str | None
     scans: int
     minutes: tuple[float, float] | None
 
 class ThermoScans:
-    minutes: list[float]
-    tic: list[float]
-    offsets: list[int]
+    minutes: bytes
+    tic: bytes
+    offsets: bytes
     data_offset: int
-
-class ThermoTextSpans:
-    logins: list[tuple[int, int, int]]
-    strings: list[tuple[int, int]]
 
 THERMO_MAGIC: bytes
 THERMO_PEAK_RECORD_LEN: int
 
 class WatersUvChannel:
     wavelength: float
-    values: list[float]
+    values: bytes
 
 class WatersPolarityRun:
     polarity: str
@@ -187,10 +192,10 @@ class WatersPolarityRun:
     instrument: str | None
     inlet_method: str | None
     ms_method: str | None
-    rt: list[float]
-    mz: list[float]
-    intensity: list[float]
-    uv_rt: list[float] | None
+    rt: bytes
+    mz: bytes
+    intensity: bytes
+    uv_rt: bytes | None
     uv: list[WatersUvChannel]
 
 class MassHunterScan:
@@ -203,21 +208,35 @@ class MassHunterScan:
     calibration: list[float]
     flags: int | None
 
-class MnovaEmbedded:
-    name: str
-    entry: tuple[int, int]
-    start: int
-    end: int
-    path: tuple[int, int]
-    after: tuple[int, int]
-    text: bytes
+class MassHunterRun:
+    sample_name: str | None
+    sample_type: str | None
+    acquired: str | None
+    operator: str
+    instrument: str | None
+    polarity: str | None
+    scans: int
 
-class MnovaRow:
-    span: tuple[int, int]
-    label: str | None
-    key: str | None
-    formula: str | None
-    value: tuple[int, int]
+class MassHunterWorklistRow:
+    id: str | None
+    sample_name: str | None
+    data_file: str | None
+    sample_type: str | None
+    vial: str | None
+    method: str | None
+    acquired: str | None
+
+class MassHunterTraces:
+    polarity: str
+    rt: bytes
+    mz: bytes
+    intensity: bytes
+
+class MassHunterBinner:
+    def __init__(self, scans: Sequence[MassHunterScan], max_rows: int, bin_width: float, max_mz: float, chunk: int) -> None: ...
+    def wanted(self) -> tuple[int, int] | None: ...
+    def feed(self, chunk: bytes) -> None: ...
+    def finish(self) -> list[MassHunterTraces]: ...
 
 class MnovaSpectrum:
     dataset: str
@@ -239,19 +258,20 @@ class MnovaJ2kFrame:
 
 def andi_parse_cdf(data: bytes) -> AndiDataset: ...
 def chromeleon_signal_name(data: bytes) -> str | None: ...
-def chromeleon_decode_signal(data: bytes) -> tuple[list[float], list[float]]: ...
+def chromeleon_decode_signal(data: bytes) -> tuple[bytes, bytes]: ...
+def chromeleon_read_header(content: bytes) -> ChromeleonHeader: ...
+def chromeleon_logins(cmd: bytes) -> set[str]: ...
 def omnic_parse_header(data: bytes) -> OmnicHeader: ...
 def omnic_parse_spa(data: bytes) -> OmnicSpectrum: ...
 def uvtext_parse(data: bytes) -> UvTextTable: ...
 def thermo_parse_run(data: bytes) -> ThermoFile: ...
 def thermo_parse_sequence(data: bytes) -> ThermoFile: ...
-def thermo_text_spans(data: bytes, is_sequence: bool = False) -> ThermoTextSpans: ...
 def thermo_ms_header_offset(data: bytes) -> int | None: ...
 def thermo_ms_header_ranges(header_offset: int) -> tuple[tuple[int, int], tuple[int, int]]: ...
 def thermo_decode_scan_range(bounds: bytes, pointers: bytes) -> tuple[int, int, int]: ...
 def thermo_decode_scan_index(entries: bytes, data_offset: int) -> ThermoScans: ...
 def thermo_decode_peak_record(record: bytes) -> tuple[int, int]: ...
-def thermo_decode_peak_pairs(bytes: bytes) -> tuple[list[float], list[float]]: ...
+def thermo_decode_peak_pairs(bytes: bytes) -> tuple[bytes, bytes]: ...
 def waters_read_polarities(files: list[tuple[str, bytes]], bin_width: float = 0.1) -> dict[str, WatersPolarityRun]: ...
 def masshunter_profile_scans(
     msscan_bin: bytes,
@@ -260,14 +280,35 @@ def masshunter_profile_scans(
     masscal_bin: bytes | None = None,
     default_masscal_xml: bytes | None = None,
 ) -> list[MassHunterScan]: ...
-def masshunter_decode_spectrum(
-    segment: bytes,
-    num_points: int,
-    calibration: Sequence[float],
-    use_flags: int | None = None,
-) -> tuple[list[float], list[float]]: ...
-def mnova_embedded(content: bytes) -> list[MnovaEmbedded]: ...
-def mnova_rows(content: bytes) -> list[MnovaRow]: ...
-def mnova_measurements(content: bytes) -> list[tuple[int, int]]: ...
+def masshunter_read_run(
+    sample_info: bytes | None = None,
+    contents: bytes | None = None,
+    devices: bytes | None = None,
+    msts: bytes | None = None,
+    acq_method: bytes | None = None,
+) -> MassHunterRun: ...
+def masshunter_read_worklist(content: bytes) -> tuple[list[MassHunterWorklistRow], str]: ...
 def mnova_spectra(content: bytes) -> list[MnovaSpectrum]: ...
 def mnova_j2k_frames(content: bytes) -> list[MnovaJ2kFrame]: ...
+
+class WrittenRefused(ValueError): ...
+SYSTEM_LOGINS: list[str]
+WRITTEN_PARSED: str
+WRITTEN_REPORT: str
+WRITTEN_SIGNAL: str
+WRITTEN_REPORTS: str
+WRITTEN_TOO_TIGHT: str
+WRITTEN_UNCLASSIFIED: str
+WRITTEN_UNKNOWN_FILE: str
+WRITTEN_UNPLACED: str
+
+def written_formats() -> list[tuple[str, list[str], int]]: ...
+def written_format(paths: Sequence[tuple[str, bytes | None]]) -> str | None: ...
+def written_kinds(paths: list[str]) -> dict[str, str | None]: ...
+def written_names_pass(path: str, data: bytes) -> bool: ...
+def written_kept(path: str, data: bytes) -> list[tuple[int, int]]: ...
+def written_encodings(path: str, data: bytes) -> tuple[str, ...]: ...
+def written_place(path: str) -> tuple[str, int]: ...
+def written_values(format: str, path: str, data: bytes) -> list[tuple[bytes, bytes, bytes, int | None, bool]]: ...
+def written_unpack(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]: ...
+def written_pack(files: list[tuple[str, bytes]]) -> dict[str, bytes]: ...

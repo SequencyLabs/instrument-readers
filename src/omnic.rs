@@ -16,6 +16,7 @@ const OMNIC_EPOCH_UNIX_SECS: i64 = -2_209_075_200;
 
 /// Lightweight header metadata parsed from an OMNIC `.spa` file without decoding spectrum points.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct OmnicHeader {
     /// Spectrum title stored at offset 30.
     pub title: String,

@@ -143,6 +143,7 @@ impl fmt::Display for VendorFormat {
 
 /// One step in a chromatographic mobile-phase gradient program.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct GradientStep {
     /// Elapsed run time in minutes.
     pub time_min: f64,
@@ -154,6 +155,7 @@ pub struct GradientStep {
     pub d_pct: f64,
 }
 
+#[cfg_attr(feature = "python", pyo3::pymethods)]
 impl GradientStep {
     /// Implied mobile phase line A percentage (`100 - B - C - D`, clamped at zero).
     #[must_use]
@@ -164,6 +166,7 @@ impl GradientStep {
 
 /// Unified acquisition and processing method parameters across instrument techniques.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct InstrumentMethod {
     /// Method file name or identifier, if recorded.
     pub name: Option<String>,
@@ -195,6 +198,7 @@ pub struct InstrumentMethod {
 
 /// Integrated chromatographic peak from a vendor peak table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct Peak {
     /// Retention time at the peak apex in minutes.
     pub rt_min: Option<f64>,
@@ -219,32 +223,6 @@ pub struct Trace {
     pub y_unit: String,
     /// Ordered `(x, y)` coordinate pairs.
     pub points: Vec<(f64, f64)>,
-}
-
-impl Trace {
-    /// Downsamples `self.points` to at most `threshold` points using Largest-Triangle-Three-Buckets.
-    #[must_use]
-    pub fn downsample_lttb(&self, threshold: usize) -> Self {
-        Self {
-            label: self.label.clone(),
-            x_unit: self.x_unit.clone(),
-            y_unit: self.y_unit.clone(),
-            points: lttb(&self.points, threshold),
-        }
-    }
-
-    /// Downsamples `self.points` into `bins` horizontal buckets keeping each bucket's min and max.
-    ///
-    /// Preserves sharp chromatographic and NMR peaks across up to `2 * bins` output points.
-    #[must_use]
-    pub fn downsample_minmax(&self, bins: usize) -> Self {
-        Self {
-            label: self.label.clone(),
-            x_unit: self.x_unit.clone(),
-            y_unit: self.y_unit.clone(),
-            points: minmax_bins(&self.points, bins),
-        }
-    }
 }
 
 /// Unified reading parsed from an analytical instrument run.
@@ -281,68 +259,6 @@ impl InstrumentReading {
                 lhs.total_cmp(&rhs)
             })
     }
-}
-
-/// Downsamples `(x, y)` points to `threshold` points via Largest-Triangle-Three-Buckets (LTTB).
-#[must_use]
-pub fn lttb(points: &[(f64, f64)], threshold: usize) -> Vec<(f64, f64)> {
-    let n = points.len();
-    if threshold == 0 || n == 0 {
-        return Vec::new();
-    }
-    if threshold >= n {
-        return points.to_vec();
-    }
-    if threshold == 1 {
-        return vec![points[0]];
-    }
-    if threshold == 2 {
-        return vec![points[0], points[n - 1]];
-    }
-
-    let mut sampled = Vec::with_capacity(threshold);
-    sampled.push(points[0]);
-
-    let every = (n - 2) as f64 / (threshold - 2) as f64;
-    let mut a_idx = 0usize;
-
-    for i in 0..(threshold - 2) {
-        let avg_start = (((i + 1) as f64 * every).floor() as usize) + 1;
-        let avg_end = ((((i + 2) as f64 * every).floor() as usize) + 1).min(n);
-        let avg_slice = &points[avg_start.min(avg_end)..avg_end];
-
-        let (avg_x, avg_y) = if avg_slice.is_empty() {
-            points[n - 1]
-        } else {
-            let len = avg_slice.len() as f64;
-            let sum_x: f64 = avg_slice.iter().map(|p| p.0).sum();
-            let sum_y: f64 = avg_slice.iter().map(|p| p.1).sum();
-            (sum_x / len, sum_y / len)
-        };
-
-        let range_start = ((i as f64 * every).floor() as usize) + 1;
-        let range_end = ((((i + 1) as f64 * every).floor() as usize) + 1).min(n - 1);
-        let (ax, ay) = points[a_idx];
-
-        let mut best_idx = range_start;
-        let mut max_area = -1.0_f64;
-        for (offset, &(px, py)) in points[range_start..range_end.max(range_start + 1)]
-            .iter()
-            .enumerate()
-        {
-            let area = ((ax - avg_x) * (py - ay) - (ax - px) * (avg_y - ay)).abs();
-            if area > max_area {
-                max_area = area;
-                best_idx = range_start + offset;
-            }
-        }
-
-        sampled.push(points[best_idx]);
-        a_idx = best_idx;
-    }
-
-    sampled.push(points[n - 1]);
-    sampled
 }
 
 /// Downsamples `(x, y)` points into `bins` index buckets, emitting each bucket's min and max in index order.

@@ -1,0 +1,189 @@
+//! Patch archive members in their original slots so offsets and file lengths stay stable.
+use super::{Error, NO_SLOT, format_of, pattern, patterns::MFX_FILE, place};
+use crate::{deflate, mnova, zip_archive::ZipArchive};
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+pub const TOO_TIGHT: &str = "a masked file no longer fits its stream in a MestReNova document";
+pub fn is_mnova(path: &str, data: &[u8]) -> bool {
+    path.to_lowercase().ends_with(".mnova") && data.starts_with(b"Mestrelab Research S.L.")
+}
+pub fn kept(path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
+    if !is_mnova(path, data) {
+        return Ok(vec![]);
+    }
+    let mut kept = mnova::parse_measurements(data);
+    for e in mnova::parse_embedded(data)? {
+        let frame = e
+            .start
+            .checked_sub(8)
+            .ok_or_else(|| Error::Invalid(format!("no qCompress frame before byte {}", e.start)))?;
+        kept.push((frame, e.end));
+    }
+    Ok(kept)
+}
+pub type Files<'a> = Vec<(&'a str, &'a [u8])>;
+pub type Packed<'a> = Vec<(&'a str, Cow<'a, [u8]>)>;
+fn zip_pattern(files: &[(&str, &[u8])]) -> Option<&'static regex::Regex> {
+    let markers: Vec<_> = files
+        .iter()
+        .map(|&(path, data)| (path, Some(data)))
+        .collect();
+    format_of(&markers)?.zipped()
+}
+
+pub fn unpack(files: &[(&str, &[u8])]) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    let mut out = Vec::new();
+    let zipped = zip_pattern(files);
+    for &(path, data) in files {
+        let mut at = data.len();
+        if is_mnova(path, data) {
+            for entry in mnova::parse_embedded(data)? {
+                let key = format!("{path}!{at}/{}", entry.name);
+                at += entry.text.len();
+                out.push((key, entry.text));
+            }
+        }
+        if zipped.is_some_and(|r| r.is_match(&path.to_lowercase())) {
+            let archive = ZipArchive::parse(data)?;
+            for member in archive.members() {
+                let m = member?;
+                let key = format!("{path}!{at}/{}", m.name);
+                at += m.data.len();
+                out.push((key, m.data.into_owned()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn member<'a>(
+    files: &HashMap<&str, &'a [u8]>,
+    path: &str,
+    at: usize,
+    name: &str,
+) -> Result<&'a [u8], Error> {
+    let key = format!("{path}!{at}/{name}");
+    files
+        .get(key.as_str())
+        .copied()
+        .ok_or(Error::MissingMember(key))
+}
+
+fn rezip<'a>(
+    path: &str,
+    data: &'a [u8],
+    files: &HashMap<&str, &[u8]>,
+) -> Result<Cow<'a, [u8]>, Error> {
+    use sha1::Digest;
+    let archive = ZipArchive::parse(data)?;
+    let mut at = data.len();
+    let mut members = HashMap::new();
+    let mut old = HashMap::new();
+    let mut slots = Vec::new();
+    for item in archive.members() {
+        let m = item?;
+        let new = member(files, path, at, m.name)?;
+        members.insert(m.name, Cow::Borrowed(new));
+        old.insert(m.name, slots.len());
+        at += m.data.len();
+        slots.push(m);
+    }
+    let checksums: Vec<_> = members
+        .keys()
+        .filter_map(|&name| {
+            let sibling = name.strip_suffix(".chk")?;
+            let new = members.get(sibling)?;
+            (slots[*old.get(sibling)?].data != *new)
+                .then(|| (name, Cow::Owned(sha1::Sha1::digest(new).to_vec())))
+        })
+        .collect();
+    members.extend(checksums);
+    let mut result = Cow::Borrowed(data);
+    for m in &slots {
+        let new = &members[m.name];
+        if new != &slots[old[m.name]].data {
+            if m.descriptor {
+                return Err(Error::Refused(NO_SLOT));
+            }
+            let stored = match m.method {
+                0 if new.len() == m.slot.len() => Some(Cow::Borrowed(new.as_ref())),
+                8 => deflate::raw(new, m.slot.len()).map(Cow::Owned),
+                _ => None,
+            }
+            .ok_or(Error::Refused(NO_SLOT))?;
+            let out = result.to_mut();
+            out[m.slot.clone()].copy_from_slice(&stored);
+            let crc = crc32fast::hash(new).to_le_bytes();
+            for pos in [m.local_crc, m.central_crc] {
+                out[pos..pos + 4].copy_from_slice(&crc);
+            }
+        }
+    }
+    Ok(result)
+}
+
+pub fn pack<'a>(files: &[(&'a str, &'a [u8])]) -> Result<Packed<'a>, Error> {
+    use md5::Digest;
+    let mut originals = Vec::new();
+    for &(path, data) in files {
+        if place(path).0 == path {
+            originals.push((path, data));
+        }
+    }
+    let lookup: HashMap<_, _> = files.iter().copied().collect();
+    let zipped = zip_pattern(&originals);
+    let mut packed = Vec::with_capacity(originals.len());
+    for (path, data) in originals {
+        let mut out = Cow::Borrowed(data);
+        if is_mnova(path, data) {
+            let mut at = data.len();
+            for e in mnova::parse_embedded(data)? {
+                let new = member(&lookup, path, at, &e.name)?;
+                if new != e.text {
+                    let stored =
+                        deflate::zlib(new, e.end - e.start).ok_or(Error::Refused(TOO_TIGHT))?;
+                    out.to_mut()[e.start..e.end].copy_from_slice(&stored);
+                }
+                at += e.text.len();
+            }
+        }
+        if zipped.is_some_and(|r| r.is_match(&path.to_lowercase())) {
+            out = rezip(path, data, &lookup)?;
+        }
+        packed.push((path, out));
+    }
+    let indices: HashMap<_, _> = packed
+        .iter()
+        .enumerate()
+        .map(|(i, (p, _))| (*p, i))
+        .collect();
+    for index in 0..packed.len() {
+        let (path, data) = &packed[index];
+        if !path.to_lowercase().ends_with(".mfx") {
+            continue;
+        }
+        let prefix = path.rfind('/').map_or("", |p| &path[..=p]);
+        let mut patches = Vec::new();
+        for m in pattern!(regex::bytes::Regex, MFX_FILE).captures_iter(data) {
+            let (_, [_, name, _, _, _]) = m.extract();
+            let name = std::str::from_utf8(name).map_err(|e| Error::Invalid(e.to_string()))?;
+            if let Some(&i) =
+                indices.get(format!("{prefix}{}", crate::html::unescape(name)).as_str())
+                && let Some(hash) = m.get(4)
+            {
+                patches.push((
+                    hash.range(),
+                    md5::Md5::digest(&packed[i].1)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>(),
+                ));
+            }
+        }
+        for (range, hash) in patches {
+            packed[index].1.to_mut()[range].copy_from_slice(hash.as_bytes());
+        }
+    }
+    Ok(packed)
+}

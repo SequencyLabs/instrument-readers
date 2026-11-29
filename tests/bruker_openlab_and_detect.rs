@@ -11,7 +11,7 @@ use sequency_instruments::bruker::{
 };
 use sequency_instruments::openlab::{inspect_dx, inspect_rx, parse_acaml, parse_rx_peaks};
 use sequency_instruments::{
-    InstrumentError, Technique, Trace, VendorFormat, detect, lttb, minmax_bins, read, read_files,
+    InstrumentError, Technique, VendorFormat, detect, minmax_bins, read, read_files,
 };
 
 /// Builds an in-memory ZIP archive from `(name, data, deflate)` entries.
@@ -439,59 +439,25 @@ fn detect_identifies_formats_by_magic_bytes_and_filenames() {
 }
 
 #[test]
-fn downsampling_preserves_endpoints_and_sharp_peaks() {
-    let mut points = Vec::with_capacity(1000);
-    for i in 0..1000 {
-        let x = i as f64 * 0.01;
-        let y = match i {
-            350 => 950.0,
-            351 => -120.0,
-            720 => 420.0,
-            _ => (x * 0.5).sin(),
-        };
-        points.push((x, y));
-    }
-
-    let trace = Trace {
-        label: "Test".to_owned(),
-        x_unit: "min".to_owned(),
-        y_unit: "mAU".to_owned(),
-        points: points.clone(),
-    };
-
-    let lttb_trace = trace.downsample_lttb(64);
-    assert_eq!(lttb_trace.points.len(), 64);
-    assert_eq!(lttb_trace.points.first(), points.first());
-    assert_eq!(lttb_trace.points.last(), points.last());
-    let lttb_max = lttb_trace
-        .points
-        .iter()
-        .map(|p| p.1)
-        .fold(f64::NEG_INFINITY, f64::max);
-    assert_eq!(lttb_max, 950.0);
-
-    let env_trace = trace.downsample_minmax(50);
-    assert!(env_trace.points.len() <= 100);
-    let env_max = env_trace
-        .points
-        .iter()
-        .map(|p| p.1)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let env_min = env_trace
-        .points
-        .iter()
-        .map(|p| p.1)
-        .fold(f64::INFINITY, f64::min);
-    assert_eq!(env_max, 950.0);
-    assert_eq!(env_min, -120.0);
-    for pair in env_trace.points.windows(2) {
-        assert!(pair[0].0 <= pair[1].0);
-    }
-
-    assert!(lttb(&points, 0).is_empty());
-    assert_eq!(lttb(&points, 1), vec![points[0]]);
-    assert_eq!(lttb(&points, 2), vec![points[0], points[999]]);
-    assert_eq!(lttb(&points[..5], 10).len(), 5);
+fn min_max_bins_keep_sharp_peaks() {
+    let points: Vec<(f64, f64)> = (0..1000)
+        .map(|i| {
+            let x = f64::from(i) * 0.01;
+            let y = match i {
+                350 => 950.0,
+                351 => -120.0,
+                720 => 420.0,
+                _ => (x * 0.5).sin(),
+            };
+            (x, y)
+        })
+        .collect();
+    let binned = minmax_bins(&points, 50);
+    assert!(binned.len() <= 100);
+    let ys = binned.iter().map(|p| p.1);
+    assert_eq!(ys.clone().fold(f64::NEG_INFINITY, f64::max), 950.0);
+    assert_eq!(ys.fold(f64::INFINITY, f64::min), -120.0);
+    assert!(binned.windows(2).all(|pair| pair[0].0 <= pair[1].0));
     assert!(minmax_bins(&points, 0).is_empty());
     assert_eq!(minmax_bins(&points[..5], 10).len(), 5);
 }

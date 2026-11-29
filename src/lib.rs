@@ -9,7 +9,7 @@
 //! - Thermo Chromeleon 7 `SignHdr` `.raw` detector signal streams
 //! - Waters MassLynx `.raw` LC-MS directories (`_HEADER.TXT`, `_extern.inf`, `_FUNC*.IDX`/`.DAT`)
 //! - Newstyle (Qingbohua) NU3000 prep-HPLC XML datasets (`.Data`, `.FilterData`, `.icm`, `.sys`)
-//! - Automatic format detection by filename and magic bytes, plus LTTB and min-max bin downsampling.
+//! - Automatic format detection by filename and magic bytes, plus min-max bin downsampling.
 
 #![cfg_attr(not(test), deny(clippy::panic))]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
@@ -19,8 +19,10 @@ mod binary;
 pub mod bruker;
 pub mod chemstation;
 pub mod chromeleon;
+mod deflate;
 pub mod detect;
 pub mod error;
+mod html;
 pub mod masshunter;
 pub mod mnova;
 pub mod netcdf;
@@ -33,12 +35,13 @@ pub mod thermo;
 pub mod types;
 pub mod uvtext;
 pub mod waters;
+pub mod written;
 mod xml;
 pub mod zip_archive;
 
 pub use detect::{detect, read, read_files};
 pub use error::{InstrumentError, Result};
 pub use types::{
-    GradientStep, InstrumentMethod, InstrumentReading, Peak, Technique, Trace, VendorFormat, lttb,
+    GradientStep, InstrumentMethod, InstrumentReading, Peak, Technique, Trace, VendorFormat,
     minmax_bins,
 };

@@ -44,6 +44,7 @@ pub struct JcampParams {
 
 /// Acquisition parameters parsed from a Bruker `acqus` JCAMP-DX file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct AcqusParams {
     /// Acquisition timestamp (`YYYY-MM-DD HH:MM:SS +ZZZZ`).
     pub acquired_at: Option<String>,

@@ -1,5 +1,8 @@
 //! Agilent OpenLab CDS reader: `.acaml` XML metadata and zipped `.dx`/`.rx` container inspection.
 
+mod fields;
+pub use fields::*;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use roxmltree::Node;
@@ -17,6 +20,7 @@ const INJECTION_ACAML_PATH: &str = "Base/InjectionACAML";
 
 /// Metadata for one injection row inside an OpenLab `.acaml` result set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct OpenLabInjection {
     /// Injection identifier (`InjectionId`).
     pub id: Option<String>,
@@ -46,6 +50,7 @@ pub struct OpenLabInjection {
 
 /// Parsed OpenLab `.acaml` result set metadata and operator logins.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct AcamlResultSet {
     /// Injection metadata rows in document order.
     pub injections: Vec<OpenLabInjection>,

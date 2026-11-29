@@ -12,6 +12,11 @@ use crate::binary::{read_f32_be, read_f64_be, read_u16_be, read_u32_be};
 use crate::bruker::{self, AcqusParams};
 use crate::error::{InstrumentError, Result};
 
+mod records;
+mod rich;
+
+pub use records::{MnovaDocument, MnovaField, document, unplaced};
+
 const NULL_STR: u32 = 0xFFFF_FFFF;
 const ENTRY_META_LEN: usize = 39;
 const MAX_ZLIB_STREAM: usize = 8 << 20;
@@ -67,6 +72,7 @@ impl MnovaAxis {
 
 /// One framed 1D JPEG 2000 processed spectrum record extracted from a MestReNova document.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MnovaJ2kFrame {
     pub at: usize,
     pub position: Option<usize>,
@@ -82,6 +88,7 @@ pub struct MnovaJ2kFrame {
 
 /// One Bruker experiment embedded in a MestReNova document.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MnovaSpectrum {
     pub dataset: String,
     pub expno: String,
@@ -467,7 +474,7 @@ fn parse_entry(
                     )));
                 }
                 Err(InflateError::Corrupt) => {
-                    return Err(invalid(format!("corrupt zlib stream at byte {start}")));
+                    return Err(InstrumentError::CorruptStream(start));
                 }
             }
         };

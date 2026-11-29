@@ -1,5 +1,6 @@
 //! Pure-Rust reader for Agilent MassHunter `.d` LC-MS runs (`MSScan.bin`, `MSScan.xsd`,
-//! `MSTS.xml`, `MSMassCal.bin`, `DefaultMassCal.xml`, and `MSProfile.bin` RLE segments).
+//! `MSTS.xml`, `MSMassCal.bin`, `DefaultMassCal.xml`, and `MSProfile.bin` RLE segments), the XML files that
+//! describe a run, and worklists (`.wkl`).
 
 use std::collections::BTreeMap;
 
@@ -11,6 +12,12 @@ use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentMethod, InstrumentReading, Technique, Trace, VendorFormat};
 use crate::xml::{elements, parse_xml, trimmed_text};
 
+mod binner;
+mod run;
+
+pub use binner::{MassHunterBinner, MassHunterTraces};
+pub use run::{MassHunterRun, MassHunterWorklistRow, read_run, read_worklist};
+
 const MAX_SPECTRUM_BLOCKS: usize = 8;
 const MAX_RLE_POINTS: u32 = 0x00FF_FFFF;
 const PROFILE_FORMAT_ID: i64 = 1;
@@ -18,6 +25,7 @@ const RUN_LENGTH_MARKER: u32 = 0x90;
 
 /// One MS1 profile scan parsed from `MSScan.bin` with its 10-double mass calibration row.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MassHunterScan {
     /// Retention time in minutes.
     pub minutes: f64,
