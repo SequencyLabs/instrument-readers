@@ -48,4 +48,5 @@ unicode-casefold = "0.2"
 zlib-rs = { version = "0.6.8", default-features = false, features = ["rust-allocator"] }
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 serde_json = "1.0.154"

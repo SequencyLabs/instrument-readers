@@ -2,10 +2,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::io::Write;
+mod common;
 
-use flate2::Compression;
-use flate2::write::DeflateEncoder;
+use common::build_zip;
 use sequency_instruments::bruker::{
     ByteOrder, integral, multiplet_center, parse_acqus, parse_procs, read_1r, read_dir, read_pdata,
 };
@@ -13,72 +12,6 @@ use sequency_instruments::openlab::{inspect_dx, inspect_rx, parse_acaml, parse_r
 use sequency_instruments::{
     InstrumentError, Technique, VendorFormat, detect, minmax_bins, read, read_files,
 };
-
-/// Builds an in-memory ZIP archive from `(name, data, deflate)` entries.
-fn build_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-
-    for &(name, raw, deflate) in entries {
-        let lfh_offset = out.len() as u32;
-        let crc = crc32fast::hash(raw);
-        let (method, payload): (u16, Vec<u8>) = if deflate {
-            let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
-            enc.write_all(raw).unwrap();
-            (8, enc.finish().unwrap())
-        } else {
-            (0, raw.to_vec())
-        };
-
-        let name_bytes = name.as_bytes();
-        out.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&method.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(&payload);
-
-        central.extend_from_slice(&0x0201_4B50u32.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&method.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u32.to_le_bytes());
-        central.extend_from_slice(&lfh_offset.to_le_bytes());
-        central.extend_from_slice(name_bytes);
-    }
-
-    let cd_offset = out.len() as u32;
-    let cd_size = central.len() as u32;
-    out.extend_from_slice(&central);
-
-    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
-}
 
 fn build_acaml(rows: &[(&str, &str, &str, &str, &str)], login: &str) -> Vec<u8> {
     let mut meta = String::new();

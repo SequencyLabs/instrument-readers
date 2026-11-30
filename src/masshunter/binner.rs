@@ -45,10 +45,13 @@ pub struct MassHunterBinner {
     touched: Vec<usize>,
 }
 
+const MAX_COLUMNS: usize = 1_000_000;
+const MAX_GRID_CELLS: usize = 256 * 1024 * 1024;
+
 impl MassHunterBinner {
     /// A binner for `scans`, in the order `MSScan.bin` lists them, each segment after the one before. Each read asks
-    /// for at most `chunk` bytes, unless one scan's segment is longer. Fails on a bin width that is not positive, or
-    /// scans out of order.
+    /// for at most `chunk` bytes, unless one scan's segment is longer. Fails on non-finite or non-positive
+    /// `bin_width`, negative or non-finite `max_mz`, grid dimensions exceeding internal limits, or scans out of order.
     pub fn new(
         scans: Vec<MassHunterScan>,
         max_rows: usize,
@@ -56,7 +59,11 @@ impl MassHunterBinner {
         max_mz: f64,
         chunk: u64,
     ) -> Result<Self> {
-        if bin_width.is_nan() || bin_width <= 0.0 || !max_mz.is_finite() {
+        let ok = bin_width.is_finite()
+            && bin_width > 0.0
+            && max_mz >= 0.0
+            && max_mz / bin_width < MAX_COLUMNS as f64;
+        if !ok {
             return Err(invalid(format!(
                 "cannot bin up to m/z {max_mz} in bins of {bin_width}"
             )));
@@ -98,9 +105,13 @@ impl MassHunterBinner {
         for (grid, &n) in grids.iter_mut().zip(&counts) {
             grid.per_row = n.div_ceil(max_rows.max(1));
             let rows = n.div_ceil(grid.per_row);
+            let cells = rows
+                .checked_mul(columns)
+                .filter(|&c| c <= MAX_GRID_CELLS)
+                .ok_or_else(|| invalid("binner grid size exceeds limit"))?;
             grid.minutes = vec![0.0; rows];
             grid.counted = vec![0.0; rows];
-            grid.intensity = vec![0.0; rows * columns];
+            grid.intensity = vec![0.0; cells];
             grid.touched = vec![false; columns];
         }
         Ok(Self {
@@ -320,9 +331,12 @@ mod refusals {
             calibration: [0.0; 10],
             flags: None,
         };
-        for width in [0.0, -0.1, f64::NAN] {
+        for width in [0.0, -0.1, f64::NAN, f64::INFINITY] {
             assert!(MassHunterBinner::new(vec![scan(0)], 1, width, 4000.0, 64).is_err());
         }
+        assert!(MassHunterBinner::new(vec![scan(0)], 1, 0.1, -1.0, 64).is_err());
+        assert!(MassHunterBinner::new(vec![scan(0)], 1, 4.0e145, 8.7e207, 64).is_err());
+        assert!(MassHunterBinner::new(vec![scan(0)], 1, 1e-12, 4000.0, 64).is_err());
         assert!(MassHunterBinner::new(vec![scan(32), scan(0)], 1, 0.1, 4000.0, 64).is_err());
         assert!(MassHunterBinner::new(vec![scan(u64::MAX)], 1, 0.1, 4000.0, 64).is_err());
         assert!(MassHunterBinner::new(vec![scan(0), scan(32)], 1, 0.1, 4000.0, 64).is_ok());

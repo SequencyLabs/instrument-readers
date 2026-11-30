@@ -3,77 +3,13 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::io::Write as _;
+mod common;
 
+use common::{be32 as be, mnova_file_entry, mnova_row as row, qt};
 use sequency_instruments::{mnova, written};
 
-fn qt(text: &str) -> Vec<u8> {
-    qt_bytes(
-        &text
-            .encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .collect::<Vec<_>>(),
-    )
-}
-
-fn qt_bytes(data: &[u8]) -> Vec<u8> {
-    [&(data.len() as u32).to_be_bytes()[..], data].concat()
-}
-
-fn be(values: &[u32]) -> Vec<u8> {
-    values.iter().flat_map(|v| v.to_be_bytes()).collect()
-}
-
-/// An entry of a file table: its name, flags and dates, its text in qCompress's frame, the path it came from, and a
-/// null string.
 fn file(name: &str, text: &[u8]) -> Vec<u8> {
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(text).unwrap();
-    let stream = encoder.finish().unwrap();
-    [
-        qt(name),
-        be(&[0x1f, 0]),
-        b"\0%\x8bO\x03\x19\xde\x9c\xff".repeat(3),
-        vec![0; 4],
-        be(&[stream.len() as u32 + 4, text.len() as u32]),
-        stream,
-        qt(&format!("//nmr-pc/zhangsan/1/{name}")),
-        vec![0xff; 4],
-    ]
-    .concat()
-}
-
-/// A parameter row: its header and id, the acqus key it shows or else its formula, a tag, its value, the id's last
-/// byte, and its label. MestReNova 6 writes a shorter header, and an empty string where 14 writes a null one before
-/// a formula.
-fn row(label: &str, value: &str, key: &str, formula: &str, id: u32, version: u32) -> Vec<u8> {
-    let header = [&be(&[13, 5, 0])[..], &[1], &be(&[id, 1])].concat();
-    let header = if version == 14 {
-        [header, be(&[8, 0xffff_ffff, 0])].concat()
-    } else {
-        [header, be(&[0])].concat()
-    };
-    let none = if version == 14 {
-        vec![0xff; 4]
-    } else {
-        vec![0; 4]
-    };
-    let shows = if key.is_empty() {
-        let formula = if formula.is_empty() {
-            vec![0xff; 4]
-        } else {
-            qt(formula)
-        };
-        [none, formula].concat()
-    } else {
-        [qt("acqus"), qt(key)].concat()
-    };
-    let value = if value.is_empty() {
-        vec![0xff; 4]
-    } else {
-        qt(value)
-    };
-    [header, shows, vec![0xff], value, vec![id as u8], qt(label)].concat()
+    mnova_file_entry(name, text, &format!("//nmr-pc/zhangsan/1/{name}"))
 }
 
 /// The parameter table MestReNova's import writes, each row's label after it.
