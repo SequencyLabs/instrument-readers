@@ -503,6 +503,10 @@ mod tests {
         assert_eq!(made_at("2023\\02\\29\\000000000.raw"), None);
         assert_eq!(made_at("2024\\03\\22\\240000000.raw"), None);
         assert_eq!(made_at("2024\\03\\22\\18490783.raw"), None);
+        assert_eq!(
+            made_at("２０２４\\０３\\２２\\１８４９０７８３２.raw"),
+            None
+        );
     }
 
     #[test]

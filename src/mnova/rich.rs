@@ -237,4 +237,19 @@ mod tests {
             "a李\u{fffd}\u{fffd}悛±\u{fffd}"
         );
     }
+
+    /// The SHA-256 of every pair from a lead byte up, decoded by Python 3.15 and joined by newlines:
+    /// `"\n".join(bytes([a, b]).decode("gbk", "replace") for a in range(0x81, 0xFF) for b in range(256))`.
+    #[test]
+    fn every_pair_decodes_as_python_s_codec() {
+        let pairs: Vec<String> = (0x81..=0xFE_u8)
+            .flat_map(|a| (0..=0xFF_u8).map(move |b| gbk(&[a, b])))
+            .collect();
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(pairs.join("\n").as_bytes());
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "5ae4133a9d2d7410909c4e63b560c1a1e3c765fb8e4f7501dd76055db8eeb0e2"
+        );
+    }
 }
