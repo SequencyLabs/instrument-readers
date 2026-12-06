@@ -51,6 +51,11 @@ fn written_kinds(py: Python<'_>, paths: Vec<String>) -> PyResult<Bound<'_, PyDic
     paths.into_iter().zip(kinds).into_py_dict(py)
 }
 #[pyfunction]
+fn written_contents(py: Python<'_>, paths: Vec<String>) -> PyResult<Bound<'_, PyDict>> {
+    let contents = py.detach(|| w::contents(&paths.iter().map(String::as_str).collect::<Vec<_>>()));
+    paths.into_iter().zip(contents).into_py_dict(py)
+}
+#[pyfunction]
 fn written_names_pass(py: Python<'_>, path: &str, data: &[u8]) -> bool {
     py.detach(|| w::names_pass(path, data))
 }
@@ -224,6 +229,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("WRITTEN_PARSED", w::PARSED),
         ("WRITTEN_SIGNAL", w::SIGNAL),
         ("WRITTEN_REPORT", w::REPORT),
+        ("WRITTEN_TEXT", w::TEXT),
+        ("WRITTEN_BINARY", w::BINARY),
         ("WRITTEN_REPORTS", w::REPORTS),
         ("WRITTEN_UNCLASSIFIED", w::UNCLASSIFIED),
         ("WRITTEN_TOO_TIGHT", w::TOO_TIGHT),
@@ -235,6 +242,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(written_formats, m)?)?;
     m.add_function(wrap_pyfunction!(written_format, m)?)?;
     m.add_function(wrap_pyfunction!(written_kinds, m)?)?;
+    m.add_function(wrap_pyfunction!(written_contents, m)?)?;
     m.add_function(wrap_pyfunction!(written_names_pass, m)?)?;
     m.add_function(wrap_pyfunction!(written_kept, m)?)?;
     m.add_function(wrap_pyfunction!(written_encodings, m)?)?;
