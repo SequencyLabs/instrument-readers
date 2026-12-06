@@ -28,8 +28,8 @@ pub struct AndiDataset {
 
 /// Parses an ANDI Chromatography netCDF-3 `.cdf` buffer.
 #[pyfunction]
-pub fn andi_parse_cdf(data: &[u8]) -> PyResult<AndiDataset> {
-    let ds = py_result(andi::parse_cdf(data))?;
+pub fn andi_parse_cdf(py: Python<'_>, data: &[u8]) -> PyResult<AndiDataset> {
+    let ds = py_result(py.detach(|| andi::parse_cdf(data)))?;
     Ok(AndiDataset {
         sample_name: ds.sample_name,
         operator_name: ds.operator_name,
@@ -45,8 +45,8 @@ pub fn andi_parse_cdf(data: &[u8]) -> PyResult<AndiDataset> {
 
 /// Extracts the channel name from a Thermo Chromeleon `SignHdr` buffer.
 #[pyfunction]
-pub fn chromeleon_signal_name(data: &[u8]) -> Option<String> {
-    chromeleon::signal_name(data)
+pub fn chromeleon_signal_name(py: Python<'_>, data: &[u8]) -> Option<String> {
+    py.detach(|| chromeleon::signal_name(data))
 }
 
 /// Decodes a Thermo Chromeleon `SignHdr` `.raw` signal into `(minutes, values)` as little-endian `f64` bytes.
@@ -55,20 +55,23 @@ pub fn chromeleon_decode_signal<'py>(
     py: Python<'py>,
     data: &[u8],
 ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
-    let (minutes, values) = py_result(chromeleon::decode_signal(data))?;
+    let (minutes, values) = py_result(py.detach(|| chromeleon::decode_signal(data)))?;
     Ok((f64_bytes(py, &minutes)?, f64_bytes(py, &values)?))
 }
 
 /// Reads the sequences and injections of a Chromeleon `header.xml`.
 #[pyfunction]
-pub fn chromeleon_read_header(content: &[u8]) -> PyResult<chromeleon::ChromeleonHeader> {
-    py_result(chromeleon::read_header(content))
+pub fn chromeleon_read_header(
+    py: Python<'_>,
+    content: &[u8],
+) -> PyResult<chromeleon::ChromeleonHeader> {
+    py_result(py.detach(|| chromeleon::read_header(content)))
 }
 
 /// The logins a Chromeleon sequence file (`.cmd`) prints in the clear.
 #[pyfunction]
-pub fn chromeleon_logins(cmd: &[u8]) -> BTreeSet<String> {
-    chromeleon::logins(cmd)
+pub fn chromeleon_logins(py: Python<'_>, cmd: &[u8]) -> BTreeSet<String> {
+    py.detach(|| chromeleon::logins(cmd))
 }
 
 /// Parsed Thermo Nicolet OMNIC `.spa` spectrum, its arrays as little-endian `f64` bytes.
@@ -83,14 +86,14 @@ pub struct OmnicSpectrum {
 
 /// Parses only the header metadata of an OMNIC `.spa` spectrum buffer.
 #[pyfunction]
-pub fn omnic_parse_header(data: &[u8]) -> PyResult<omnic::OmnicHeader> {
-    py_result(omnic::parse_header(data))
+pub fn omnic_parse_header(py: Python<'_>, data: &[u8]) -> PyResult<omnic::OmnicHeader> {
+    py_result(py.detach(|| omnic::parse_header(data)))
 }
 
 /// Parses a Thermo Nicolet OMNIC `.spa` spectrum buffer.
 #[pyfunction]
 pub fn omnic_parse_spa(py: Python<'_>, data: &[u8]) -> PyResult<OmnicSpectrum> {
-    let s = py_result(omnic::parse_spa(data))?;
+    let s = py_result(py.detach(|| omnic::parse_spa(data)))?;
     Ok(OmnicSpectrum {
         wavenumbers: f64_bytes(py, &s.wavenumbers)?.unbind(),
         intensities: f64_bytes(py, &s.intensities)?.unbind(),
@@ -111,7 +114,7 @@ pub struct UvTextTable {
 /// Parses a plain-text UV-Vis export buffer.
 #[pyfunction]
 pub fn uvtext_parse(py: Python<'_>, data: &[u8]) -> PyResult<UvTextTable> {
-    let t = py_result(uvtext::parse_uvtext(data))?;
+    let t = py_result(py.detach(|| uvtext::parse_uvtext(data)))?;
     Ok(UvTextTable {
         wavelengths: f64_bytes(py, &t.wavelengths)?.unbind(),
         scans: f64_bytes(py, &t.scans.concat())?.unbind(),
@@ -128,28 +131,35 @@ pub struct ThermoScans {
 }
 
 #[pyfunction]
-pub fn thermo_parse_run(data: &[u8]) -> PyResult<thermo::ThermoFile> {
-    py_result(thermo::parse_run(data))
+pub fn thermo_parse_run(py: Python<'_>, data: &[u8]) -> PyResult<thermo::ThermoFile> {
+    py_result(py.detach(|| thermo::parse_run(data)))
 }
 
 #[pyfunction]
-pub fn thermo_parse_sequence(data: &[u8]) -> PyResult<thermo::ThermoFile> {
-    py_result(thermo::parse_sequence(data))
+pub fn thermo_parse_sequence(py: Python<'_>, data: &[u8]) -> PyResult<thermo::ThermoFile> {
+    py_result(py.detach(|| thermo::parse_sequence(data)))
 }
 
 #[pyfunction]
-pub fn thermo_ms_header_offset(data: &[u8]) -> PyResult<Option<u64>> {
-    py_result(thermo::ms_header_offset(data))
+pub fn thermo_ms_header_offset(py: Python<'_>, data: &[u8]) -> PyResult<Option<u64>> {
+    py_result(py.detach(|| thermo::ms_header_offset(data)))
 }
 
 #[pyfunction]
-pub fn thermo_ms_header_ranges(header_offset: u64) -> PyResult<((u64, usize), (u64, usize))> {
-    py_result(thermo::ms_header_ranges(header_offset))
+pub fn thermo_ms_header_ranges(
+    py: Python<'_>,
+    header_offset: u64,
+) -> PyResult<((u64, usize), (u64, usize))> {
+    py_result(py.detach(|| thermo::ms_header_ranges(header_offset)))
 }
 
 #[pyfunction]
-pub fn thermo_decode_scan_range(bounds: &[u8], pointers: &[u8]) -> PyResult<(u64, usize, u64)> {
-    py_result(thermo::decode_scan_range(bounds, pointers))
+pub fn thermo_decode_scan_range(
+    py: Python<'_>,
+    bounds: &[u8],
+    pointers: &[u8],
+) -> PyResult<(u64, usize, u64)> {
+    py_result(py.detach(|| thermo::decode_scan_range(bounds, pointers)))
 }
 
 #[pyfunction]
@@ -158,7 +168,7 @@ pub fn thermo_decode_scan_index(
     entries: &[u8],
     data_offset: u64,
 ) -> PyResult<ThermoScans> {
-    let s = py_result(thermo::decode_scan_index(entries, data_offset))?;
+    let s = py_result(py.detach(|| thermo::decode_scan_index(entries, data_offset)))?;
     Ok(ThermoScans {
         minutes: f64_bytes(py, &s.minutes)?.unbind(),
         tic: f64_bytes(py, &s.tic)?.unbind(),
@@ -168,8 +178,8 @@ pub fn thermo_decode_scan_index(
 }
 
 #[pyfunction]
-pub fn thermo_decode_peak_record(record: &[u8]) -> PyResult<(u32, u32)> {
-    py_result(thermo::decode_peak_record(record))
+pub fn thermo_decode_peak_record(py: Python<'_>, record: &[u8]) -> PyResult<(u32, u32)> {
+    py_result(py.detach(|| thermo::decode_peak_record(record)))
 }
 
 #[pyfunction]
@@ -177,7 +187,7 @@ pub fn thermo_decode_peak_pairs<'py>(
     py: Python<'py>,
     bytes: &[u8],
 ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
-    let (mz, intensity) = py_result(thermo::decode_peak_pairs(bytes))?;
+    let (mz, intensity) = py_result(py.detach(|| thermo::decode_peak_pairs(bytes)))?;
     Ok((f64_bytes(py, &mz)?, f64_bytes(py, &intensity)?))
 }
 
@@ -206,18 +216,24 @@ pub struct WatersPolarityRun {
 
 /// Parses every MS polarity and UV channel from a Waters MassLynx `.raw` file bundle.
 #[pyfunction]
-#[pyo3(signature = (files, bin_width=0.1))]
+#[pyo3(signature = (files, bin_width=0.1, apex_only=false))]
 pub fn waters_read_polarities(
     py: Python<'_>,
     files: &Bound<'_, PyAny>,
     bin_width: f64,
+    apex_only: bool,
 ) -> PyResult<BTreeMap<String, WatersPolarityRun>> {
-    let files: Vec<(String, Vec<u8>)> = files.extract()?;
+    let files: Vec<(String, pyo3::pybacked::PyBackedBytes)> = files.extract()?;
     let refs: Vec<(&str, &[u8])> = files
         .iter()
-        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .map(|(name, bytes)| (name.as_str(), bytes.as_ref()))
         .collect();
-    let parsed = py_result(waters::read_polarities(&refs, bin_width))?;
+    let reader = if apex_only {
+        waters::read_plot_spectra
+    } else {
+        waters::read_polarities
+    };
+    let parsed = py_result(py.detach(|| reader(&refs, bin_width)))?;
     let bytes = |values: &[f64]| f64_bytes(py, values).map(Bound::unbind);
     parsed
         .into_iter()

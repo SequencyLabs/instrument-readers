@@ -55,108 +55,14 @@ pub struct OleFile<'a> {
 impl<'a> OleFile<'a> {
     /// Parses an OLE2 compound file's header, DIFAT, FAT, MiniFAT, directory tree, and byte extents.
     pub fn parse(data: &'a [u8]) -> Result<Self> {
-        if data.len() < HEADER_LEN || data[..8] != OLE_MAGIC {
-            return Err(InstrumentError::InvalidOle("missing OLE2 header signature"));
-        }
-        if read_u16_le(data, 28) != Some(0xFFFE) {
-            return Err(InstrumentError::InvalidOle("invalid OLE2 byte-order mark"));
-        }
-
-        let sector_shift =
-            read_u16_le(data, 30).ok_or(InstrumentError::InvalidOle("short header"))?;
-        if sector_shift != 9 && sector_shift != 12 {
-            return Err(InstrumentError::InvalidOle("unsupported sector shift"));
-        }
-        let mini_shift =
-            read_u16_le(data, 32).ok_or(InstrumentError::InvalidOle("short header"))?;
-        if mini_shift != 6 {
-            return Err(InstrumentError::InvalidOle("unsupported mini-sector shift"));
-        }
-
-        let sector_size = 1usize << sector_shift;
-        let mini_size = 1usize << mini_shift;
-        if data.len() < sector_size {
-            return Err(InstrumentError::InvalidOle("file shorter than one sector"));
-        }
-
-        let num_fat_sectors = read_u32_le(data, 44).unwrap_or(0) as usize;
-        let first_dir_sector = read_u32_le(data, 48).unwrap_or(NO_STREAM);
-        let mini_cutoff = read_u32_le(data, 56).unwrap_or(4096) as usize;
-        let first_minifat_sector = read_u32_le(data, 60).unwrap_or(NO_STREAM);
-        let first_difat_sector = read_u32_le(data, 68).unwrap_or(NO_STREAM);
-        let num_difat_sectors = read_u32_le(data, 72).unwrap_or(0) as usize;
-
-        let fat_sector_ids = collect_fat_sectors(
-            data,
-            sector_size,
-            num_fat_sectors,
-            first_difat_sector,
-            num_difat_sectors,
-        )?;
-        let fat = read_u32_table(data, sector_size, &fat_sector_ids)?;
-        if fat.is_empty() {
-            return Err(InstrumentError::InvalidOle("empty FAT"));
-        }
-
-        let dir_sectors = follow_chain(&fat, first_dir_sector)?;
-        if dir_sectors.is_empty() {
-            return Err(InstrumentError::InvalidOle("empty directory chain"));
-        }
-        let entries = parse_directory(data, sector_size, sector_shift, &dir_sectors)?;
-        let root = entries
-            .first()
-            .filter(|e| e.entry_type == ENTRY_ROOT)
-            .ok_or(InstrumentError::InvalidOle("missing root directory entry"))?;
-
-        let (container_offsets, minifat_sectors, minifat) = if root.size > 0 {
-            let root_chain = follow_chain(&fat, root.start_sector)?;
-            let offsets = sector_offsets(data.len(), sector_size, &root_chain)?;
-            let mf_sectors = if first_minifat_sector < MAX_REG_SECTOR {
-                follow_chain(&fat, first_minifat_sector)?
-            } else {
-                Vec::new()
-            };
-            let mf = read_u32_table(data, sector_size, &mf_sectors)?;
-            (offsets, mf_sectors, mf)
-        } else {
-            (Vec::new(), Vec::new(), Vec::new())
-        };
-
-        let ctx = ExtentContext {
-            file_len: data.len(),
-            sector_size,
-            mini_size,
-            mini_cutoff,
-            fat: &fat,
-            minifat: &minifat,
-            container_offsets: &container_offsets,
-        };
-
-        let mut ordered_streams = Vec::new();
-        let mut visited = vec![false; entries.len()];
-        visited[0] = true;
-        walk_storage(
-            &entries,
-            root.child,
-            "",
-            &ctx,
-            &mut visited,
-            &mut ordered_streams,
-        )?;
-
-        let unallocated = compute_unallocated(
-            data.len(),
-            sector_size,
-            &fat,
-            &dir_sectors,
-            &minifat_sectors,
-            &ordered_streams,
-        )?;
-
-        let mut streams = BTreeMap::new();
-        for info in &ordered_streams {
-            streams.insert(info.name.clone(), info.clone());
-        }
+        let Layout {
+            streams: ordered_streams,
+            unallocated,
+        } = read_layout(&mut { data })?;
+        let streams = ordered_streams
+            .iter()
+            .map(|info| (info.name.clone(), info.clone()))
+            .collect();
 
         Ok(Self {
             data,
@@ -225,6 +131,198 @@ impl<'a> OleFile<'a> {
     }
 }
 
+/// Random access to the bytes of a compound file, held in memory or read by range from storage.
+pub trait ReadAt {
+    /// Bytes returned by one read.
+    type Bytes: AsRef<[u8]>;
+
+    /// Length of the whole file in bytes.
+    fn file_len(&self) -> usize;
+
+    /// Reads exactly `len` bytes starting at byte `start`, or fails.
+    fn read_at(&mut self, start: usize, len: usize) -> Result<Self::Bytes>;
+
+    /// Announces `(start, end)` extents the parser is about to read, so a remote reader can fetch
+    /// them in one batch. Does nothing by default.
+    fn prefetch(&mut self, _extents: &[(usize, usize)]) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> ReadAt for &'a [u8] {
+    type Bytes = &'a [u8];
+
+    fn file_len(&self) -> usize {
+        self.len()
+    }
+
+    fn read_at(&mut self, start: usize, len: usize) -> Result<&'a [u8]> {
+        let data: &'a [u8] = self;
+        start
+            .checked_add(len)
+            .and_then(|end| data.get(start..end))
+            .ok_or(InstrumentError::InvalidOle("short range read"))
+    }
+}
+
+/// Reads a stream's bytes from its file extents.
+pub fn read_stream<R: ReadAt>(src: &mut R, info: &OleStreamInfo) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(info.size);
+    for &(start, end) in &info.extents {
+        bytes.extend_from_slice(src.read_at(start, end - start)?.as_ref());
+    }
+    Ok(bytes)
+}
+
+/// Every stream of a compound file in directory-tree order, and the byte ranges nothing holds.
+pub(crate) struct Layout {
+    pub(crate) streams: Vec<OleStreamInfo>,
+    pub(crate) unallocated: Vec<(usize, usize)>,
+}
+
+/// Whole-sector reads from a [`ReadAt`] source.
+struct Sectors<'r, R> {
+    src: &'r mut R,
+    size: usize,
+}
+
+impl<R: ReadAt> Sectors<'_, R> {
+    fn offset(&self, sector: u32) -> Result<usize> {
+        sector_offset(self.src.file_len(), self.size, sector)
+    }
+
+    fn read(&mut self, sector: u32) -> Result<R::Bytes> {
+        let at = self.offset(sector)?;
+        self.src.read_at(at, self.size)
+    }
+
+    /// Prefetches the sectors that lie inside the file.
+    fn prefetch(&mut self, sectors: impl IntoIterator<Item = u32>) -> Result<()> {
+        let extents: Vec<_> = sectors
+            .into_iter()
+            .filter_map(|s| self.offset(s).ok())
+            .map(|at| (at, at + self.size))
+            .collect();
+        self.src.prefetch(&extents)
+    }
+}
+
+/// Reads the header and allocation tables, mapping each stream without reading its contents.
+pub(crate) fn read_layout<R: ReadAt>(src: &mut R) -> Result<Layout> {
+    let file_len = src.file_len();
+    if file_len < HEADER_LEN {
+        return Err(InstrumentError::InvalidOle("missing OLE2 header signature"));
+    }
+    let header = src.read_at(0, HEADER_LEN)?;
+    let header = header.as_ref();
+    if header[..8] != OLE_MAGIC {
+        return Err(InstrumentError::InvalidOle("missing OLE2 header signature"));
+    }
+    if read_u16_le(header, 28) != Some(0xFFFE) {
+        return Err(InstrumentError::InvalidOle("invalid OLE2 byte-order mark"));
+    }
+
+    let sector_shift =
+        read_u16_le(header, 30).ok_or(InstrumentError::InvalidOle("short header"))?;
+    if sector_shift != 9 && sector_shift != 12 {
+        return Err(InstrumentError::InvalidOle("unsupported sector shift"));
+    }
+    let mini_shift = read_u16_le(header, 32).ok_or(InstrumentError::InvalidOle("short header"))?;
+    if mini_shift != 6 {
+        return Err(InstrumentError::InvalidOle("unsupported mini-sector shift"));
+    }
+
+    let sector_size = 1usize << sector_shift;
+    let mini_size = 1usize << mini_shift;
+    if file_len < sector_size {
+        return Err(InstrumentError::InvalidOle("file shorter than one sector"));
+    }
+
+    let num_fat_sectors = read_u32_le(header, 44).unwrap_or(0) as usize;
+    let first_dir_sector = read_u32_le(header, 48).unwrap_or(NO_STREAM);
+    let mini_cutoff = read_u32_le(header, 56).unwrap_or(4096) as usize;
+    let first_minifat_sector = read_u32_le(header, 60).unwrap_or(NO_STREAM);
+    let first_difat_sector = read_u32_le(header, 68).unwrap_or(NO_STREAM);
+    let num_difat_sectors = read_u32_le(header, 72).unwrap_or(0) as usize;
+
+    let mut sectors = Sectors {
+        src,
+        size: sector_size,
+    };
+    let fat_sector_ids = collect_fat_sectors(
+        header,
+        &mut sectors,
+        num_fat_sectors,
+        first_difat_sector,
+        num_difat_sectors,
+    )?;
+    sectors.prefetch(
+        fat_sector_ids
+            .iter()
+            .copied()
+            .chain([first_dir_sector, first_minifat_sector]),
+    )?;
+    let fat = read_u32_table(&mut sectors, &fat_sector_ids)?;
+    if fat.is_empty() {
+        return Err(InstrumentError::InvalidOle("empty FAT"));
+    }
+
+    let dir_sectors = follow_chain(&fat, first_dir_sector)?;
+    if dir_sectors.is_empty() {
+        return Err(InstrumentError::InvalidOle("empty directory chain"));
+    }
+    sectors.prefetch(dir_sectors.iter().copied())?;
+    let entries = parse_directory(&mut sectors, sector_shift, &dir_sectors)?;
+    let root = entries
+        .first()
+        .filter(|e| e.entry_type == ENTRY_ROOT)
+        .ok_or(InstrumentError::InvalidOle("missing root directory entry"))?;
+
+    let (container_offsets, minifat_sectors, minifat) = if root.size > 0 {
+        let root_chain = follow_chain(&fat, root.start_sector)?;
+        let offsets = sector_offsets(file_len, sector_size, &root_chain)?;
+        let mf_sectors = if first_minifat_sector < MAX_REG_SECTOR {
+            follow_chain(&fat, first_minifat_sector)?
+        } else {
+            Vec::new()
+        };
+        sectors.prefetch(mf_sectors.iter().copied())?;
+        let mf = read_u32_table(&mut sectors, &mf_sectors)?;
+        (offsets, mf_sectors, mf)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
+
+    let ctx = ExtentContext {
+        file_len,
+        sector_size,
+        mini_size,
+        mini_cutoff,
+        fat: &fat,
+        minifat: &minifat,
+        container_offsets: &container_offsets,
+    };
+
+    let mut streams = Vec::new();
+    let mut visited = vec![false; entries.len()];
+    visited[0] = true;
+    walk_storage(&entries, root.child, "", &ctx, &mut visited, &mut streams)?;
+
+    let unallocated = compute_unallocated(
+        file_len,
+        sector_size,
+        &fat,
+        &dir_sectors,
+        &minifat_sectors,
+        &streams,
+    )?;
+
+    Ok(Layout {
+        streams,
+        unallocated,
+    })
+}
+
 /// Maps a `[start, end)` slice within a stream to its `(file_start, file_end)` byte runs.
 #[must_use]
 pub fn place(extents: &[(usize, usize)], start: usize, end: usize) -> Vec<(usize, usize)> {
@@ -273,14 +371,14 @@ fn sector_offsets(file_len: usize, sector_size: usize, sectors: &[u32]) -> Resul
         .collect()
 }
 
-fn collect_fat_sectors(
-    data: &[u8],
-    sector_size: usize,
+fn collect_fat_sectors<R: ReadAt>(
+    header: &[u8],
+    sectors: &mut Sectors<'_, R>,
     num_fat_sectors: usize,
     first_difat_sector: u32,
     num_difat_sectors: usize,
 ) -> Result<Vec<u32>> {
-    let max_sectors = data.len() / sector_size;
+    let max_sectors = sectors.src.file_len() / sectors.size;
     if num_fat_sectors > max_sectors {
         return Err(InstrumentError::InvalidOle(
             "FAT sector count exceeds file size",
@@ -291,14 +389,14 @@ fn collect_fat_sectors(
         if out.len() >= num_fat_sectors {
             break;
         }
-        if let Some(sec) = read_u32_le(data, 76 + idx * 4)
+        if let Some(sec) = read_u32_le(header, 76 + idx * 4)
             && sec < MAX_REG_SECTOR
         {
             out.push(sec);
         }
     }
 
-    let per_difat = (sector_size / 4).saturating_sub(1);
+    let per_difat = (sectors.size / 4).saturating_sub(1);
     let mut difat = first_difat_sector;
     let mut seen = 0usize;
 
@@ -306,33 +404,37 @@ fn collect_fat_sectors(
         if seen > max_sectors {
             return Err(InstrumentError::CorruptChain(difat));
         }
-        let base = sector_offset(data.len(), sector_size, difat)?;
+        let block = sectors.read(difat)?;
+        let block = block.as_ref();
         for i in 0..per_difat {
             if out.len() >= num_fat_sectors {
                 break;
             }
-            if let Some(sec) = read_u32_le(data, base + i * 4)
+            if let Some(sec) = read_u32_le(block, i * 4)
                 && sec < MAX_REG_SECTOR
             {
                 out.push(sec);
             }
         }
-        difat = read_u32_le(data, base + per_difat * 4).unwrap_or(NO_STREAM);
+        difat = read_u32_le(block, per_difat * 4).unwrap_or(NO_STREAM);
         seen += 1;
     }
 
     Ok(out)
 }
 
-fn read_u32_table(data: &[u8], sector_size: usize, sectors: &[u32]) -> Result<Vec<u32>> {
-    let entries_per_sector = sector_size / 4;
-    let mut table = Vec::with_capacity(sectors.len() * entries_per_sector);
-    for &sec in sectors {
-        let base = sector_offset(data.len(), sector_size, sec)?;
-        for i in 0..entries_per_sector {
-            let val = read_u32_le(data, base + i * 4).ok_or(InstrumentError::CorruptChain(sec))?;
-            table.push(val);
-        }
+fn read_u32_table<R: ReadAt>(sectors: &mut Sectors<'_, R>, ids: &[u32]) -> Result<Vec<u32>> {
+    let mut table = Vec::with_capacity(ids.len() * (sectors.size / 4));
+    for &sec in ids {
+        let block = sectors.read(sec)?;
+        table.extend(
+            block
+                .as_ref()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| u32::from_le_bytes(b)),
+        );
     }
     Ok(table)
 }
@@ -353,20 +455,17 @@ fn follow_chain(table: &[u32], start: u32) -> Result<Vec<u32>> {
     Ok(chain)
 }
 
-fn parse_directory(
-    data: &[u8],
-    sector_size: usize,
+fn parse_directory<R: ReadAt>(
+    sectors: &mut Sectors<'_, R>,
     sector_shift: u16,
     dir_sectors: &[u32],
 ) -> Result<Vec<DirEntry>> {
-    let per_sector = sector_size / DIR_ENTRY_LEN;
+    let per_sector = sectors.size / DIR_ENTRY_LEN;
     let mut entries = Vec::with_capacity(dir_sectors.len() * per_sector);
 
     for &sec in dir_sectors {
-        let base = sector_offset(data.len(), sector_size, sec)?;
-        for slot_idx in 0..per_sector {
-            let slot =
-                &data[base + slot_idx * DIR_ENTRY_LEN..base + (slot_idx + 1) * DIR_ENTRY_LEN];
+        let block = sectors.read(sec)?;
+        for slot in block.as_ref().as_chunks::<DIR_ENTRY_LEN>().0 {
             let raw_name_len = read_u16_le(slot, 64).unwrap_or(0) as usize;
             let name_bytes = raw_name_len.min(64);
             let name = decode_utf16le(&slot[..name_bytes]);

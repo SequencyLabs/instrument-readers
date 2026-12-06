@@ -11,7 +11,7 @@ use crate::binary::{
     read_u32_le, round_digits,
 };
 use crate::error::{InstrumentError, Result};
-use crate::ole::OleFile;
+use crate::ole::{self, OleFile, ReadAt};
 use crate::types::{
     GradientStep, InstrumentMethod, InstrumentReading, Peak, Technique, Trace, VendorFormat,
 };
@@ -428,46 +428,102 @@ pub fn chromatograms(data: &[u8]) -> Result<Vec<Trace>> {
 
 /// Extracts chromatogram traces from an already-parsed [`OleFile`].
 pub fn chromatograms_ole(ole: &OleFile<'_>) -> Result<Vec<Trace>> {
-    if let Some(pda) =
-        read_channel_trace(ole, MAX_PLOT_STREAM, MAX_PLOT_STATUS, 0, "Max absorbance")?
-    {
+    chromatogram_streams(ole.stream_names(), |name| Ok(ole.stream(name)))
+}
+
+/// Reads the allocation tables and chromatogram streams of an OLE2 file by byte range.
+///
+/// Before reading the first stream of the PDA trace or of the detector channels, it prefetches
+/// every stream of that trace family together with its status stream.
+pub fn chromatograms_ranged(src: &mut impl ReadAt) -> Result<Vec<Trace>> {
+    let streams = ole::read_layout(src)?.streams;
+    let mut prefetched = Vec::new();
+    chromatogram_streams(streams.iter().map(|s| s.name.as_str()), |name| {
+        let Some(stream) = streams.iter().rfind(|s| s.name == name) else {
+            return Ok(None);
+        };
+        let family = TraceFamily::of(name);
+        if !prefetched.contains(&family) {
+            let extents: Vec<_> = streams
+                .iter()
+                .filter(|s| TraceFamily::of(&s.name) == family)
+                .flat_map(|s| s.extents.iter().copied())
+                .collect();
+            src.prefetch(&extents)?;
+            prefetched.push(family);
+        }
+        Ok(Some(Cow::Owned(ole::read_stream(src, stream)?)))
+    })
+}
+
+/// The streams one chromatogram source reads: the PDA's Max Plot or the detector channels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TraceFamily {
+    Pda,
+    Channels,
+    Other,
+}
+
+impl TraceFamily {
+    fn of(name: &str) -> Self {
+        if name == MAX_PLOT_STREAM || name == MAX_PLOT_STATUS {
+            Self::Pda
+        } else if name == CHANNEL_STATUS || channel_number(name).is_some() {
+            Self::Channels
+        } else {
+            Self::Other
+        }
+    }
+}
+
+fn channel_number(name: &str) -> Option<usize> {
+    let suffix = name.strip_prefix(CHANNEL_PREFIX)?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse::<usize>().ok().filter(|&n| n > 0)
+}
+
+fn chromatogram_streams<'a>(
+    names: impl Iterator<Item = &'a str>,
+    mut stream: impl FnMut(&str) -> Result<Option<Cow<'a, [u8]>>>,
+) -> Result<Vec<Trace>> {
+    if let Some(pda) = read_channel_trace(
+        &mut stream,
+        MAX_PLOT_STREAM,
+        MAX_PLOT_STATUS,
+        0,
+        "Max absorbance",
+    )? {
         return Ok(vec![pda]);
     }
 
-    let mut channels: Vec<(usize, String)> = ole
-        .stream_names()
-        .filter_map(|name| {
-            let suffix = name.strip_prefix(CHANNEL_PREFIX)?;
-            if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let num: usize = suffix.parse().ok()?;
-            (num > 0).then(|| (num, name.to_owned()))
-        })
+    let mut channels: Vec<_> = names
+        .filter_map(|name| Some((channel_number(name)?, name)))
         .collect();
     channels.sort_by_key(|(n, _)| *n);
 
     let mut traces = Vec::new();
     for (n, stream_name) in channels {
         let label = format!("Ch{n}");
-        if let Some(trace) = read_channel_trace(ole, &stream_name, CHANNEL_STATUS, n - 1, &label)? {
+        if let Some(trace) =
+            read_channel_trace(&mut stream, stream_name, CHANNEL_STATUS, n - 1, &label)?
+        {
             traces.push(trace);
         }
     }
     Ok(traces)
 }
 
-fn read_channel_trace(
-    ole: &OleFile<'_>,
+fn read_channel_trace<'a>(
+    mut stream: impl FnMut(&str) -> Result<Option<Cow<'a, [u8]>>>,
     stream_name: &str,
     status_name: &str,
     status_index: usize,
     base_label: &str,
 ) -> Result<Option<Trace>> {
-    if ole.stream_size(stream_name).unwrap_or(0) <= TRACE_HEADER_LEN {
-        return Ok(None);
-    }
-    let Some(raw_stream) = ole.stream(stream_name) else {
+    let Some(raw_stream) = stream(stream_name)?.filter(|bytes| bytes.len() > TRACE_HEADER_LEN)
+    else {
         return Ok(None);
     };
     let (minutes, raw_values) = parse_trace(&raw_stream)?;
@@ -475,8 +531,7 @@ fn read_channel_trace(
         return Ok(None);
     }
 
-    let (scale, unit) = ole
-        .stream(status_name)
+    let (scale, unit) = stream(status_name)?
         .and_then(|status| parse_status_record(&status, status_index))
         .unwrap_or((1.0, String::new()));
 

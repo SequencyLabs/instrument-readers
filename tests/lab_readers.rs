@@ -545,3 +545,61 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
         waters::WatersFunctionStatus::Incomplete
     );
 }
+
+/// Sums rows `apex - 4..=apex + 4` of a row-major matrix one row at a time, as NumPy sums a window.
+fn window_sum(matrix: &[f64], ncols: usize, apex: usize) -> Vec<f64> {
+    let rows: Vec<&[f64]> = matrix.chunks_exact(ncols).collect();
+    let mut out = vec![0.0; ncols];
+    for row in &rows[apex.saturating_sub(4)..rows.len().min(apex + 5)] {
+        for (sum, y) in out.iter_mut().zip(*row) {
+            *sum += y;
+        }
+    }
+    out
+}
+
+/// The UV peaks at scan 9; without UV the last scan has the largest TIC.
+#[test]
+fn waters_plot_spectra_sum_the_apex_window_of_the_full_matrix() {
+    let header = b"$$ Version: 01.00\r\n$$ Acquired Name: 20261126-APEX\r\n";
+    let encode_dat6_key = |key: u32| -> u32 { (key << 9) | (23 << 4) };
+    let mut functns = vec![0u8; 416 * 2];
+    functns[416] = 12;
+    let extern_inf = b"Function 1\r\nPolarity\t\tES+\r\n";
+
+    let (mut ms_dat, mut ms_idx, mut uv_dat, mut uv_idx) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for scan in 0..16u32 {
+        let time = 0.1 * scan as f32;
+        ms_idx.extend_from_slice(&build_waters_idx_record(ms_dat.len() as u32, 3, time));
+        for (k, mz) in [100 + scan % 3, 150, 200 + scan].into_iter().enumerate() {
+            ms_dat.extend_from_slice(&((scan as i16 + 1) * (k as i16 + 1)).to_le_bytes());
+            ms_dat.extend_from_slice(&encode_dat6_key(mz).to_le_bytes());
+        }
+        uv_idx.extend_from_slice(&build_waters_idx_record(uv_dat.len() as u32, 1, time));
+        uv_dat.extend_from_slice(&(100 - (scan as i16 - 9).abs() * 10).to_le_bytes());
+        uv_dat.extend_from_slice(&encode_dat6_key(254).to_le_bytes());
+    }
+    let with_uv: &[(&str, &[u8])] = &[
+        ("run.raw/_HEADER.TXT", header),
+        ("run.raw/_extern.inf", extern_inf),
+        ("run.raw/_FUNCTNS.INF", &functns),
+        ("run.raw/_FUNC001.DAT", &ms_dat),
+        ("run.raw/_FUNC001.IDX", &ms_idx),
+        ("run.raw/_FUNC002.DAT", &uv_dat),
+        ("run.raw/_FUNC002.IDX", &uv_idx),
+    ];
+    let without_uv = &[with_uv[0], with_uv[1], with_uv[3], with_uv[4]];
+
+    for (files, apex) in [(with_uv, 9), (&without_uv[..], 15)] {
+        let full = &waters::read_polarities(files, 0.5).unwrap()["+"];
+        let plot = &waters::read_plot_spectra(files, 0.5).unwrap()["+"];
+        assert_eq!(plot.mz, full.mz);
+        assert_eq!(plot.rt, vec![full.rt[apex]]);
+        assert_eq!(
+            plot.intensity,
+            window_sum(&full.intensity, full.mz.len(), apex)
+        );
+        assert_eq!(plot.uv, full.uv);
+    }
+}

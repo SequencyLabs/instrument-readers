@@ -27,6 +27,7 @@ pub mod masshunter;
 pub mod mnova;
 pub mod netcdf;
 pub mod newstyle;
+mod numpy;
 pub mod ole;
 pub mod omnic;
 pub mod openlab;

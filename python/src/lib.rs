@@ -9,6 +9,7 @@ use std::path::Path;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::PyBytes;
 use sequency_instruments::{
     GradientStep, InstrumentMethod, InstrumentReading as RustInstrumentReading, Peak,
@@ -39,21 +40,33 @@ pub(crate) fn py_error(err: &sequency_instruments::InstrumentError) -> PyErr {
 }
 
 /// `values` as one `bytes` of their little-endian encodings, which `np.frombuffer` reads without boxing a number.
-pub(crate) fn packed<'py, T: Copy, const N: usize>(
+pub(crate) fn packed<'py, T: Copy + Sync, const N: usize>(
     py: Python<'py>,
     values: &[T],
     encode: fn(T) -> [u8; N],
 ) -> PyResult<Bound<'py, PyBytes>> {
     PyBytes::new_with(py, values.len() * N, |buf| {
-        for (chunk, &value) in buf.as_chunks_mut::<N>().0.iter_mut().zip(values) {
-            *chunk = encode(value);
-        }
+        py.detach(|| {
+            for (chunk, &value) in buf.as_chunks_mut::<N>().0.iter_mut().zip(values) {
+                *chunk = encode(value);
+            }
+        });
         Ok(())
     })
 }
 
 pub(crate) fn f64_bytes<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyBytes>> {
     packed(py, values, f64::to_le_bytes)
+}
+
+/// `(x, y)` points as little-endian `f64` pairs.
+fn point_bytes<'py>(py: Python<'py>, points: &[(f64, f64)]) -> PyResult<Bound<'py, PyBytes>> {
+    packed(py, points, |(x, y)| {
+        let mut pair = [0; 16];
+        pair[..8].copy_from_slice(&x.to_le_bytes());
+        pair[8..].copy_from_slice(&y.to_le_bytes());
+        pair
+    })
 }
 
 /// Continuous 1D chromatogram or spectrum trace ready for plotting.
@@ -71,14 +84,7 @@ impl Trace {
     /// The points as little-endian `f64` `(x, y)` pairs.
     #[getter]
     fn points_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        PyBytes::new_with(py, self.points.len() * 16, |buf| {
-            for (chunk, &(x, y)) in buf.as_chunks_mut::<16>().0.iter_mut().zip(&self.points) {
-                let (left, right) = chunk.split_at_mut(8);
-                left.copy_from_slice(&x.to_le_bytes());
-                right.copy_from_slice(&y.to_le_bytes());
-            }
-            Ok(())
-        })
+        point_bytes(py, &self.points)
     }
 }
 
@@ -168,34 +174,36 @@ pub struct OleLayout {
 
 /// Parses an OLE2 compound file and returns all streams with their byte extents.
 #[pyfunction]
-fn ole_layout(data: &[u8]) -> PyResult<OleLayout> {
-    let parsed = py_result(ole::OleFile::parse(data))?;
-    let mut streams = Vec::with_capacity(parsed.streams().len());
-    for info in parsed.streams() {
-        let bytes = parsed.stream(&info.name).unwrap_or_default().into_owned();
-        streams.push(OleStream {
-            name: info.name.clone(),
-            data: bytes,
-            extents: info.extents.clone(),
-        });
-    }
-    Ok(OleLayout {
-        streams,
-        unallocated: parsed.unallocated().to_vec(),
-    })
+fn ole_layout(py: Python<'_>, data: &[u8]) -> PyResult<OleLayout> {
+    py_result(py.detach(|| {
+        let parsed = ole::OleFile::parse(data)?;
+        let streams = parsed
+            .streams()
+            .iter()
+            .map(|info| OleStream {
+                name: info.name.clone(),
+                data: parsed.stream(&info.name).unwrap_or_default().into_owned(),
+                extents: info.extents.clone(),
+            })
+            .collect();
+        Ok(OleLayout {
+            streams,
+            unallocated: parsed.unallocated().to_vec(),
+        })
+    }))
 }
 
 /// Reads a Shimadzu `.lcd` file's run summary without decoding its chromatograms, so a damaged trace does not hide
 /// the sample, files, injection time and peaks.
 #[pyfunction]
-fn shimadzu_read_run(data: &[u8]) -> PyResult<shimadzu::ShimadzuRun> {
-    py_result(shimadzu::read_run(data))
+fn shimadzu_read_run(py: Python<'_>, data: &[u8]) -> PyResult<shimadzu::ShimadzuRun> {
+    py_result(py.detach(|| shimadzu::read_run(data)))
 }
 
 /// Parses a Shimadzu `.lcm` method file into a unified `InstrumentReading`.
 #[pyfunction]
-fn shimadzu_read_lcm(data: &[u8]) -> PyResult<InstrumentReading> {
-    py_result(shimadzu::read_lcm(data)).map(Into::into)
+fn shimadzu_read_lcm(py: Python<'_>, data: &[u8]) -> PyResult<InstrumentReading> {
+    py_result(py.detach(|| shimadzu::read_lcm(data))).map(Into::into)
 }
 
 /// Decodes a delta-encoded Shimadzu chromatogram sub-block into little-endian `i64` values.
@@ -203,57 +211,124 @@ fn shimadzu_read_lcm(data: &[u8]) -> PyResult<InstrumentReading> {
 fn shimadzu_deltas<'py>(py: Python<'py>, sub_block: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
     packed(
         py,
-        &py_result(shimadzu::decode_deltas(sub_block))?,
+        &py_result(py.detach(|| shimadzu::decode_deltas(sub_block)))?,
         i64::to_le_bytes,
     )
 }
 
 /// Extracts all chromatogram traces from a Shimadzu `.lcd` file.
 #[pyfunction]
-fn shimadzu_chromatograms(data: &[u8]) -> PyResult<Vec<Trace>> {
-    let traces = py_result(shimadzu::chromatograms(data))?;
+fn shimadzu_chromatograms(py: Python<'_>, data: &[u8]) -> PyResult<Vec<Trace>> {
+    let traces = py_result(py.detach(|| shimadzu::chromatograms(data)))?;
     Ok(traces.into_iter().map(Into::into).collect())
+}
+
+/// Reads chromatograms by byte range, using a callback returning the requested bytes.
+#[pyfunction(signature = (size, read, prefetch=None))]
+fn shimadzu_chromatograms_ranged(
+    py: Python<'_>,
+    size: usize,
+    read: &Bound<'_, PyAny>,
+    prefetch: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Vec<Trace>> {
+    let mut ranges = PyRanges {
+        size,
+        read: read.as_unbound(),
+        prefetch: prefetch.map(Bound::as_unbound),
+        error: None,
+    };
+    let traces = py.detach(|| shimadzu::chromatograms_ranged(&mut ranges));
+    if let Some(error) = ranges.error {
+        return Err(error);
+    }
+    Ok(py_result(traces)?.into_iter().map(Into::into).collect())
+}
+
+/// A file of `size` bytes read through Python `read(start, len)` and `prefetch(extents)` callbacks.
+struct PyRanges<'a> {
+    size: usize,
+    read: &'a Py<PyAny>,
+    prefetch: Option<&'a Py<PyAny>>,
+    /// The exception a callback raised, re-raised once parsing stops.
+    error: Option<PyErr>,
+}
+
+impl PyRanges<'_> {
+    fn call<T>(
+        &mut self,
+        f: impl FnOnce(Python<'_>) -> PyResult<T>,
+    ) -> sequency_instruments::Result<T> {
+        Python::attach(f).map_err(|e| {
+            self.error = Some(e);
+            std::io::Error::other("range read failed").into()
+        })
+    }
+}
+
+impl ole::ReadAt for PyRanges<'_> {
+    type Bytes = PyBackedBytes;
+
+    fn file_len(&self) -> usize {
+        self.size
+    }
+
+    fn read_at(&mut self, start: usize, len: usize) -> sequency_instruments::Result<PyBackedBytes> {
+        let read = self.read;
+        let bytes: PyBackedBytes =
+            self.call(|py| Ok(read.call1(py, (start, len))?.extract(py)?))?;
+        (bytes.len() == len).then_some(bytes).ok_or(
+            sequency_instruments::InstrumentError::InvalidOle("short range read"),
+        )
+    }
+
+    fn prefetch(&mut self, extents: &[(usize, usize)]) -> sequency_instruments::Result<()> {
+        let Some(prefetch) = self.prefetch else {
+            return Ok(());
+        };
+        self.call(|py| prefetch.call1(py, (extents.to_vec(),)).map(drop))
+    }
 }
 
 /// Parses Bruker TopSpin `acqus` JCAMP-DX parameters.
 #[pyfunction]
-fn bruker_parse_acqus(text: &str) -> bruker::AcqusParams {
-    bruker::parse_acqus_fields(text)
+fn bruker_parse_acqus(py: Python<'_>, text: &str) -> bruker::AcqusParams {
+    py.detach(|| bruker::parse_acqus_fields(text))
 }
 
 /// Parses Bruker processed `procs` and `1r` files (with optional `acqus`) into an `InstrumentReading`.
 #[pyfunction]
 #[pyo3(signature = (procs, data_1r, acqus=None))]
 fn bruker_read_pdata(
+    py: Python<'_>,
     procs: &[u8],
     data_1r: &[u8],
     acqus: Option<&[u8]>,
 ) -> PyResult<InstrumentReading> {
-    py_result(bruker::read_pdata(acqus, procs, data_1r)).map(Into::into)
+    py_result(py.detach(|| bruker::read_pdata(acqus, procs, data_1r))).map(Into::into)
 }
 
 /// Reads a Bruker TopSpin experiment directory from disk into an `InstrumentReading`.
 #[pyfunction]
-fn bruker_read_dir(exp_dir: &str) -> PyResult<InstrumentReading> {
-    py_result(bruker::read_dir(Path::new(exp_dir))).map(Into::into)
+fn bruker_read_dir(py: Python<'_>, exp_dir: &str) -> PyResult<InstrumentReading> {
+    py_result(py.detach(|| bruker::read_dir(Path::new(exp_dir)))).map(Into::into)
 }
 
 /// Parses an Agilent OpenLab `.acaml` XML document into injections and operator logins.
 #[pyfunction]
-fn openlab_parse_acaml(acaml: &[u8]) -> PyResult<openlab::AcamlResultSet> {
-    py_result(openlab::parse_acaml(acaml))
+fn openlab_parse_acaml(py: Python<'_>, acaml: &[u8]) -> PyResult<openlab::AcamlResultSet> {
+    py_result(py.detach(|| openlab::parse_acaml(acaml)))
 }
 
 /// Reads an Agilent OpenLab `.dx` zipped signal archive into an `InstrumentReading`.
 #[pyfunction]
-fn openlab_read_dx(dx: &[u8]) -> PyResult<InstrumentReading> {
-    py_result(openlab::read_dx(dx)).map(Into::into)
+fn openlab_read_dx(py: Python<'_>, dx: &[u8]) -> PyResult<InstrumentReading> {
+    py_result(py.detach(|| openlab::read_dx(dx))).map(Into::into)
 }
 
 /// Extracts integrated peaks from an Agilent OpenLab `.rx` archive.
 #[pyfunction]
-fn openlab_parse_rx_peaks(rx: &[u8]) -> PyResult<Vec<Peak>> {
-    py_result(openlab::parse_rx_peaks(rx))
+fn openlab_parse_rx_peaks(py: Python<'_>, rx: &[u8]) -> PyResult<Vec<Peak>> {
+    py_result(py.detach(|| openlab::parse_rx_peaks(rx)))
 }
 
 #[pymodule(name = "sequency_instruments")]
@@ -274,6 +349,7 @@ fn sequency_instruments_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(shimadzu_read_lcm, m)?)?;
     m.add_function(wrap_pyfunction!(shimadzu_deltas, m)?)?;
     m.add_function(wrap_pyfunction!(shimadzu_chromatograms, m)?)?;
+    m.add_function(wrap_pyfunction!(shimadzu_chromatograms_ranged, m)?)?;
     m.add_function(wrap_pyfunction!(bruker_parse_acqus, m)?)?;
     m.add_function(wrap_pyfunction!(bruker_read_pdata, m)?)?;
     m.add_function(wrap_pyfunction!(bruker_read_dir, m)?)?;

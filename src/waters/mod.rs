@@ -13,7 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentReading, Technique, Trace, VendorFormat};
 
-use self::decode::{DecodedMatrix, decode_function_matrix, decode_function_trace, parse_idx};
+use self::decode::{
+    Bins, DecodedMatrix, Function, decode_function_matrix, decode_function_trace,
+    decode_plot_spectrum, parse_idx,
+};
 use self::metadata::{collect_bundle, is_uv_function, parse_functns_inf, parse_header_txt};
 
 pub use self::readiness::{WatersBundleFile, is_bundle_ready};
@@ -314,6 +317,27 @@ pub fn read_polarities(
     files: &[(&str, &[u8])],
     bin_width: f64,
 ) -> Result<BTreeMap<String, WatersPolarityRun>> {
+    read_ms(files, bin_width, |ms, _| {
+        decode_function_matrix(ms, Bins::Span)
+    })
+}
+
+/// Returns one row per polarity: the sum of the scans within four scans of the UV (or TIC) apex.
+/// The m/z axis covers the complete run, including bins observed only outside the window.
+pub fn read_plot_spectra(
+    files: &[(&str, &[u8])],
+    bin_width: f64,
+) -> Result<BTreeMap<String, WatersPolarityRun>> {
+    read_ms(files, bin_width, decode_plot_spectrum)
+}
+
+/// Reads the bundle's UV channels and decodes each MS function with `decode`, given the retention
+/// time of the first UV channel's apex. The first function of each polarity wins.
+fn read_ms(
+    files: &[(&str, &[u8])],
+    bin_width: f64,
+    decode: impl Fn(&Function<'_>, Option<f64>) -> Result<DecodedMatrix>,
+) -> Result<BTreeMap<String, WatersPolarityRun>> {
     if !bin_width.is_finite() || bin_width <= 0.0 {
         return Err(InstrumentError::InvalidWaters(
             "bin_width must be positive and finite".to_owned(),
@@ -342,7 +366,7 @@ pub fn read_polarities(
 
     let mut uv_rt: Option<Vec<f64>> = None;
     let mut uv_channels: Vec<WatersUvChannel> = Vec::new();
-    let mut ms_by_polarity: BTreeMap<String, DecodedMatrix> = BTreeMap::new();
+    let mut ms_functions = Vec::new();
 
     for (&func_num, &dat_bytes) in &bundle.func_dats {
         let Some(&idx_bytes) = bundle.func_idxs.get(&func_num) else {
@@ -368,52 +392,52 @@ pub fn read_polarities(
         let func_info = func_num
             .checked_sub(1)
             .and_then(|idx| func_infos.get(idx as usize));
-        let inf_labels = func_info.map(|info| info.labels.as_slice()).unwrap_or(&[]);
         let is_uv = is_uv_function(has_functns, func_info, polarity);
+        let func = Function {
+            data: dat_bytes,
+            scans,
+            fmt,
+            labels: func_info.map(|info| info.labels.as_slice()).unwrap_or(&[]),
+            calib,
+            bin_width: if is_uv { 1.0 } else { bin_width },
+        };
 
-        if !is_uv && polarity.is_none() {
+        if !is_uv {
+            if let Some(pol) = polarity {
+                ms_functions.push((pol, func));
+            }
             continue;
         }
 
-        let decoded = decode_function_matrix(
-            dat_bytes,
-            &scans,
-            fmt,
-            inf_labels,
-            calib,
-            if is_uv { 1.0 } else { bin_width },
-            is_uv,
-        )?;
-
-        if is_uv {
-            if uv_rt.is_none() {
-                let nrows = decoded.rt.len();
-                let ncols = decoded.ylabels.len();
-                let mut chans = Vec::with_capacity(ncols);
-                for (col, &wl) in decoded.ylabels.iter().enumerate() {
-                    let mut vals = Vec::with_capacity(nrows);
-                    for row in 0..nrows {
-                        vals.push(decoded.matrix[row * ncols + col]);
-                    }
-                    chans.push(WatersUvChannel {
-                        wavelength: wl,
-                        values: vals,
-                    });
-                }
-                uv_rt = Some(decoded.rt);
-                uv_channels = chans;
-            }
-        } else if let Some(pol) = polarity {
-            ms_by_polarity.entry(pol.to_string()).or_insert(decoded);
+        let decoded = decode_function_matrix(&func, Bins::Observed)?;
+        if uv_rt.is_none() {
+            let ncols = decoded.ylabels.len();
+            uv_channels = decoded
+                .ylabels
+                .iter()
+                .enumerate()
+                .map(|(col, &wavelength)| WatersUvChannel {
+                    wavelength,
+                    values: decoded
+                        .matrix
+                        .chunks_exact(ncols)
+                        .map(|row| row[col])
+                        .collect(),
+                })
+                .collect();
+            uv_rt = Some(decoded.rt);
         }
     }
 
+    let peak = uv_rt
+        .as_ref()
+        .and_then(|rt| first_channel_peak(rt, &uv_channels));
     let mut out = BTreeMap::new();
-    for (polarity, ms) in ms_by_polarity {
-        out.insert(
-            polarity.clone(),
-            WatersPolarityRun {
-                polarity,
+    for (pol, func) in ms_functions {
+        let ms = decode(&func, peak)?;
+        out.entry(pol.to_string())
+            .or_insert_with(|| WatersPolarityRun {
+                polarity: pol.to_string(),
                 acquired: bundle.meta.acquired_at.clone(),
                 instrument: bundle.meta.instrument.clone(),
                 inlet_method: bundle.meta.inlet_method.clone(),
@@ -423,9 +447,15 @@ pub fn read_polarities(
                 intensity: ms.matrix,
                 uv_rt: uv_rt.clone(),
                 uv: uv_channels.clone(),
-            },
-        );
+            });
     }
 
     Ok(out)
+}
+
+/// The wavelength dict keeps the first key's position and the last channel at that wavelength.
+fn first_channel_peak(rt: &[f64], channels: &[WatersUvChannel]) -> Option<f64> {
+    let wavelength = channels.first()?.wavelength;
+    let channel = channels.iter().rfind(|c| c.wavelength == wavelength)?;
+    Some(rt[crate::numpy::argmax(channel.values.iter().copied())])
 }

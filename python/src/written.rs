@@ -42,20 +42,20 @@ fn written_format(paths: &Bound<'_, PyAny>) -> PyResult<Option<&'static str>> {
         .iter()
         .map(|(p, b)| (p.as_str(), b.as_ref().map(|b| b.as_bytes(py))))
         .collect();
-    Ok(w::format_of(&files).map(|f| f.name))
+    Ok(py.detach(|| w::format_of(&files).map(|f| f.name)))
 }
 #[pyfunction]
 fn written_kinds(py: Python<'_>, paths: Vec<String>) -> PyResult<Bound<'_, PyDict>> {
-    let kinds = w::kinds(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let kinds = py.detach(|| w::kinds(&paths.iter().map(String::as_str).collect::<Vec<_>>()));
     paths.into_iter().zip(kinds).into_py_dict(py)
 }
 #[pyfunction]
-fn written_names_pass(path: &str, data: &[u8]) -> bool {
-    w::names_pass(path, data)
+fn written_names_pass(py: Python<'_>, path: &str, data: &[u8]) -> bool {
+    py.detach(|| w::names_pass(path, data))
 }
 #[pyfunction]
-fn written_kept(path: &str, data: &[u8]) -> PyResult<Vec<Extent>> {
-    w::kept(path, data).map_err(error)
+fn written_kept(py: Python<'_>, path: &str, data: &[u8]) -> PyResult<Vec<Extent>> {
+    py.detach(|| w::kept(path, data)).map_err(error)
 }
 #[pyfunction]
 fn written_encodings<'py>(
@@ -63,7 +63,7 @@ fn written_encodings<'py>(
     path: &str,
     data: &[u8],
 ) -> PyResult<Bound<'py, PyTuple>> {
-    PyTuple::new(py, w::encodings(path, data))
+    PyTuple::new(py, py.detach(|| w::encodings(path, data)))
 }
 #[pyfunction]
 fn written_place<'a, 'py>(
@@ -76,8 +76,14 @@ fn written_place<'a, 'py>(
 
 type Value<'a> = (&'a [u8], &'a [u8], &'a [u8], Option<usize>, bool);
 #[pyfunction]
-fn written_values<'a>(format: &str, path: &str, data: &'a [u8]) -> PyResult<Vec<Value<'a>>> {
-    Ok(w::read(format, path, data)
+fn written_values<'a>(
+    py: Python<'_>,
+    format: &str,
+    path: &str,
+    data: &'a [u8],
+) -> PyResult<Vec<Value<'a>>> {
+    Ok(py
+        .detach(|| w::read(format, path, data))
         .map_err(error)?
         .into_iter()
         .map(|v| (v.before, v.value, v.after, v.at, v.personal))
@@ -86,13 +92,16 @@ fn written_values<'a>(format: &str, path: &str, data: &'a [u8]) -> PyResult<Vec<
 
 #[pyfunction]
 fn written_unpack(files: &Bound<'_, PyAny>) -> PyResult<Vec<(String, Vec<u8>)>> {
-    w::unpack(&refs(files.py(), &files.extract()?)).map_err(error)
+    let py = files.py();
+    let files = files.extract()?;
+    let bundle = refs(py, &files);
+    py.detach(|| w::unpack(&bundle)).map_err(error)
 }
 #[pyfunction]
 fn written_pack<'py>(py: Python<'py>, files: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     let files = files.extract()?;
     let bundle = refs(py, &files);
-    let packed = w::pack(&bundle).map_err(error)?;
+    let packed = py.detach(|| w::pack(&bundle)).map_err(error)?;
     let out = PyDict::new(py);
     for (p, data) in packed {
         out.set_item(p, PyBytes::new(py, &data))?;

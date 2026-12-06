@@ -12,44 +12,45 @@ use crate::{f64_bytes, packed, py_result};
 #[pyfunction]
 #[pyo3(signature = (msscan_bin, msscan_xsd, msts_xml=None, masscal_bin=None, default_masscal_xml=None))]
 pub fn masshunter_profile_scans(
+    py: Python<'_>,
     msscan_bin: &[u8],
     msscan_xsd: &[u8],
     msts_xml: Option<&[u8]>,
     masscal_bin: Option<&[u8]>,
     default_masscal_xml: Option<&[u8]>,
 ) -> PyResult<Vec<MassHunterScan>> {
-    py_result(masshunter::parse_profile_scans(
-        msscan_bin,
-        msscan_xsd,
-        msts_xml,
-        masscal_bin,
-        default_masscal_xml,
-    ))
+    py_result(py.detach(|| {
+        masshunter::parse_profile_scans(
+            msscan_bin,
+            msscan_xsd,
+            msts_xml,
+            masscal_bin,
+            default_masscal_xml,
+        )
+    }))
 }
 
 /// Reads a MassHunter run from the XML files inside its `AcqData/`.
 #[pyfunction]
 #[pyo3(signature = (sample_info=None, contents=None, devices=None, msts=None, acq_method=None))]
 pub fn masshunter_read_run(
+    py: Python<'_>,
     sample_info: Option<&[u8]>,
     contents: Option<&[u8]>,
     devices: Option<&[u8]>,
     msts: Option<&[u8]>,
     acq_method: Option<&[u8]>,
 ) -> PyResult<MassHunterRun> {
-    py_result(masshunter::read_run(
-        sample_info,
-        contents,
-        devices,
-        msts,
-        acq_method,
-    ))
+    py_result(py.detach(|| masshunter::read_run(sample_info, contents, devices, msts, acq_method)))
 }
 
 /// Reads each injection a MassHunter worklist (`.wkl`) lists, and the login that ran it.
 #[pyfunction]
-pub fn masshunter_read_worklist(content: &[u8]) -> PyResult<(Vec<MassHunterWorklistRow>, String)> {
-    py_result(masshunter::read_worklist(content))
+pub fn masshunter_read_worklist(
+    py: Python<'_>,
+    content: &[u8],
+) -> PyResult<(Vec<MassHunterWorklistRow>, String)> {
+    py_result(py.detach(|| masshunter::read_worklist(content)))
 }
 
 /// One polarity's binned MassHunter scans: `rt` and `mz` as little-endian `f64` bytes, and `intensity` as
@@ -75,6 +76,7 @@ impl MassHunterBinner {
     /// positive, or scans out of order.
     #[new]
     fn new(
+        py: Python<'_>,
         scans: Vec<PyRef<'_, MassHunterScan>>,
         max_rows: usize,
         bin_width: f64,
@@ -86,9 +88,9 @@ impl MassHunterBinner {
             .map(|s| MassHunterScan::clone(&s))
             .collect();
         Ok(Self {
-            binner: Some(py_result(masshunter::MassHunterBinner::new(
-                scans, max_rows, bin_width, max_mz, chunk,
-            ))?),
+            binner: Some(py_result(py.detach(|| {
+                masshunter::MassHunterBinner::new(scans, max_rows, bin_width, max_mz, chunk)
+            }))?),
         })
     }
 

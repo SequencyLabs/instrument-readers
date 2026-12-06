@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flate2::{Decompress, FlushDecompress, Status};
+use memchr::{memchr_iter, memmem};
 
 use crate::binary::{read_f32_be, read_f64_be, read_u16_be, read_u32_be};
 use crate::bruker::{self, AcqusParams};
@@ -111,9 +112,8 @@ enum InflateError {
 /// Scans `content` for every complete zlib stream, returning `(start, end, decompressed)`.
 pub fn zlib_streams(content: &[u8]) -> Vec<(usize, usize, Vec<u8>)> {
     let mut out = Vec::new();
-    let mut i = 0usize;
-    while i + 2 <= content.len() {
-        if content[i] == 0x78 && matches!(content[i + 1], 0x01 | 0x5E | 0x9C | 0xDA) {
+    for i in memchr_iter(0x78, content) {
+        if matches!(content.get(i + 1), Some(0x01 | 0x5E | 0x9C | 0xDA)) {
             let window_end = content.len().min(i.saturating_add(MAX_ZLIB_STREAM));
             if let Ok((consumed, bytes)) = inflate_zlib(&content[i..window_end], MAX_ZLIB_STREAM)
                 && !bytes.is_empty()
@@ -121,7 +121,6 @@ pub fn zlib_streams(content: &[u8]) -> Vec<(usize, usize, Vec<u8>)> {
                 out.push((i, i + consumed, bytes));
             }
         }
-        i += 1;
     }
     out
 }
@@ -222,7 +221,7 @@ pub fn parse_rows(content: &[u8]) -> Result<Vec<MnovaRow>> {
 #[must_use]
 pub fn parse_measurements(content: &[u8]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
-    for at in find_subslice(content, &J2K_SOC_SIZ) {
+    for at in memmem::find_iter(content, &J2K_SOC_SIZ) {
         if let Some(end) = framed_end(content, at) {
             spans.push((at - 12, end));
         }
@@ -255,43 +254,27 @@ pub fn parse_measurements(content: &[u8]) -> Vec<(usize, usize)> {
 /// Extracts every valid 1D NMR axis record in `content`.
 #[must_use]
 pub fn parse_axes(content: &[u8]) -> Vec<MnovaAxis> {
-    let mut found = Vec::new();
-    let mut i = AXIS_VALUES_LEN;
-    while i + 5 <= content.len() {
-        if content[i..i + 4] == [1, 0, 0, 0]
-            && (4..=10).contains(&content[i + 4])
-            && content[i + 4].is_multiple_of(2)
-        {
-            let nbytes = content[i + 4] as usize;
-            let str_start = i + 5;
-            let str_end = str_start + nbytes;
-            if str_end <= content.len()
-                && let Some(nucleus) = parse_nucleus_utf16be(&content[str_start..str_end])
-            {
-                let at = i - AXIS_VALUES_LEN;
-                if let (Some(low), Some(mhz), Some(width)) = (
-                    read_f64_be(content, at),
-                    read_f64_be(content, at + 8),
-                    read_f64_be(content, at + 16),
-                ) && mhz > 1.0
-                    && mhz < 2000.0
-                    && width > 0.0
-                    && width < 1e7
-                    && low.abs() < 1e7
-                {
-                    found.push(MnovaAxis {
-                        at,
-                        low,
-                        mhz,
-                        width,
-                        nucleus,
-                    });
-                }
-            }
-        }
-        i += 1;
-    }
-    found
+    memmem::find_iter(content, &[1, 0, 0, 0])
+        .filter_map(|i| {
+            let at = i.checked_sub(AXIS_VALUES_LEN)?;
+            let nbytes = *content
+                .get(i + 4)
+                .filter(|&&n| (4..=10).contains(&n) && n.is_multiple_of(2))?;
+            let nucleus = parse_nucleus_utf16be(content.get(i + 5..i + 5 + usize::from(nbytes))?)?;
+            let low = read_f64_be(content, at)?;
+            let mhz = read_f64_be(content, at + 8)?;
+            let width = read_f64_be(content, at + 16)?;
+            (mhz > 1.0 && mhz < 2000.0 && width > 0.0 && width < 1e7 && low.abs() < 1e7).then_some(
+                MnovaAxis {
+                    at,
+                    low,
+                    mhz,
+                    width,
+                    nucleus,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Extracts every embedded Bruker `acqus` experiment in document order (deduplicated by `(dataset, expno)`).
@@ -321,7 +304,7 @@ pub fn parse_j2k_frames(content: &[u8]) -> Vec<MnovaJ2kFrame> {
     let experiments = find_experiments(content);
     let mut frames = Vec::new();
 
-    for at in find_subslice(content, &J2K_SOC_SIZ) {
+    for at in memmem::find_iter(content, &J2K_SOC_SIZ) {
         let Some(axis) = axes.iter().rev().find(|a| a.at < at) else {
             continue;
         };
@@ -378,7 +361,7 @@ fn find_experiments(content: &[u8]) -> Vec<EmbeddedExperiment> {
     let mut position = 0usize;
     for (at, _, stream) in zlib_streams(content) {
         if stream.starts_with(b"##TITLE= Parameter file")
-            && stream.windows(8).any(|w| w == b"##$NUC1=")
+            && memmem::find(&stream, b"##$NUC1=").is_some()
         {
             let text: String = stream.iter().map(|&b| char::from(b)).collect();
             let key = extract_acqus_dataset_expno(&text);
@@ -556,17 +539,6 @@ fn parse_nucleus_utf16be(bytes: &[u8]) -> Option<String> {
 fn decode_utf16be(bytes: &[u8]) -> String {
     let (cow, _) = encoding_rs::UTF_16BE.decode_without_bom_handling(bytes);
     cow.into_owned()
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return Vec::new();
-    }
-    haystack
-        .windows(needle.len())
-        .enumerate()
-        .filter_map(|(i, w)| (w == needle).then_some(i))
-        .collect()
 }
 
 fn inflate_zlib(

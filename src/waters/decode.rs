@@ -2,6 +2,7 @@
 
 use crate::binary::{read_f32_le, read_i16_le, read_u16_le, read_u32_le, read_u64_le};
 use crate::error::{InstrumentError, Result};
+use crate::numpy::{argmax, pairwise_sum};
 
 use super::{IDX_RECORD_LEN, MAX_MATRIX_CELLS};
 
@@ -33,20 +34,40 @@ impl DatFormat {
         }
     }
 
-    fn sum_scan(self, slice: &[u8]) -> f64 {
-        let step = self.record_len();
-        let mut total = 0.0;
-        let mut pos = 0;
-        while pos + step <= slice.len() {
-            total += match self {
-                Self::Dat2 => decode_dat2_value(read_u16_le(slice, pos).unwrap_or(0)),
-                Self::Dat4 => decode_dat4_value(read_u32_le(slice, pos).unwrap_or(0)),
-                Self::Dat6 => decode_dat6_pair(slice, pos).1,
-                Self::Dat8 => decode_dat8_pair(slice, pos).1,
-            };
-            pos += step;
+    fn intensity(self, record: &[u8]) -> f64 {
+        match self {
+            Self::Dat2 => decode_dat2_value(read_u16_le(record, 0).unwrap_or(0)),
+            Self::Dat4 => decode_dat4_value(read_u32_le(record, 0).unwrap_or(0)),
+            Self::Dat6 => {
+                f64::from(read_i16_le(record, 0).unwrap_or(0))
+                    * f64::from(1u32 << (2 * (record[2] & 15)))
+            }
+            Self::Dat8 => decode_dat8_value(read_u32_le(record, 0).unwrap_or(0) & 0x0fff_ffff),
         }
-        total
+    }
+
+    /// The uncalibrated m/z or wavelength of a record. DAT2 and DAT4 records hold no key.
+    fn key(self, record: &[u8]) -> Option<f64> {
+        match self {
+            Self::Dat2 | Self::Dat4 => None,
+            Self::Dat6 => {
+                let raw = read_u32_le(record, 2)?;
+                let scale = f64::from(1u32 << ((raw >> 4) & 31)) / f64::from(1u32 << 23);
+                Some(f64::from(raw >> 9) * scale)
+            }
+            Self::Dat8 => {
+                let key = read_u64_le(record, 0)? >> 28;
+                let frac_bits = 31 - (key >> 31);
+                Some((key & 0x7fff_ffff) as f64 / f64::from(1u32 << frac_bits))
+            }
+        }
+    }
+
+    fn sum_scan(self, slice: &[u8]) -> f64 {
+        slice
+            .chunks_exact(self.record_len())
+            .map(|r| self.intensity(r))
+            .sum()
     }
 }
 
@@ -54,6 +75,16 @@ pub(super) struct IdxScan {
     pub(super) offset: usize,
     pub(super) pair_count: usize,
     pub(super) time_min: f64,
+}
+
+impl IdxScan {
+    fn bytes<'a>(&self, data: &'a [u8], fmt: DatFormat) -> Result<&'a [u8]> {
+        self.pair_count
+            .checked_mul(fmt.record_len())
+            .and_then(|len| self.offset.checked_add(len))
+            .and_then(|end| data.get(self.offset..end))
+            .ok_or_else(|| InstrumentError::InvalidWaters("truncated _FUNC*.DAT scan".to_owned()))
+    }
 }
 
 pub(super) struct DecodedMatrix {
@@ -133,175 +164,282 @@ pub(super) fn decode_function_trace(
     scans: &[IdxScan],
     fmt: DatFormat,
 ) -> Option<Vec<(f64, f64)>> {
-    let mut points = Vec::with_capacity(scans.len());
-    let record_len = fmt.record_len();
-
-    for scan in scans {
-        if !scan.time_min.is_finite() {
-            continue;
-        }
-        if scan.pair_count == 0 {
-            points.push((scan.time_min, 0.0));
-            continue;
-        }
-        let byte_len = scan.pair_count.checked_mul(record_len)?;
-        let slice = dat_bytes.get(scan.offset..scan.offset.checked_add(byte_len)?)?;
-        points.push((scan.time_min, fmt.sum_scan(slice)));
-    }
-
-    Some(points)
+    scans
+        .iter()
+        .filter(|scan| scan.time_min.is_finite())
+        .map(|scan| {
+            let total = if scan.pair_count == 0 {
+                0.0
+            } else {
+                fmt.sum_scan(scan.bytes(dat_bytes, fmt).ok()?)
+            };
+            Some((scan.time_min, total))
+        })
+        .collect()
 }
 
-fn alloc_matrix(nrows: usize, ncols: usize) -> Result<Vec<f64>> {
-    let cells = nrows
+/// One `_FUNC*.DAT` function and what decodes it: its scan index, record format, channel labels,
+/// key calibration, and the width of the bins its keys round into.
+pub(super) struct Function<'a> {
+    pub(super) data: &'a [u8],
+    pub(super) scans: Vec<IdxScan>,
+    pub(super) fmt: DatFormat,
+    pub(super) labels: &'a [f64],
+    pub(super) calib: &'a [f64],
+    pub(super) bin_width: f64,
+}
+
+/// Which bins of a DAT6 or DAT8 function become matrix columns.
+#[derive(Clone, Copy)]
+pub(super) enum Bins {
+    /// Every bin from the lowest to the highest the run observed.
+    Span,
+    /// Only the bins some scan observed.
+    Observed,
+}
+
+/// The labels of a function's columns, and the column each bin adds into.
+struct Columns {
+    labels: Vec<f64>,
+    place: Place,
+}
+
+enum Place {
+    /// Bin `lo` adds into the first column, and each later bin into the next, up to the last.
+    From(i64),
+    /// Each of these ascending bins adds into its own column; other bins add nowhere.
+    Among(Vec<i64>),
+}
+
+impl Columns {
+    /// Every bin from `lo` to `hi`, or none while `lo > hi`.
+    fn span(lo: i64, hi: i64, bin_width: f64) -> Result<Self> {
+        let len = if lo > hi {
+            0
+        } else {
+            hi.checked_sub(lo)
+                .and_then(|d| d.checked_add(1))
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|&n| n <= MAX_MATRIX_CELLS)
+                .ok_or_else(|| {
+                    InstrumentError::InvalidWaters("m/z bin range overflow".to_owned())
+                })?
+        };
+        Ok(Self {
+            labels: (0..len)
+                .map(|i| (lo + i as i64) as f64 * bin_width)
+                .collect(),
+            place: Place::From(lo),
+        })
+    }
+
+    fn observed(bins: impl Iterator<Item = i64>, bin_width: f64) -> Self {
+        let mut bins: Vec<i64> = bins.collect();
+        bins.sort_unstable();
+        bins.dedup();
+        Self {
+            labels: bins.iter().map(|&b| b as f64 * bin_width).collect(),
+            place: Place::Among(bins),
+        }
+    }
+
+    /// Adds each `(bin, intensity)` peak into its column of `row`.
+    fn add(&self, peaks: impl Iterator<Item = (i64, f64)>, row: &mut [f64]) {
+        match &self.place {
+            Place::From(lo) => {
+                for (bin, y) in peaks {
+                    if let Some(cell) = row.get_mut((bin - lo) as usize) {
+                        *cell += y;
+                    }
+                }
+            }
+            Place::Among(bins) => {
+                for (bin, y) in peaks {
+                    if let Ok(col) = bins.binary_search(&bin) {
+                        row[col] += y;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<'a> Function<'a> {
+    /// A scan's records with their bins: a DAT6 or DAT8 record's calibrated key in bin widths,
+    /// rounded, when an `i64` holds it, and a DAT2 or DAT4 record's channel, its position, for as
+    /// many records as there are channels.
+    fn binned(&self, scan: &IdxScan) -> Result<impl Iterator<Item = (i64, &'a [u8])>> {
+        let Self {
+            fmt,
+            calib,
+            bin_width,
+            ..
+        } = *self;
+        let channels = match fmt {
+            DatFormat::Dat2 | DatFormat::Dat4 => self.labels.len().max(1),
+            DatFormat::Dat6 | DatFormat::Dat8 => usize::MAX,
+        };
+        let bytes = scan.bytes(self.data, fmt)?;
+        let records = bytes[..bytes.len().min(channels.saturating_mul(fmt.record_len()))]
+            .chunks_exact(fmt.record_len());
+        Ok(records.enumerate().filter_map(move |(channel, record)| {
+            let Some(key) = fmt.key(record) else {
+                return Some((channel as i64, record));
+            };
+            let bin = (apply_calibration(key, calib) / bin_width).round_ties_even();
+            (bin >= i64::MIN as f64 && bin <= i64::MAX as f64).then_some((bin as i64, record))
+        }))
+    }
+
+    /// A scan's records as `(bin, intensity)` peaks.
+    fn peaks(&self, scan: &IdxScan) -> Result<impl Iterator<Item = (i64, f64)>> {
+        Ok(self
+            .binned(scan)?
+            .map(|(bin, record)| (bin, self.fmt.intensity(record))))
+    }
+
+    /// The `_FUNCTNS.INF` channels of a DAT2 or DAT4 function, whose bins are their positions.
+    fn channels(&self) -> Option<Columns> {
+        matches!(self.fmt, DatFormat::Dat2 | DatFormat::Dat4).then(|| Columns {
+            labels: if self.labels.is_empty() {
+                vec![0.0]
+            } else {
+                self.labels.to_vec()
+            },
+            place: Place::From(0),
+        })
+    }
+}
+
+/// Below this absolute sum, a scan's DAT6 integers or DAT8 multiples of 2^-21 add exactly, in any
+/// order. DAT2 and DAT4 values have no such bound.
+const fn exact_sum_bound(fmt: DatFormat) -> Option<f64> {
+    match fmt {
+        DatFormat::Dat2 | DatFormat::Dat4 => None,
+        DatFormat::Dat6 => Some((1u64 << 53) as f64),
+        DatFormat::Dat8 => Some((1u64 << 32) as f64),
+    }
+}
+
+fn matrix_cells(nrows: usize, ncols: usize) -> Result<usize> {
+    nrows
         .checked_mul(ncols)
         .filter(|&c| c <= MAX_MATRIX_CELLS)
         .ok_or_else(|| {
             InstrumentError::InvalidWaters("decoded matrix exceeds size limit".to_owned())
-        })?;
-    Ok(vec![0.0; cells])
+        })
 }
 
-pub(super) fn decode_function_matrix(
-    dat_bytes: &[u8],
-    scans: &[IdxScan],
-    fmt: DatFormat,
-    inf_labels: &[f64],
-    calib: &[f64],
-    bin_width: f64,
-    sparse_keys: bool,
-) -> Result<DecodedMatrix> {
-    let rt: Vec<f64> = scans.iter().map(|s| s.time_min).collect();
-    let record_len = fmt.record_len();
-
-    if matches!(fmt, DatFormat::Dat2 | DatFormat::Dat4) {
-        let ncols = inf_labels.len().max(1);
-        let ylabels = if inf_labels.is_empty() {
-            vec![0.0]
-        } else {
-            inf_labels.to_vec()
-        };
-        let mut matrix = alloc_matrix(scans.len(), ncols)?;
-        for (row, scan) in scans.iter().enumerate() {
-            let byte_len = scan.pair_count.checked_mul(record_len).ok_or_else(|| {
-                InstrumentError::InvalidWaters("scan byte length overflow".to_owned())
-            })?;
-            let end = scan
-                .offset
-                .checked_add(byte_len)
-                .ok_or_else(|| InstrumentError::InvalidWaters("scan offset overflow".to_owned()))?;
-            let slice = dat_bytes.get(scan.offset..end).ok_or_else(|| {
-                InstrumentError::InvalidWaters("truncated _FUNC*.DAT scan".to_owned())
-            })?;
-            for col in 0..scan.pair_count.min(ncols) {
-                let val = match fmt {
-                    DatFormat::Dat2 => decode_dat2_value(read_u16_le(slice, col * 2).unwrap_or(0)),
-                    DatFormat::Dat4 => decode_dat4_value(read_u32_le(slice, col * 4).unwrap_or(0)),
-                    _ => 0.0,
-                };
-                matrix[row * ncols + col] = val;
-            }
+/// Decodes every scan of a function into one row of a scans-by-columns matrix.
+pub(super) fn decode_function_matrix(func: &Function<'_>, bins: Bins) -> Result<DecodedMatrix> {
+    let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+    let mut scan_peaks = Vec::with_capacity(func.scans.len());
+    for scan in &func.scans {
+        let peaks = func.peaks(scan)?;
+        let mut kept = Vec::with_capacity(peaks.size_hint().1.unwrap_or(0));
+        for (bin, y) in peaks {
+            (lo, hi) = (lo.min(bin), hi.max(bin));
+            kept.push((bin, y));
         }
-        return Ok(DecodedMatrix {
-            rt,
-            ylabels,
-            matrix,
-        });
+        scan_peaks.push(kept);
     }
-
-    let mut scan_bins: Vec<Vec<(i64, f64)>> = Vec::with_capacity(scans.len());
-    let mut min_bin: Option<i64> = None;
-    let mut max_bin: Option<i64> = None;
-
-    for scan in scans {
-        let byte_len = scan.pair_count.checked_mul(record_len).ok_or_else(|| {
-            InstrumentError::InvalidWaters("scan byte length overflow".to_owned())
-        })?;
-        let end = scan
-            .offset
-            .checked_add(byte_len)
-            .ok_or_else(|| InstrumentError::InvalidWaters("scan offset overflow".to_owned()))?;
-        let slice = dat_bytes.get(scan.offset..end).ok_or_else(|| {
-            InstrumentError::InvalidWaters("truncated _FUNC*.DAT scan".to_owned())
-        })?;
-        let mut pairs = Vec::with_capacity(scan.pair_count);
-        for i in 0..scan.pair_count {
-            let (raw_key, val) = match fmt {
-                DatFormat::Dat6 => decode_dat6_pair(slice, i * 6),
-                DatFormat::Dat8 => decode_dat8_pair(slice, i * 8),
-                _ => (0.0, 0.0),
-            };
-            let key = apply_calibration(raw_key, calib);
-            if !key.is_finite() || !val.is_finite() {
-                continue;
-            }
-            let scaled = (key / bin_width).round_ties_even();
-            if !scaled.is_finite() || scaled < (i64::MIN as f64) || scaled > (i64::MAX as f64) {
-                continue;
-            }
-            let bin = scaled as i64;
-            min_bin = Some(min_bin.map_or(bin, |m| m.min(bin)));
-            max_bin = Some(max_bin.map_or(bin, |m| m.max(bin)));
-            pairs.push((bin, val));
-        }
-        scan_bins.push(pairs);
-    }
-
-    let (Some(lo), Some(hi)) = (min_bin, max_bin) else {
-        return Ok(DecodedMatrix {
-            rt,
-            ylabels: Vec::new(),
-            matrix: Vec::new(),
-        });
+    let columns = match (func.channels(), bins) {
+        (Some(channels), _) => channels,
+        (None, Bins::Span) => Columns::span(lo, hi, func.bin_width)?,
+        (None, Bins::Observed) => Columns::observed(
+            scan_peaks.iter().flatten().map(|&(bin, _)| bin),
+            func.bin_width,
+        ),
     };
-
-    let (ylabels, sparse_lookup): (Vec<f64>, Option<Vec<i64>>) = if sparse_keys {
-        let mut unique_bins: Vec<i64> = scan_bins
-            .iter()
-            .flat_map(|pairs| pairs.iter().map(|&(b, _)| b))
-            .collect();
-        unique_bins.sort_unstable();
-        unique_bins.dedup();
-        let labels = unique_bins
-            .iter()
-            .map(|&b| (b as f64) * bin_width)
-            .collect();
-        (labels, Some(unique_bins))
-    } else {
-        let span = hi
-            .checked_sub(lo)
-            .and_then(|d| d.checked_add(1))
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|&n| n <= MAX_MATRIX_CELLS)
-            .ok_or_else(|| InstrumentError::InvalidWaters("m/z bin range overflow".to_owned()))?;
-        let labels = (0..span)
-            .map(|offset| ((lo + offset as i64) as f64) * bin_width)
-            .collect();
-        (labels, None)
-    };
-
-    let ncols = ylabels.len();
-    let mut matrix = alloc_matrix(scans.len(), ncols)?;
-    for (row, pairs) in scan_bins.iter().enumerate() {
-        let row_base = row * ncols;
-        for &(bin, val) in pairs {
-            let col = if let Some(ref unique) = sparse_lookup {
-                unique.binary_search(&bin).ok()
-            } else {
-                bin.checked_sub(lo)
-                    .and_then(|d| usize::try_from(d).ok())
-                    .filter(|&c| c < ncols)
-            };
-            if let Some(c) = col {
-                matrix[row_base + c] += val;
-            }
-        }
+    let ncols = columns.labels.len();
+    let mut matrix = vec![0.0; matrix_cells(func.scans.len(), ncols)?];
+    for (peaks, row) in scan_peaks
+        .into_iter()
+        .zip(matrix.chunks_exact_mut(ncols.max(1)))
+    {
+        columns.add(peaks.into_iter(), row);
     }
-
     Ok(DecodedMatrix {
-        rt,
-        ylabels,
+        rt: func.scans.iter().map(|s| s.time_min).collect(),
+        ylabels: columns.labels,
         matrix,
+    })
+}
+
+/// Sums the scans within four of the apex into one row, without decoding the full matrix.
+///
+/// The apex is the scan nearest `peak` or, without one, the scan with the largest TIC. One pass
+/// finds the run's bin range and, when ranking by TIC, each scan's exact sum; only scans without
+/// one are decoded into a row. The columns span the whole run, as in [`decode_function_matrix`],
+/// and every sum adds in NumPy's order: a single column pairwise, wider rows one row at a time.
+/// So the row matches summing the full matrix's window bit for bit.
+pub(super) fn decode_plot_spectrum(
+    func: &Function<'_>,
+    peak: Option<f64>,
+) -> Result<DecodedMatrix> {
+    let tic_bound = exact_sum_bound(func.fmt).filter(|_| peak.is_none());
+    let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+    let mut exact_tic = Vec::with_capacity(func.scans.len());
+    for scan in &func.scans {
+        let (mut sum, mut magnitude) = (0.0, 0.0);
+        for (bin, record) in func.binned(scan)? {
+            (lo, hi) = (lo.min(bin), hi.max(bin));
+            if tic_bound.is_some() {
+                let y = func.fmt.intensity(record);
+                sum += y;
+                magnitude += y.abs();
+            }
+        }
+        exact_tic.push(tic_bound.filter(|&bound| magnitude < bound).map(|_| sum));
+    }
+    let columns = match func.channels() {
+        Some(channels) => channels,
+        None => Columns::span(lo, hi, func.bin_width)?,
+    };
+    let ncols = columns.labels.len();
+    matrix_cells(func.scans.len(), ncols)?;
+
+    let decode = |scan: &IdxScan, row: &mut Vec<f64>| {
+        row.fill(0.0);
+        columns.add(func.peaks(scan)?, row);
+        Ok::<_, InstrumentError>(())
+    };
+    let mut row = vec![0.0; ncols];
+    let apex = match peak {
+        Some(t) => argmax(func.scans.iter().map(|s| -(s.time_min - t).abs())),
+        None => {
+            let tic = func
+                .scans
+                .iter()
+                .zip(exact_tic)
+                .map(|(scan, exact)| match exact {
+                    Some(total) => Ok(total),
+                    None => decode(scan, &mut row).map(|()| pairwise_sum(&row)),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            argmax(tic.into_iter())
+        }
+    };
+
+    let mut spectrum = vec![0.0; ncols];
+    let mut single = Vec::new();
+    for scan in &func.scans[apex.saturating_sub(4)..func.scans.len().min(apex + 5)] {
+        decode(scan, &mut row)?;
+        if ncols == 1 {
+            single.push(row[0]);
+        } else {
+            for (sum, y) in spectrum.iter_mut().zip(&row) {
+                *sum += y;
+            }
+        }
+    }
+    if ncols == 1 {
+        spectrum[0] = pairwise_sum(&single);
+    }
+    Ok(DecodedMatrix {
+        rt: vec![func.scans[apex].time_min],
+        ylabels: columns.labels,
+        matrix: spectrum,
     })
 }
 
@@ -330,49 +468,21 @@ fn decode_dat4_value(raw: u32) -> f64 {
     base * 2.0_f64.powi(powers - 10)
 }
 
-fn decode_dat6_pair(slice: &[u8], pos: usize) -> (f64, f64) {
-    let val_base = read_i16_le(slice, pos).unwrap_or(0);
-    let raw = read_u32_le(slice, pos + 2).unwrap_or(0);
-    let key_base = f64::from(raw >> 9);
-    let key_exp = ((raw & 0x1F0) >> 4) as i32 - 23;
-    let key = key_base * 2.0_f64.powi(key_exp);
-    let val_pow = (raw & 0xF) as i32;
-    let val = f64::from(val_base) * 4.0_f64.powi(val_pow);
-    (key, val)
-}
-
-fn decode_dat8_pair(slice: &[u8], pos: usize) -> (f64, f64) {
-    let raw = read_u64_le(slice, pos).unwrap_or(0);
-    let key_bits = raw >> 28;
-    let val_bits = raw & 0x0FFF_FFFF;
-
-    let num_key_int = ((key_bits >> 31) as u32).min(31);
-    let num_key_frac = 31 - num_key_int;
-    let key_int_mask = (1u64 << num_key_int) - 1;
-    let key_frac_mask = (1u64 << num_key_frac) - 1;
-    let key_int = (key_bits >> num_key_frac) & key_int_mask;
-    let key_frac = if num_key_frac == 0 {
-        0.0
-    } else {
-        ((key_bits & key_frac_mask) as f64) / ((1u64 << num_key_frac) as f64)
-    };
-    let key = (key_int as f64) + key_frac;
-
-    let raw_int_bits = (val_bits >> 22) as u32;
+fn decode_dat8_value(val_bits: u32) -> f64 {
+    let raw_int_bits = val_bits >> 22;
     let (num_int_bits, shift) = if raw_int_bits > 21 {
         (21, raw_int_bits - 21)
     } else {
         (raw_int_bits, 0)
     };
     let num_frac_bits = 21 - num_int_bits;
-    let int_mask = (1u64 << num_int_bits) - 1;
-    let frac_mask = (1u64 << num_frac_bits) - 1;
-    let int_part = ((val_bits >> num_frac_bits) & int_mask) << shift;
+    let int_mask = (1u32 << num_int_bits) - 1;
+    let frac_mask = (1u32 << num_frac_bits) - 1;
+    let int_part = u64::from((val_bits >> num_frac_bits) & int_mask) << shift;
     let frac_part = if num_frac_bits == 0 {
         0.0
     } else {
-        ((val_bits & frac_mask) as f64) / ((1u64 << num_frac_bits) as f64)
+        ((val_bits & frac_mask) as f64) / ((1u32 << num_frac_bits) as f64)
     };
-    let val = (int_part as f64) + frac_part;
-    (key, val)
+    (int_part as f64) + frac_part
 }

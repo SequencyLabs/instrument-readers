@@ -6,10 +6,10 @@ mod common;
 
 use common::{build_compound_file, encode_utf16le, link_chains};
 use encoding_rs::GB18030;
-use sequency_instruments::ole::{OLE_MAGIC, OleFile, place};
+use sequency_instruments::ole::{OLE_MAGIC, OleFile, ReadAt, place};
 use sequency_instruments::shimadzu::{
-    chromatograms, decode_deltas, parse_filetime, parse_inj_vol, parse_peak_table,
-    parse_properties, parse_trace, read_lcd, read_lcm, read_run,
+    chromatograms, chromatograms_ranged, decode_deltas, parse_filetime, parse_inj_vol,
+    parse_peak_table, parse_properties, parse_trace, read_lcd, read_lcm, read_run,
 };
 use sequency_instruments::{GradientStep, InstrumentError, Technique, VendorFormat};
 
@@ -687,4 +687,75 @@ fn ole_rejects_fat_sector_count_exceeding_file_size() {
     header[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
     let err = OleFile::parse(&header).unwrap_err();
     assert!(matches!(err, InstrumentError::InvalidOle(_)));
+}
+
+/// An in-memory file that records each batch of extents the reader announces.
+struct Prefetches<'a> {
+    data: &'a [u8],
+    batches: Vec<Vec<(usize, usize)>>,
+}
+
+impl<'a> ReadAt for Prefetches<'a> {
+    type Bytes = &'a [u8];
+
+    fn file_len(&self) -> usize {
+        self.data.len()
+    }
+
+    fn read_at(&mut self, start: usize, len: usize) -> sequency_instruments::Result<&'a [u8]> {
+        self.data.read_at(start, len)
+    }
+
+    fn prefetch(&mut self, extents: &[(usize, usize)]) -> sequency_instruments::Result<()> {
+        self.batches.push(extents.to_vec());
+        Ok(())
+    }
+}
+
+#[test]
+fn shimadzu_ranged_reads_match_full_reads_and_prefetch_each_trace_family_once() {
+    let long = pack_trace_stream(240, &vec![&[0x2F, 0xA0][..]; 1500]);
+    let short = pack_trace_stream(100, &[&[0x2F, 0xA0]]);
+    let mut status = pack_status_record(0.5, 1000.0, b"mV");
+    status.extend_from_slice(&pack_status_record(1.0, 1.0, b"uRIU"));
+
+    let pda = build_compound_file(&[
+        ("PDA 3D Raw Data/Max Plot", &long),
+        ("PDA 3D Raw Data/Max Plot Status", &status[..64]),
+        ("LSS Raw Data/Chromatogram Ch1", &short),
+        ("Other", &long),
+    ]);
+    let channels = build_compound_file(&[
+        ("PDA 3D Raw Data/Max Plot", &[]),
+        ("LSS Raw Data/Chromatogram Ch2", &long),
+        ("LSS Raw Data/Chromatogram Ch1", &short),
+        ("LSS Raw Data/Chromatogram Status", &status),
+        ("Other", &short),
+    ]);
+
+    for (lcd, family) in [
+        (&pda, "PDA 3D Raw Data/Max Plot"),
+        (&channels, "LSS Raw Data/Chromatogram "),
+    ] {
+        let full = chromatograms(lcd).unwrap();
+        assert!(!full.is_empty());
+        assert_eq!(chromatograms_ranged(&mut lcd.as_slice()).unwrap(), full);
+
+        let mut src = Prefetches {
+            data: lcd,
+            batches: Vec::new(),
+        };
+        assert_eq!(chromatograms_ranged(&mut src).unwrap(), full);
+        let ole = OleFile::parse(lcd).unwrap();
+        let traces: Vec<(usize, usize)> = ole
+            .streams()
+            .iter()
+            .filter(|s| s.name.starts_with(family))
+            .flat_map(|s| s.extents.iter().copied())
+            .collect();
+        assert_eq!(src.batches.last(), Some(&traces));
+    }
+
+    let truncated = &pda[..pda.len() - 1];
+    assert!(chromatograms_ranged(&mut &truncated[..]).is_err());
 }
