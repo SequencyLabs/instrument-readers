@@ -1,4 +1,10 @@
+import sys
 from collections.abc import Callable, Sequence
+
+if sys.version_info >= (3, 12):
+    from collections.abc import Buffer
+else:
+    from typing_extensions import Buffer
 
 class GradientStep:
     time_min: float
@@ -295,6 +301,12 @@ def mnova_j2k_frames(content: bytes) -> list[MnovaJ2kFrame]: ...
 
 class WrittenRefused(ValueError): ...
 SYSTEM_LOGINS: list[str]
+BINARY_MIN: int
+CLEAN_UNPLACED: str
+CLEAN_UNMASKED: str
+WRITTEN_DAMAGED: str
+WRITTEN_UNREADABLE: str
+WRITTEN_NO_READER: str
 WRITTEN_PARSED: str
 WRITTEN_REPORT: str
 WRITTEN_SIGNAL: str
@@ -314,3 +326,7 @@ def written_place(path: str) -> tuple[str, int]: ...
 def written_values(format: str, path: str, data: bytes) -> list[tuple[bytes, bytes, bytes, int | None, bool]]: ...
 def written_unpack(files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]: ...
 def written_pack(files: list[tuple[str, bytes]]) -> dict[str, bytes]: ...
+
+class FileCleaner:
+    def __init__(self, words: list[str]) -> None: ...
+    def changes(self, files: Sequence[tuple[str, Buffer]]) -> list[tuple[str, tuple[str, Buffer] | None, list[tuple[int, bytes, tuple[bytes, str] | None]]]]: ...

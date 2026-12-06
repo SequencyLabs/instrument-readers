@@ -31,3 +31,6 @@ needless_pass_by_value = "deny"
 [dependencies]
 pyo3 = { version = "0.30.1", features = ["extension-module"] }
 sequency-instruments = { path = "..", features = ["python"] }
+ring = "0.17"
+data-encoding = "2"
+pyo3-bytes = "0.8"

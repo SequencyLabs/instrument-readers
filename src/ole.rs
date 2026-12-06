@@ -329,6 +329,9 @@ pub fn place(extents: &[(usize, usize)], start: usize, end: usize) -> Vec<(usize
     let mut out = Vec::new();
     let mut offset = 0usize;
     for &(a, b) in extents {
+        if offset >= end {
+            break;
+        }
         let span = b.saturating_sub(a);
         let lo = start.max(offset);
         let hi = end.min(offset + span);

@@ -132,6 +132,9 @@ pub fn encodings(path: &str, data: &[u8]) -> &'static [&'static str] {
     }
 }
 pub fn place(path: &str) -> (&str, &str) {
+    if !path.contains('!') {
+        return (path, "0");
+    }
     let re = pattern!(
         Regex,
         r"(?i)\A(.+?\.(?:mnova|rx|dx|amx|pmx|sqx))!(\d+)/(.*)\z"

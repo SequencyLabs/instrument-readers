@@ -96,7 +96,7 @@ pub fn document(content: &[u8]) -> Result<MnovaDocument> {
         ));
         placed.push((at, value.1));
     }
-    for at in 0..content.len() {
+    for at in memchr::memchr_iter(b':', content).filter_map(|i| i.checked_sub(7)) {
         let Some(&[0, letter, 0, b':', 0, slash]) = content.get(at + 4..at + 10) else {
             continue;
         };
@@ -106,18 +106,25 @@ pub fn document(content: &[u8]) -> Result<MnovaDocument> {
         let Ok(span) = qt_string(content, at, true) else {
             continue;
         };
+        if span.1 - span.0 > LONGEST_PATH {
+            continue;
+        }
         let text = utf_16(&content[span.0..span.1]);
-        if span.1 - span.0 <= LONGEST_PATH && is_text(&text) {
+        if is_text(&text) {
             fields.push(field(span, "path", text));
             placed.push((at, span.1));
         }
     }
-    for at in 0..content.len() {
-        let rest = content.get(at + 4..).unwrap_or_default();
-        if !rest.starts_with(RICH_WIDE) && !rest.starts_with(RICH_NARROW) {
+    for mark in memchr::memchr_iter(b'!', content) {
+        let wide = mark
+            .checked_sub(3)
+            .is_some_and(|i| content[i..].starts_with(RICH_WIDE));
+        let Some(at) = mark.checked_sub(if wide { 7 } else { 5 }) else {
+            continue;
+        };
+        if !wide && !content[at + 4..].starts_with(RICH_NARROW) {
             continue;
         }
-        let wide = rest[0] == 0;
         let (start, end) = qt_string(content, at, wide)?;
         let bytes = &content[start..end];
         let text: Vec<char> = if wide {
@@ -264,29 +271,24 @@ fn history(content: &[u8]) -> Result<Vec<HistoryRecord>> {
 /// zero, then the QVariant type 6. Like a regular expression's matches, one does not start inside another.
 fn doubles(content: &[u8]) -> Vec<usize> {
     let mut found = Vec::new();
-    let mut at = 0;
-    while at + 4 <= content.len() {
-        if content[at..at + 3] == [0, 0, 0] && (0x02..=0x80).contains(&content[at + 3]) {
-            let mut pairs = 0;
-            let mut p = at + 4;
-            while pairs < 64
-                && content.get(p) == Some(&0)
-                && content
-                    .get(p + 1)
-                    .is_some_and(|&b| b.is_ascii_alphabetic() || b == b' ')
-            {
-                pairs += 1;
-                p += 2;
+    let mut consumed = 0;
+    for end in memmem::find_iter(content, &[0, 0, 0, 6]) {
+        let mut key = end;
+        while key >= consumed + 6 && end - key < 128 {
+            let [zero, letter] = [content[key - 2], content[key - 1]];
+            if zero != 0 || !(letter.is_ascii_alphabetic() || letter == b' ') {
+                break;
             }
-            if pairs > 0 && content.get(p..p + 4) == Some(&[0, 0, 0, 6]) {
-                if 2 * pairs == usize::from(content[at + 3]) {
-                    found.push(p + 4);
+            key -= 2;
+            let length = content[key - 1];
+            if content[key - 4..key - 1] == [0, 0, 0] && (2..=128).contains(&length) {
+                if usize::from(length) == end - key {
+                    found.push(end + 4);
                 }
-                at = p + 4;
-                continue;
+                consumed = end + 4;
+                break;
             }
         }
-        at += 1;
     }
     found
 }
@@ -326,27 +328,44 @@ fn may_start_string(seen: &[u8], at: usize) -> bool {
 /// `text` when it is ASCII words: a word of a letter and letters or digits, then more of them after separators, and
 /// perhaps a closing bracket; or a Windows path.
 fn words(text: &[u8]) -> Option<String> {
-    if !text.is_ascii() {
+    let path = matches!(text, [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
+    if path {
+        return text
+            .is_ascii()
+            .then(|| String::from_utf8_lossy(text).into_owned());
+    }
+    let [first, second, ..] = text else {
+        return None;
+    };
+    if !first.is_ascii_alphabetic() || !second.is_ascii_alphanumeric() {
         return None;
     }
-    let path = matches!(text, [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
-    let runs: Vec<&[u8]> = text
+    let mut runs = text
         .chunk_by(|a, b| a.is_ascii_alphanumeric() == b.is_ascii_alphanumeric())
-        .collect();
-    let separators = |run: &&[u8]| run.iter().all(|b| b" _.,:;()|/\\-".contains(b));
-    let shaped = runs
-        .first()
-        .is_some_and(|w| w.len() >= 2 && w[0].is_ascii_alphabetic())
-        && runs.iter().skip(1).step_by(2).all(separators)
-        && runs
-            .last()
-            .is_some_and(|r| r[0].is_ascii_alphanumeric() || *r == b")");
-    (path || shaped).then(|| String::from_utf8_lossy(text).into_owned())
+        .skip(1);
+    while let Some(separator) = runs.next() {
+        if !separator.iter().all(|b| b" _.,:;()|/\\-".contains(b)) {
+            return None;
+        }
+        if runs.next().is_none() && separator != b")" {
+            return None;
+        }
+    }
+    Some(String::from_utf8_lossy(text).into_owned())
 }
 
 /// `text` when it is UTF-16 of the characters a person types (`is_text`).
 fn utf_16_text(text: &[u8]) -> Option<String> {
-    utf16(text, u16::from_be_bytes).filter(|t| is_text(t))
+    let (units, tail) = text.as_chunks::<2>();
+    if !tail.is_empty()
+        || units.is_empty()
+        || !units
+            .iter()
+            .all(|&u| text_unit(u16::from_be_bytes(u).into()))
+    {
+        return None;
+    }
+    utf16(text, u16::from_be_bytes)
 }
 
 /// Whether `text` holds a word: three Latin letters, or two CJK characters.
@@ -362,12 +381,12 @@ fn has_word(text: &str) -> bool {
 
 /// Whether `text` is the characters a person types: printable ASCII and Latin-1, Greek, punctuation, and CJK.
 fn is_text(text: &str) -> bool {
-    !text.is_empty()
-        && text.chars().all(|c| {
-            matches!(c,
-                '\t' | '\r' | '\n' | '\u{20}'..='\u{7e}' | '\u{a0}'..='\u{ff}' | '\u{370}'..='\u{3ff}'
-                | '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
-        })
+    !text.is_empty() && text.chars().all(|c| text_unit(c.into()))
+}
+
+fn text_unit(c: u32) -> bool {
+    matches!(c, 9 | 10 | 13 | 0x20..=0x7e | 0xa0..=0xff | 0x370..=0x3ff | 0x2000..=0x206f
+        | 0x3000..=0x303f | 0x4e00..=0x9fff | 0xff00..=0xffef)
 }
 
 /// UTF-16 big-endian, each unpaired surrogate as U+FFFD.
@@ -433,6 +452,19 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(unplaced(&doc, &d.placed).is_empty());
+    }
+
+    #[test]
+    fn a_double_starts_after_its_whole_key_and_matched_records_do_not_overlap() {
+        let mut data = qt("Key");
+        data.extend(6u32.to_be_bytes());
+        let first = data.len();
+        data.extend([0, b'K', 0, b'e', 0, b'y', 0, 0, 0, 6]);
+        data.extend(qt("Longer key"));
+        data.extend(6u32.to_be_bytes());
+        assert_eq!(doubles(&data), [first, data.len()]);
+        data[3] = 4;
+        assert_eq!(doubles(&data), [data.len()]);
     }
 
     #[test]

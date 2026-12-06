@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 pub const TOO_TIGHT: &str = "a masked file no longer fits its stream in a MestReNova document";
 pub fn is_mnova(path: &str, data: &[u8]) -> bool {
-    path.to_lowercase().ends_with(".mnova") && data.starts_with(b"Mestrelab Research S.L.")
+    data.starts_with(b"Mestrelab Research S.L.") && path.to_lowercase().ends_with(".mnova")
 }
 pub fn kept(path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
     if !is_mnova(path, data) {
@@ -33,8 +33,14 @@ fn zip_pattern(files: &[(&str, &[u8])]) -> Option<&'static regex::Regex> {
 }
 
 pub fn unpack(files: &[(&str, &[u8])]) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    unpack_as(files, zip_pattern(files))
+}
+
+pub(super) fn unpack_as(
+    files: &[(&str, &[u8])],
+    zipped: Option<&regex::Regex>,
+) -> Result<Vec<(String, Vec<u8>)>, Error> {
     let mut out = Vec::new();
-    let zipped = zip_pattern(files);
     for &(path, data) in files {
         let mut at = data.len();
         if is_mnova(path, data) {

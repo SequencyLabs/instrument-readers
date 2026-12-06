@@ -1,5 +1,9 @@
 //! Values written by a lab into instrument files, located by byte offset or surrounding bytes.
 mod archive;
+mod clean;
+mod words;
+pub use clean::*;
+pub use words::{Pattern, Words};
 mod lcd;
 pub mod mnova_document;
 mod patterns;
@@ -31,6 +35,8 @@ pub const NO_SLOT: &str = "a masked member no longer fits its slot in an OpenLab
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("no word matcher for {0}")]
+    MissingEncoding(&'static str),
     #[error("{0}")]
     Invalid(String),
     #[error("{0}")]

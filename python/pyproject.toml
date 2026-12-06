@@ -28,6 +28,7 @@ Homepage = "https://github.com/SequencyLabs/instrument-readers"
 Repository = "https://github.com/SequencyLabs/instrument-readers"
 
 [tool.maturin]
+config = ["profile.release.opt-level=3"]
 module-name = "sequency_instruments"
 include = ["sequency_instruments.pyi"]
 

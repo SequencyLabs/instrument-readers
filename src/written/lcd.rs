@@ -53,27 +53,39 @@ fn spans(name: &str, data: &[u8]) -> Result<Vec<Span>, Error> {
                 }
             }
         }
-    } else if !pattern!(Regex, LCD_KEPT).is_match(name) {
-        spans.push((0, data.len(), false));
     }
     Ok(spans)
 }
 
 pub(super) fn read(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
-    let file = ole::OleFile::parse(data)?;
+    let file = ole::read_layout(&mut &*data)?;
     let mut out = Vec::new();
-    for info in file.streams() {
-        let stream = file.require_stream(&info.name)?;
-        for (start, end, personal) in spans(&info.name, &stream)? {
+    for info in &file.streams {
+        if info.name.ends_with("File Property")
+            || info.name.ends_with("File Property Original")
+            || info.name.starts_with("GUMM_Information/")
+        {
+            let stream = match info.extents.as_slice() {
+                &[(a, b)] => std::borrow::Cow::Borrowed(&data[a..b]),
+                _ => std::borrow::Cow::Owned(ole::read_stream(&mut &*data, info)?),
+            };
+            for (start, end, personal) in spans(&info.name, &stream)? {
+                out.extend(
+                    ole::place(&info.extents, start, end)
+                        .into_iter()
+                        .map(|(a, b)| Value::placed(data, a, b, personal)),
+                );
+            }
+        } else if !pattern!(Regex, LCD_KEPT).is_match(&info.name) {
             out.extend(
-                ole::place(&info.extents, start, end)
-                    .into_iter()
-                    .map(|(a, b)| Value::placed(data, a, b, personal)),
+                info.extents
+                    .iter()
+                    .map(|&(a, b)| Value::placed(data, a, b, false)),
             );
         }
     }
     out.extend(
-        file.unallocated()
+        file.unallocated
             .iter()
             .map(|&(a, b)| Value::placed(data, a, b, false)),
     );

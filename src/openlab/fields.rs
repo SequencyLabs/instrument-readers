@@ -151,8 +151,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("CustomField[IsCombined]/Value", KEPT),
     ("CustomField[CalibrationGroupsAreCorrect]/Value", KEPT),
 ];
-const INJECTION_FIELDS: &[(&str, &str)] = &[("DocInfo/Description", KEPT)];
-const SEQUENCE_FIELDS: &[(&str, &str)] = &[("coreProperties/title", TYPED)];
+static RULES: std::sync::LazyLock<BTreeMap<&str, &str>> =
+    std::sync::LazyLock::new(|| FIELDS.iter().copied().collect());
 const XML_TAG: &str = r#"(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*(/?)>"#;
 const XML_ATTRIBUTE: &str = r#"([^\s=]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"#;
 const NUMBER: &str = r#"[-+\d.eE:TZ ,/;]*|[0-9a-fA-F-]{32,36}|true|false|True|False"#;
@@ -162,12 +162,22 @@ const PLACEHOLDER: &str = "TODO: need user name here";
 /// Offset of each decoded UTF-8 boundary in the original Latin-1 or UTF-16LE view.
 pub(crate) struct Text<'a> {
     pub text: Cow<'a, str>,
-    offsets: Vec<usize>,
+    offsets: Offsets,
+}
+enum Offsets {
+    Linear { start: usize, width: usize },
+    Mapped(Vec<usize>),
 }
 impl<'a> Text<'a> {
     pub(crate) fn utf16(data: &[u8], start: usize) -> Result<Self, Error> {
         let text = crate::binary::utf16(data, u16::from_le_bytes)
             .ok_or_else(|| Error::Invalid("not UTF-16".into()))?;
+        if text.is_ascii() {
+            return Ok(Self {
+                text: text.into(),
+                offsets: Offsets::Linear { start, width: 2 },
+            });
+        }
         if text.chars().count() * 2 != data.len() {
             return Err(Error::Invalid("not UTF-16 of the basic plane".into()));
         }
@@ -181,7 +191,7 @@ impl<'a> Text<'a> {
         offsets[text.len()] = start + width * text.chars().count();
         Self {
             text: text.into(),
-            offsets,
+            offsets: Offsets::Mapped(offsets),
         }
     }
     fn from_xml(data: &'a [u8]) -> Result<Self, Error> {
@@ -196,30 +206,130 @@ impl<'a> Text<'a> {
                 text: std::str::from_utf8(data)
                     .map_err(|e| Error::Invalid(e.to_string()))?
                     .into(),
-                offsets: vec![],
+                offsets: Offsets::Linear { start: 0, width: 1 },
             });
         }
         Ok(Self::mapped(crate::binary::latin_1(data), 0, 1))
     }
     pub(crate) fn at(&self, i: usize) -> usize {
-        self.offsets.get(i).copied().unwrap_or(i)
+        match &self.offsets {
+            Offsets::Linear { start, width } => start + width * i,
+            Offsets::Mapped(offsets) => offsets[i],
+        }
     }
 }
 
-type Field = (usize, usize, String, String);
+type Field<'a> = (usize, usize, String, &'a str);
 const BLANK: [char; 4] = [' ', '\t', '\r', '\n'];
 fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
-fn scan_fields(source: &Text<'_>) -> Result<Vec<Field>, Error> {
+struct Tag<'a> {
+    start: usize,
+    end: usize,
+    name: Option<&'a str>,
+    closing: bool,
+    single: bool,
+}
+
+type Attribute<'a> = (&'a str, usize, &'a str);
+
+fn name_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || b"_-:.".contains(b))
+        .count()
+}
+
+fn spaces(bytes: &[u8]) -> usize {
+    bytes.iter().take_while(|b| b.is_ascii_whitespace()).count()
+}
+
+/// Read ordinary ASCII element and attribute names in one pass. The original
+/// grammar handles declarations, comments, unusual names and malformed tags.
+fn simple_tag<'a>(text: &'a str, start: usize, attrs: &mut Vec<Attribute<'a>>) -> Option<Tag<'a>> {
+    let bytes = text.as_bytes();
+    let closing = bytes.get(start + 1) == Some(&b'/');
+    let name_start = start + 1 + usize::from(closing);
+    let mut end = name_start + name_len(&bytes[name_start..]);
+    if end == name_start {
+        return None;
+    }
+    let name = &text[name_start..end];
+    loop {
+        let space = spaces(&bytes[end..]);
+        end += space;
+        let single = bytes.get(end) == Some(&b'/');
+        if bytes.get(end + usize::from(single)) == Some(&b'>') {
+            return Some(Tag {
+                start,
+                end: end + usize::from(single) + 1,
+                name: Some(name),
+                closing,
+                single,
+            });
+        }
+        if space == 0 {
+            return None;
+        }
+        let key_end = end + name_len(&bytes[end..]);
+        let key = &text[end..key_end];
+        let equals = key_end + spaces(&bytes[key_end..]);
+        if key.is_empty() || bytes.get(equals) != Some(&b'=') {
+            return None;
+        }
+        let quote = equals + 1 + spaces(&bytes[equals + 1..]);
+        let delimiter = *bytes.get(quote)?;
+        if !matches!(delimiter, b'\'' | b'"') {
+            return None;
+        }
+        let value = quote + 1;
+        end = value + memchr::memchr(delimiter, &bytes[value..])?;
+        attrs.push((key, value, &text[value..end]));
+        end += 1;
+    }
+}
+
+fn next_tag<'a>(
+    text: &'a str,
+    from: usize,
+    tags: &Regex,
+    locs: &mut regex::CaptureLocations,
+    attrs: &mut Vec<Attribute<'a>>,
+) -> Option<Tag<'a>> {
+    let start = from + memchr::memchr(b'<', &text.as_bytes()[from..])?;
+    attrs.clear();
+    if let Some(tag) = simple_tag(text, start, attrs) {
+        return Some(tag);
+    }
+    attrs.clear();
+    let full = tags.captures_read_at(locs, text, start)?;
+    if let Some((a, b)) = locs.get(3) {
+        for attr in pattern!(Regex, XML_ATTRIBUTE).captures_iter(&text[a..b]) {
+            if let (Some(key), Some(val)) = (attr.get(1), attr.get(2).or_else(|| attr.get(3))) {
+                attrs.push((key.as_str(), a + val.start(), val.as_str()));
+            }
+        }
+    }
+    Some(Tag {
+        start: full.start(),
+        end: full.end(),
+        name: locs.get(2).map(|(a, b)| &text[a..b]),
+        closing: locs.get(1).is_some_and(|(a, b)| a != b),
+        single: locs.get(4).is_some_and(|(a, b)| a != b),
+    })
+}
+
+fn scan_fields<'a>(source: &'a Text<'_>) -> Result<Vec<Field<'a>>, Error> {
     let mut frames: Vec<(&str, &str)> = Vec::new();
     let mut fields = Vec::new();
     let mut end = 0;
-    let attr = pattern!(Regex, XML_ATTRIBUTE);
-    for tag in pattern!(Regex, XML_TAG).captures_iter(&source.text) {
-        let Some(full) = tag.get(0) else { continue };
-        let body = &source.text[end..full.start()];
+    let mut attrs = Vec::new();
+    let tags = pattern!(Regex, XML_TAG);
+    let mut locs = tags.capture_locations();
+    while let Some(tag) = next_tag(&source.text, end, tags, &mut locs, &mut attrs) {
+        let body = &source.text[end..tag.start];
         let value = body.trim_matches(BLANK);
         if let Some(&(name, _)) = frames.last()
             && !value.is_empty()
@@ -243,41 +353,35 @@ fn scan_fields(source: &Text<'_>) -> Result<Vec<Field>, Error> {
                 source.at(start),
                 source.at(start + value.len()),
                 field,
-                value.into(),
+                value,
             ));
         }
-        end = full.end();
-        let Some(name) = tag.get(2) else {
+        end = tag.end;
+        let Some(name) = tag.name else {
             continue;
         };
-        if tag.get(1).is_some_and(|m| !m.is_empty()) {
+        if tag.closing {
             frames
                 .pop()
                 .ok_or_else(|| Error::Invalid("unmatched closing XML tag".into()))?;
             continue;
         }
         let mut named = "";
-        if let Some(attrs) = tag.get(3) {
-            for a in attr.captures_iter(attrs.as_str()) {
-                if let (Some(key), Some(val)) = (a.get(1), a.get(2).or_else(|| a.get(3))) {
-                    if key.as_str() == "Name" {
-                        named = val.as_str();
-                    }
-                    if !key.as_str().starts_with("xmlns")
-                        && !val.as_str().trim_matches(BLANK).is_empty()
-                    {
-                        fields.push((
-                            source.at(attrs.start() + val.start()),
-                            source.at(attrs.start() + val.end()),
-                            format!("@{}", local(key.as_str())),
-                            val.as_str().into(),
-                        ));
-                    }
-                }
+        for &(key, start, value) in &attrs {
+            if key == "Name" {
+                named = value;
+            }
+            if !key.starts_with("xmlns") && !value.trim_matches(BLANK).is_empty() {
+                fields.push((
+                    source.at(start),
+                    source.at(start + value.len()),
+                    format!("@{}", local(key)),
+                    value,
+                ));
             }
         }
-        if tag.get(4).is_none_or(|m| m.is_empty()) {
-            frames.push((local(name.as_str()), named));
+        if !tag.single {
+            frames.push((local(name), named));
         }
     }
     Ok(fields)
@@ -321,24 +425,25 @@ pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, 
     ]
     .iter()
     .any(|s| name.ends_with(s));
-    let mut rules: BTreeMap<_, _> = FIELDS.iter().copied().collect();
-    if name.ends_with("/injectionacaml") {
-        rules.extend(INJECTION_FIELDS.iter().copied());
-    }
-    if name.contains(".sqx!") {
-        rules.extend(SEQUENCE_FIELDS.iter().copied());
-    }
+    let injection = name.ends_with("/injectionacaml");
+    let sequence = name.contains(".sqx!");
+    let rule = |field: &str| match field {
+        "DocInfo/Description" if injection => Some(KEPT),
+        "coreProperties/title" if sequence => Some(TYPED),
+        _ => RULES.get(field).copied(),
+    };
     let source = Text::from_xml(data)?;
     let mut out = Vec::new();
     for (start, end, field, text) in scan_fields(&source)? {
-        let unnamed = pattern!(Regex, r"\[.*\]").replace(&field, "");
-        let last = field.rsplit('/').next().unwrap_or("");
-        let rule = [field.as_str(), unnamed.as_ref(), last]
-            .into_iter()
-            .find_map(|key| rules.get(key).copied());
-        if rule.is_none()
-            && whole
-            && !pattern!(Regex, &format!(r"\A(?:{NUMBER})\z")).is_match(&text)
+        let rule = rule(&field)
+            .or_else(|| {
+                field
+                    .contains('[')
+                    .then(|| pattern!(Regex, r"\[.*\]").replace(&field, ""))
+                    .and_then(|s| rule(&s))
+            })
+            .or_else(|| rule(field.rsplit('/').next().unwrap_or("")));
+        if rule.is_none() && whole && !pattern!(Regex, &format!(r"\A(?:{NUMBER})\z")).is_match(text)
         {
             return Err(Error::Refused(UNCLASSIFIED));
         }
@@ -347,7 +452,7 @@ pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, 
                 data,
                 start,
                 end,
-                rule == Some(PERSON) && login(&crate::html::unescape(&text)),
+                rule == Some(PERSON) && login(&crate::html::unescape(text)),
             ));
         }
     }
@@ -378,6 +483,42 @@ pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bare_tags_and_the_fallback_scan_the_same_markup() {
+        let tags = pattern!(Regex, XML_TAG);
+        let mut locs = tags.capture_locations();
+        let mut attrs = Vec::new();
+        let text = "<m a = 'x>y' n:q='W' /><odd 属性='字'></odd><!-- <skip> --><a>A</a><b c='v' /><d/><bad /<x:y><读取>Z</读取></x:y><tail";
+        let mut end = 0;
+        for capture in tags.captures_iter(text) {
+            let tag = next_tag(text, end, tags, &mut locs, &mut attrs).unwrap();
+            let full = capture.get(0).unwrap();
+            assert_eq!((tag.start, tag.end), (full.start(), full.end()));
+            assert_eq!(tag.name, capture.get(2).map(|m| m.as_str()));
+            assert_eq!(tag.closing, capture.get(1).is_some_and(|m| !m.is_empty()));
+            assert_eq!(tag.single, capture.get(4).is_some_and(|m| !m.is_empty()));
+            let expected: Vec<_> = capture
+                .get(3)
+                .into_iter()
+                .flat_map(|part| {
+                    pattern!(Regex, XML_ATTRIBUTE)
+                        .captures_iter(part.as_str())
+                        .map(move |attr| {
+                            let val = attr.get(2).or_else(|| attr.get(3)).unwrap();
+                            (
+                                attr.get(1).unwrap().as_str(),
+                                part.start() + val.start(),
+                                val.as_str(),
+                            )
+                        })
+                })
+                .collect();
+            assert_eq!(attrs, expected);
+            end = tag.end;
+        }
+        assert!(next_tag(text, end, tags, &mut locs, &mut attrs).is_none());
+    }
 
     #[test]
     fn fields_point_to_original_bytes_around_non_ascii_text() {

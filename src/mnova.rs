@@ -175,8 +175,10 @@ pub fn parse_embedded(content: &[u8]) -> Result<Vec<MnovaEmbedded>> {
 pub fn parse_rows(content: &[u8]) -> Result<Vec<MnovaRow>> {
     let mut found = Vec::new();
     let mut i = 0usize;
-    while i + 13 <= content.len() {
-        if content[i..i + 12] == ROW_PREFIX && matches!(content[i + 12], 0 | 1) {
+    let prefix = memmem::Finder::new(&ROW_PREFIX);
+    while let Some(offset) = prefix.find(&content[i..]) {
+        i += offset;
+        if matches!(content.get(i + 12), Some(0 | 1)) {
             let at = i + 17;
             let shows = match (
                 read_u32_be(content, at),
@@ -226,9 +228,9 @@ pub fn parse_measurements(content: &[u8]) -> Vec<(usize, usize)> {
             spans.push((at - 12, end));
         }
     }
-    let mut i = 0usize;
-    while i + 19 <= content.len() {
-        if content[i + 4..i + 11] == [0, 0, 0, 0, 1, 0, 0]
+    for i in memchr_iter(5, content).filter_map(|at| at.checked_sub(13)) {
+        if i + 19 <= content.len()
+            && content[i + 4..i + 11] == [0, 0, 0, 0, 1, 0, 0]
             && matches!(content[i + 11], 2 | 4 | 8 | 32)
             && content[i + 12..i + 15] == [0, 5, 0]
             && content[i + 15] == content[i + 11]
@@ -245,7 +247,6 @@ pub fn parse_measurements(content: &[u8]) -> Vec<(usize, usize)> {
                 spans.push((i, end));
             }
         }
-        i += 1;
     }
     spans.sort_unstable();
     spans
