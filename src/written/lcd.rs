@@ -1,8 +1,16 @@
-use super::{Error, MaskEncoding, Value, ole, pattern, patterns::*, personal_re};
+use super::{
+    Encoding, Error, Kept, Kind, MaskEncoding, Value, ole, pattern, patterns::*, personal_re,
+};
 use crate::openlab::Text;
 use regex::Regex;
 
-type Span = (usize, usize, bool);
+/// A field of a stream: where it sits, and whether the cleaner masks it, as a person's or not, or keeps it, by the
+/// name LabSolutions gives it.
+type Span = (usize, usize, Role);
+enum Role {
+    Masked(bool),
+    Kept(String),
+}
 fn spans(name: &str, data: &[u8]) -> Result<Vec<Span>, Error> {
     let mut spans = Vec::new();
     if name.ends_with("File Property") || name.ends_with("File Property Original") {
@@ -16,7 +24,7 @@ fn spans(name: &str, data: &[u8]) -> Result<Vec<Span>, Error> {
                     .all(|c| c.is_ascii_digit() || b"-.".contains(c))
                 && let Some(v) = m.get(2)
             {
-                spans.push((v.start(), v.end(), personal.is_match(key)));
+                spans.push((v.start(), v.end(), Role::Masked(personal.is_match(key))));
             }
         }
     } else if name.starts_with("GUMM_Information/") {
@@ -48,8 +56,17 @@ fn spans(name: &str, data: &[u8]) -> Result<Vec<Span>, Error> {
                                 | "ScaleUnit"
                                 | "DeviceProductName"
                         );
+                let (start, end) = (source.at(v.start()), source.at(v.end()));
                 if !vendor && !pattern!(Regex, GUMM_NUMBER).is_match(value) {
-                    spans.push((source.at(v.start()), source.at(v.end()), false));
+                    spans.push((start, end, Role::Masked(false)));
+                } else if key == "Val" {
+                    spans.push((
+                        start,
+                        end,
+                        Role::Kept(format!("GUMM_Information Val of {unit}")),
+                    ));
+                } else {
+                    spans.push((start, end, Role::Kept(format!("GUMM_Information {key}"))));
                 }
             }
         }
@@ -58,8 +75,19 @@ fn spans(name: &str, data: &[u8]) -> Result<Vec<Span>, Error> {
 }
 
 pub(super) fn read(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
+    Ok(fields(data)?.0)
+}
+
+/// Each string of a `GUMM_Information` stream the cleaner keeps, such as a module's model or serial number, in
+/// UTF-16, at each extent of its stream it sits in.
+pub(super) fn kept(data: &[u8]) -> Result<Vec<Kept>, Error> {
+    Ok(fields(data)?.1)
+}
+
+fn fields(data: &[u8]) -> Result<(Vec<Value<'_>>, Vec<Kept>), Error> {
     let file = ole::read_layout(&mut &*data)?;
     let mut out = Vec::new();
+    let mut kept = Vec::new();
     for info in &file.streams {
         if info.name.ends_with("File Property")
             || info.name.ends_with("File Property Original")
@@ -74,12 +102,22 @@ pub(super) fn read(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
             } else {
                 MaskEncoding::Bytes
             };
-            for (start, end, personal) in spans(&info.name, &stream)? {
-                out.extend(
-                    ole::place(&info.extents, start, end)
-                        .into_iter()
-                        .map(|(a, b)| Value::placed_encoded(data, a, b, personal, encoding)),
-                );
+            for (start, end, role) in spans(&info.name, &stream)? {
+                let pieces = ole::place(&info.extents, start, end);
+                match role {
+                    Role::Masked(personal) => out.extend(
+                        pieces
+                            .into_iter()
+                            .map(|(a, b)| Value::placed_encoded(data, a, b, personal, encoding)),
+                    ),
+                    Role::Kept(field) => kept.push(Kept {
+                        field,
+                        pieces,
+                        encoding: Encoding::Utf16Le,
+                        xml: true,
+                        kind: Kind::Text,
+                    }),
+                }
             }
         } else if !pattern!(Regex, LCD_KEPT).is_match(&info.name) {
             out.extend(
@@ -94,5 +132,5 @@ pub(super) fn read(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
             .iter()
             .map(|&(a, b)| Value::placed_encoded(data, a, b, false, MaskEncoding::Zero)),
     );
-    Ok(out)
+    Ok((out, kept))
 }

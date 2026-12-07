@@ -1,6 +1,7 @@
 //! Typed byte-accounting structures shared by the Agilent MassHunter XML and `QualResult.bin` readers.
 
 use crate::error::{InstrumentError, Result};
+use crate::written::{Encoding, Kept, Kind};
 
 /// Whether `s` holds a character of the Unicode Han script. This crate is mirrored on its own, so it reads the
 /// script from Unicode rather than from sequency-chinese.
@@ -140,6 +141,49 @@ impl ParsedFile {
             )));
         }
         Ok(())
+    }
+}
+
+impl ParsedFile {
+    /// What each string span is, for the cleaner's check of the strings it keeps (`written::kept`): masked where
+    /// a mask span covers it, and a number where it is a numeric peak label the parser read by its grammar. A
+    /// vendor constant is a string the parser refuses the file for unless it is in a closed table: a vendor code
+    /// (`is_valid_qual_vendor_value`, or the XML schema's vendor values), an assembly name (`KNOWN_LIBRARIES`), a
+    /// class name (`KNOWN_CLASSES`, or `KNOWN_SYSTEM_TYPES` and `KNOWN_TYPES` where a member's type names it), a
+    /// member name (`KNOWN_CLASS_MEMBERS`, or a dictionary entry's numbered grammar), or a localized vendor label.
+    /// Any other string left unmasked is text.
+    #[must_use]
+    pub(crate) fn classify_strings(&self, xml: bool) -> Vec<Kept> {
+        self.spans
+            .iter()
+            .filter_map(|s| match s.kind {
+                FieldKind::String(_, role) if s.start < s.end => Some((s, role)),
+                _ => None,
+            })
+            .map(|(s, role)| {
+                let masked = self
+                    .mask_spans
+                    .iter()
+                    .any(|m| m.start <= s.start && s.end <= m.end);
+                let kind = match role {
+                    _ if masked => Kind::Masked,
+                    StringRole::NumericLabel => Kind::Number,
+                    StringRole::VendorCode
+                    | StringRole::AssemblyName
+                    | StringRole::ClassName
+                    | StringRole::LocalizedVendor
+                    | StringRole::MemberName => Kind::Constant,
+                    StringRole::LabTyped
+                    | StringRole::Path
+                    | StringRole::TrailingSlack
+                    | StringRole::Person => Kind::Text,
+                };
+                Kept {
+                    xml,
+                    ..Kept::new(format!("{role:?}"), s.start, s.end, Encoding::Utf8).of(kind)
+                }
+            })
+            .collect()
     }
 }
 

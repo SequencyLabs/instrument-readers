@@ -22,7 +22,7 @@ use self::decode::{
 };
 use self::metadata::{collect_bundle, is_uv_function, parse_functns_inf, parse_header_txt};
 
-pub(crate) use self::mask::select_fields_to_mask;
+pub(crate) use self::mask::{classify_strings, select_fields_to_mask};
 pub(crate) use self::parse::parse_file;
 pub use self::readiness::{WatersBundleFile, is_bundle_ready};
 

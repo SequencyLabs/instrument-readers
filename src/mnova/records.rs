@@ -5,11 +5,11 @@ use super::rich::{gbk, rich};
 use super::{
     MnovaEmbedded, MnovaRow, NULL_STR, invalid, parse_embedded, parse_measurements, parse_rows,
 };
+use crate::written::{is_chinese, is_han};
 use memchr::memmem;
 
 use crate::binary::{latin_1, read_f64_be, read_u32_be, utf16, utf16_units};
 use crate::error::Result;
-use crate::written::pattern;
 
 const HISTORY: &[u8] = b"\0\0\0\x0aMestReNova";
 const SETTING: &[u8] = b"\0\0\0\x1c\0\0\0\x0c\0\0\0\0\0\0\0\0\xff\xff\xff\xff\0\0\0\x06";
@@ -452,15 +452,8 @@ fn is_text(text: &str) -> bool {
 }
 
 fn text_unit(c: u32) -> bool {
-    matches!(c, 9 | 10 | 13 | 0x20..=0x7e | 0xa0..=0xff | 0x370..=0x3ff | 0x2000..=0x206f
-        | 0x3000..=0x303f | 0xff00..=0xffef)
-        || char::from_u32(c).is_some_and(is_han)
-}
-
-/// Whether `c` is of the Unicode Han script. This crate is mirrored on its own, so it reads the script from Unicode
-/// rather than from sequency-chinese.
-fn is_han(c: char) -> bool {
-    pattern!(regex::Regex, r"^\p{Han}$").is_match(c.encode_utf8(&mut [0; 4]))
+    matches!(c, 9 | 10 | 13 | 0x20..=0x7e | 0xa0..=0xff | 0x370..=0x3ff | 0x2000..=0x206f)
+        || char::from_u32(c).is_some_and(is_chinese)
 }
 
 /// UTF-16 big-endian, each unpaired surrogate as U+FFFD.

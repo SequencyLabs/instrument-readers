@@ -520,10 +520,10 @@ fn registry_classifies_masshunter_binary_files_and_marks_cd_and_stg_byte_complet
     assert_eq!(fmt.kind("r.d/acqdata/vwd1.cd"), Some(PARSED));
     assert_eq!(fmt.kind("r.d/acqdata/vwd1.cg"), Some(SIGNAL));
     assert_eq!(fmt.kind("r.d/acqdata/mspeak.bin"), Some(SIGNAL));
-    assert!(fmt.byte_complete("r.d/acqdata/test.m/191_1.stg"));
-    assert!(fmt.byte_complete("r.d/acqdata/vwd1.cd"));
-    assert!(fmt.byte_complete("r.d/acqdata/sample_info.xml"));
-    assert!(fmt.byte_complete("r.d/results/qual/qualresult.bin"));
+    assert!(fmt.classify("r.d/acqdata/test.m/191_1.stg").is_some());
+    assert!(fmt.classify("r.d/acqdata/vwd1.cd").is_some());
+    assert!(fmt.classify("r.d/acqdata/sample_info.xml").is_some());
+    assert!(fmt.classify("r.d/results/qual/qualresult.bin").is_some());
 }
 
 #[test]

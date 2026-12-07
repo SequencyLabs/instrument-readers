@@ -14,8 +14,9 @@ use std::collections::HashSet;
 use regex::Regex;
 
 use crate::thermo::schema::GDH_STATIC_LABELS;
-use crate::thermo::types::{ParsedThermo, StringEncoding, StringRole};
+use crate::thermo::types::{ParsedThermo, StringEncoding, StringField, StringRole};
 use crate::written::pattern;
+use crate::written::{Encoding, Kept, Kind};
 
 /// One byte span in the outer Thermo file selected for in-place by-field masking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +130,125 @@ fn is_safe_generic_header_label(text: &str) -> bool {
     .is_match(text)
 }
 
+/// Whether the masker masks `sf`, and if so whether it is personal and why: always for a role a lab writes, and
+/// otherwise unless its text is in the role's closed vendor set or strict number, date or version grammar.
+fn decision(sf: &StringField) -> Option<(bool, &'static str)> {
+    match sf.role {
+        StringRole::AuditLogin => Some((true, "FileHeader audit login")),
+        StringRole::StatusLogUser => Some((true, "InstLog user login")),
+        StringRole::OleMethodXmlPersonal => Some((true, "OLE2 SiiXcalibur personal property")),
+        StringRole::SeqRowSampleName => Some((false, "SeqRow sample name")),
+        StringRole::SeqRowSampleId => Some((false, "SeqRow sample ID")),
+        StringRole::SeqRowComment => Some((false, "SeqRow comment")),
+        StringRole::SeqRowUserLabel => Some((false, "SeqRow user label")),
+        StringRole::SeqRowPath => Some((false, "SeqRow path/file")),
+        StringRole::SeqRowVial => Some((false, "SeqRow vial")),
+        StringRole::SeqRowExtra => Some((false, "SeqRow extra field")),
+        StringRole::UserLabelHeading => Some((false, "user label heading")),
+        StringRole::AutoSamplerText => Some((false, "AutoSamplerInfo text")),
+        StringRole::RawFileInfoHost => Some((false, "RawFileInfo host")),
+        StringRole::MethodPath => Some((false, "MethodFile original path")),
+        StringRole::RunHeaderPath => Some((false, "RunHeader file path slot")),
+        StringRole::StatusLogAuditText => Some((false, "InstLog audit message/text")),
+        StringRole::OleMethodXmlSensitive => Some((false, "OLE2 SiiXcalibur sensitive XML value")),
+        StringRole::OleMethodTextSensitive => Some((false, "OLE2 method text sensitive value")),
+        StringRole::FileHeaderTag => {
+            if sf.text != "New Method" {
+                Some((false, "FileHeader tag"))
+            } else {
+                None
+            }
+        }
+        StringRole::MethodDeviceName => {
+            if !is_safe_vendor_device_name(&sf.text) {
+                Some((false, "MethodFile non-vendor device name"))
+            } else {
+                None
+            }
+        }
+        StringRole::RunHeaderChannelTag => {
+            if !is_safe_channel_tag(&sf.text) {
+                Some((false, "RunHeader non-standard channel tag"))
+            } else {
+                None
+            }
+        }
+        StringRole::InstIdName => {
+            if !is_safe_inst_id_name(&sf.text) {
+                Some((false, "InstID name"))
+            } else {
+                None
+            }
+        }
+        StringRole::InstIdVendor => {
+            if !is_safe_inst_id_vendor(&sf.text) {
+                Some((false, "InstID non-vendor field"))
+            } else {
+                None
+            }
+        }
+        StringRole::GenericHeaderLabel => {
+            if !is_safe_generic_header_label(&sf.text) {
+                Some((false, "non-standard GenericDataHeader label"))
+            } else {
+                None
+            }
+        }
+        StringRole::StatusLogValue => {
+            if !is_safe_status_log_value(&sf.text) {
+                Some((false, "non-standard InstLog value"))
+            } else {
+                None
+            }
+        }
+        StringRole::ErrorLogMessage => {
+            if !is_safe_error_log_message(&sf.text) {
+                Some((false, "ErrorLog message"))
+            } else {
+                None
+            }
+        }
+        StringRole::ScanEventName => {
+            if !is_safe_scan_event_name(&sf.text) {
+                Some((false, "ScanEvent non-standard label"))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// What each string of a parsed Thermo file is, for the cleaner's check of the strings it keeps
+/// (`written::kept`): masked where `decision` masks it, and otherwise a vendor constant, as `decision` keeps only
+/// text in a closed set or a strict grammar.
+#[must_use]
+pub fn classify_strings(doc: &ParsedThermo) -> Vec<Kept> {
+    doc.strings
+        .iter()
+        .filter(|sf| !sf.extents.is_empty())
+        .map(|sf| {
+            let encoding = match sf.encoding {
+                StringEncoding::Utf16Le => Encoding::Utf16Le,
+                StringEncoding::Utf8 | StringEncoding::Ascii | StringEncoding::Zero => {
+                    Encoding::Utf8
+                }
+            };
+            let kind = if !sf.text.is_empty() && decision(sf).is_some() {
+                Kind::Masked
+            } else {
+                Kind::Constant
+            };
+            Kept {
+                field: format!("{:?}", sf.role),
+                pieces: sf.extents.clone(),
+                encoding,
+                xml: false,
+                kind,
+            }
+        })
+        .collect()
+}
+
 /// Selects every outer-file byte span that should be masked for a parsed Thermo `.raw` or `.sld`.
 #[must_use]
 pub fn select_fields_to_mask(data: &[u8], doc: &ParsedThermo) -> Vec<MaskedField> {
@@ -156,91 +276,7 @@ pub fn select_fields_to_mask(data: &[u8], doc: &ParsedThermo) -> Vec<MaskedField
             continue;
         }
 
-        let decision: Option<(bool, &'static str)> = match sf.role {
-            StringRole::AuditLogin => Some((true, "FileHeader audit login")),
-            StringRole::StatusLogUser => Some((true, "InstLog user login")),
-            StringRole::OleMethodXmlPersonal => Some((true, "OLE2 SiiXcalibur personal property")),
-            StringRole::SeqRowSampleName => Some((false, "SeqRow sample name")),
-            StringRole::SeqRowSampleId => Some((false, "SeqRow sample ID")),
-            StringRole::SeqRowComment => Some((false, "SeqRow comment")),
-            StringRole::SeqRowUserLabel => Some((false, "SeqRow user label")),
-            StringRole::SeqRowPath => Some((false, "SeqRow path/file")),
-            StringRole::SeqRowVial => Some((false, "SeqRow vial")),
-            StringRole::SeqRowExtra => Some((false, "SeqRow extra field")),
-            StringRole::UserLabelHeading => Some((false, "user label heading")),
-            StringRole::AutoSamplerText => Some((false, "AutoSamplerInfo text")),
-            StringRole::RawFileInfoHost => Some((false, "RawFileInfo host")),
-            StringRole::MethodPath => Some((false, "MethodFile original path")),
-            StringRole::RunHeaderPath => Some((false, "RunHeader file path slot")),
-            StringRole::StatusLogAuditText => Some((false, "InstLog audit message/text")),
-            StringRole::OleMethodXmlSensitive => {
-                Some((false, "OLE2 SiiXcalibur sensitive XML value"))
-            }
-            StringRole::OleMethodTextSensitive => Some((false, "OLE2 method text sensitive value")),
-            StringRole::FileHeaderTag => {
-                if sf.text != "New Method" {
-                    Some((false, "FileHeader tag"))
-                } else {
-                    None
-                }
-            }
-            StringRole::MethodDeviceName => {
-                if !is_safe_vendor_device_name(&sf.text) {
-                    Some((false, "MethodFile non-vendor device name"))
-                } else {
-                    None
-                }
-            }
-            StringRole::RunHeaderChannelTag => {
-                if !is_safe_channel_tag(&sf.text) {
-                    Some((false, "RunHeader non-standard channel tag"))
-                } else {
-                    None
-                }
-            }
-            StringRole::InstIdName => {
-                if !is_safe_inst_id_name(&sf.text) {
-                    Some((false, "InstID name"))
-                } else {
-                    None
-                }
-            }
-            StringRole::InstIdVendor => {
-                if !is_safe_inst_id_vendor(&sf.text) {
-                    Some((false, "InstID non-vendor field"))
-                } else {
-                    None
-                }
-            }
-            StringRole::GenericHeaderLabel => {
-                if !is_safe_generic_header_label(&sf.text) {
-                    Some((false, "non-standard GenericDataHeader label"))
-                } else {
-                    None
-                }
-            }
-            StringRole::StatusLogValue => {
-                if !is_safe_status_log_value(&sf.text) {
-                    Some((false, "non-standard InstLog value"))
-                } else {
-                    None
-                }
-            }
-            StringRole::ErrorLogMessage => {
-                if !is_safe_error_log_message(&sf.text) {
-                    Some((false, "ErrorLog message"))
-                } else {
-                    None
-                }
-            }
-            StringRole::ScanEventName => {
-                if !is_safe_scan_event_name(&sf.text) {
-                    Some((false, "ScanEvent non-standard label"))
-                } else {
-                    None
-                }
-            }
-        };
+        let decision = decision(sf);
 
         if let Some((personal, reason)) = decision {
             for &(a, b) in &sf.extents {

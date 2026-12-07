@@ -18,12 +18,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::qual_tables::{
-    KNOWN_ALG_NAMES, KNOWN_ALG_VARIATIONS, KNOWN_ALG_VERSIONS, KNOWN_CLASSES,
+    KNOWN_ALG_NAMES, KNOWN_ALG_VARIATIONS, KNOWN_ALG_VERSIONS, KNOWN_CLASS_MEMBERS, KNOWN_CLASSES,
     KNOWN_DELEGATE_ASSEMBLIES, KNOWN_DELEGATE_METHODS, KNOWN_DELEGATE_TARGET_ASSEMBLIES,
     KNOWN_DELEGATE_TARGET_TYPES, KNOWN_DELEGATE_TARGETS, KNOWN_DELEGATE_TYPES,
     KNOWN_MEMBERINFO_ASSEMBLIES, KNOWN_MEMBERINFO_CLASSES, KNOWN_MEMBERINFO_NAMES,
     KNOWN_MEMBERINFO_SIGNATURES, KNOWN_MEMBERINFO_SIGNATURES2, KNOWN_QUAL_USAGE_KEYS,
-    KNOWN_UNITY_ASSEMBLIES, KNOWN_UNITY_DATA,
+    KNOWN_SYSTEM_TYPES, KNOWN_TYPES, KNOWN_UNITY_ASSEMBLIES, KNOWN_UNITY_DATA,
 };
 use super::types::{
     ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole, contains_windows_path,
@@ -437,17 +437,28 @@ impl<'a> Parser<'a> {
         match binary {
             0 | 7 => self.u8(FieldKind::Fixed),
             3 => {
-                self.meta_text(StringRole::ClassName)?;
+                self.type_name(KNOWN_SYSTEM_TYPES)?;
                 Ok(0)
             }
             4 => {
-                self.meta_text(StringRole::ClassName)?;
+                self.type_name(KNOWN_TYPES)?;
                 self.i32(FieldKind::Fixed)?;
                 Ok(0)
             }
             1 | 2 | 5 | 6 => Ok(0),
             _ => Err(invalid(self.at, format!("unknown binary type {binary}"))),
         }
+    }
+
+    /// The class name a member's type names (binary type 3 or 4), which must be one of `known`, as a file that
+    /// names any other is not read, and the cleaner types the name as a closed constant.
+    fn type_name(&mut self, known: &[&str]) -> Result<()> {
+        let at = self.at;
+        let name = self.meta_text(StringRole::ClassName)?;
+        if known.binary_search(&name.as_ref()).is_err() {
+            return Err(invalid(at, "unknown QualResult.bin member type"));
+        }
+        Ok(())
     }
 
     fn read_class(&mut self, typed: bool, has_lib: bool) -> Result<(i32, Rc<ClassDef>)> {
@@ -468,7 +479,15 @@ impl<'a> Parser<'a> {
         }
         let mut members = Vec::with_capacity(n);
         for _ in 0..n {
-            members.push(self.meta_text(StringRole::MemberName)?);
+            let at = self.at;
+            let member = self.meta_text(StringRole::MemberName)?;
+            if !is_known_member(&name, &member) {
+                return Err(invalid(
+                    at,
+                    format!("unknown member of QualResult.bin class {name:?}"),
+                ));
+            }
+            members.push(member);
         }
         let types = if typed {
             let mut bts = Vec::with_capacity(n);
@@ -1070,6 +1089,24 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Whether `class` declares a member `member` in a MassHunter `QualResult.bin`: one in `KNOWN_CLASS_MEMBERS`, or
+/// a `ResultAttributeValueDictionary` entry's numbered key or value. A member name is the vendor's .NET field name,
+/// so the cleaner types it as a closed constant, and a file that declares any other is not read.
+fn is_known_member(class: &str, member: &str) -> bool {
+    if class == "Agilent.MassSpectrometry.DataAnalysis.ResultAttributeValueDictionary"
+        && crate::written::pattern!(
+            regex::Regex,
+            r"^ResultAttributeValueDictionary(?:Key|Value)(?:0|[1-9][0-9]{0,5})$"
+        )
+        .is_match(member)
+    {
+        return true;
+    }
+    KNOWN_CLASS_MEMBERS
+        .binary_search_by(|(c, _)| (*c).cmp(class))
+        .is_ok_and(|i| KNOWN_CLASS_MEMBERS[i].1.binary_search(&member).is_ok())
+}
+
 fn fixed_primitive_size(kind: u8) -> Option<usize> {
     match kind {
         1 | 2 | 10 => Some(1),
@@ -1337,5 +1374,47 @@ fn is_valid_qual_vendor_value(class: &str, member: &str, value: &str) -> bool {
             KNOWN_MEMBERINFO_SIGNATURES2.binary_search(&value).is_ok()
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_member_is_known_only_from_its_class_table_or_a_dictionary_entry_grammar() {
+        let history = "Agilent.MassSpectrometry.DataAnalysis.XYProcessingHistory";
+        let dictionary = "Agilent.MassSpectrometry.DataAnalysis.ResultAttributeValueDictionary";
+        assert!(is_known_member(history, "m_userName"));
+        assert!(!is_known_member(history, "m_note"));
+        assert!(!is_known_member(history, "m_userName "));
+        assert!(!is_known_member("Agilent.Unknown", "m_userName"));
+        assert!(is_known_member(
+            dictionary,
+            "ResultAttributeValueDictionaryKey0"
+        ));
+        assert!(is_known_member(
+            dictionary,
+            "ResultAttributeValueDictionaryValue31"
+        ));
+        assert!(!is_known_member(
+            dictionary,
+            "ResultAttributeValueDictionaryKey01"
+        ));
+        assert!(!is_known_member(
+            dictionary,
+            "ResultAttributeValueDictionaryKeyX"
+        ));
+        assert!(!is_known_member(
+            history,
+            "ResultAttributeValueDictionaryKey0"
+        ));
+        assert!(KNOWN_CLASS_MEMBERS.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(
+            KNOWN_CLASS_MEMBERS
+                .iter()
+                .all(|(c, m)| KNOWN_CLASSES.binary_search(c).is_ok()
+                    && m.windows(2).all(|w| w[0] < w[1]))
+        );
     }
 }

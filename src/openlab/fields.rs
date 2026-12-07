@@ -1,4 +1,4 @@
-use crate::written::{Error, MaskEncoding, UNCLASSIFIED, UNGIVEN, Value, pattern};
+use crate::written::{Encoding, Error, Kept, MaskEncoding, UNCLASSIFIED, UNGIVEN, Value, pattern};
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -500,6 +500,47 @@ fn rule_of(name: &str, field: &str) -> Option<&'static str> {
 /// it is markup escaped as text.
 fn masked(rule: Option<&str>, text: &str) -> bool {
     matches!(rule, Some(PERSON | TYPED)) && !text.starts_with("&lt;")
+}
+
+/// Each string of an XML file as its software wrote it: each element's text and attribute value, by its path of element
+/// names, with the name of a field its parent names written as `[]`, since a lab may name one, and each comment's and
+/// CDATA section's text.
+pub(crate) fn kept_strings(data: &[u8]) -> Result<Vec<Kept>, Error> {
+    let source = Text::from_xml(data)?;
+    let encoding = if data.starts_with(b"\xff\xfe") {
+        Encoding::Utf16Le
+    } else if data.starts_with(b"\xfe\xff") || data.first() == Some(&0) {
+        Encoding::Utf16Be
+    } else if data.get(1) == Some(&0) {
+        Encoding::Utf16Le
+    } else {
+        Encoding::Utf8
+    };
+    let kept = |field: String, start: usize, end: usize| Kept {
+        xml: true,
+        ..Kept::new(field, start, end, encoding)
+    };
+    let mut out: Vec<Kept> = scan_fields(&source)?
+        .into_iter()
+        .map(|(start, end, field, _)| {
+            kept(
+                pattern!(Regex, r"\[[^\]]*\]")
+                    .replace_all(&field, "[]")
+                    .into_owned(),
+                start,
+                end,
+            )
+        })
+        .collect();
+    for m in pattern!(Regex, r"(?s)<!--(.*?)-->|<!\[CDATA\[(.*?)\]\]>").captures_iter(&source.text)
+    {
+        for (group, field) in [(1, "comment"), (2, "CDATA")] {
+            if let Some(g) = m.get(group) {
+                out.push(kept(field.into(), source.at(g.start()), source.at(g.end())));
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {

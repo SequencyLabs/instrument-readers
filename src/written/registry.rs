@@ -1,6 +1,6 @@
 use super::measure::{self, Measure};
 use super::own_names::{Layout, Reference};
-use super::{Error, pattern};
+use super::{Error, Kept, pattern};
 use regex::Regex;
 use std::sync::LazyLock;
 pub const REPORTS: &str = r#"\.(pdf|png|jpe?g|gif|bmp|tiff?|emf|wmf|docx?)$"#;
@@ -28,14 +28,20 @@ pub const WINDOWS_1252: &str = "windows-1252";
 struct Parsed {
     path: &'static Regex,
     measure: Measure,
-    byte_complete: bool,
+    classify: Option<Classify>,
 }
 
+/// A reader that reads every byte of a file at a path, lowercase, and says what each string in it is (`Kind`): one
+/// it masks, a number, or a vendor's constant from a closed table.
+pub type Classify = fn(&str, &[u8]) -> Result<Vec<Kept>, Error>;
+
 impl Parsed {
-    /// Marks files matching this entry as parsed byte for byte, skipping the fallback name scan (`UNLOCATED`).
-    fn byte_complete(self) -> Self {
+    /// Marks files matching this entry as read byte for byte by `classify`, which says what each string is, so the
+    /// cleaner refuses an unknown one and does not scan the rest for a name (`UNLOCATED`). A file is byte-complete
+    /// only through this, so no reader skips the scan without saying what every string is.
+    fn byte_complete(self, classify: Classify) -> Self {
         Self {
-            byte_complete: true,
+            classify: Some(classify),
             ..self
         }
     }
@@ -46,7 +52,7 @@ fn reads(path: &'static Regex, read: measure::Read) -> Parsed {
     Parsed {
         path,
         measure: Measure::Reads(read),
-        byte_complete: false,
+        classify: None,
     }
 }
 
@@ -55,7 +61,7 @@ fn unread(path: &'static Regex) -> Parsed {
     Parsed {
         path,
         measure: Measure::Unread,
-        byte_complete: false,
+        classify: None,
     }
 }
 
@@ -150,8 +156,9 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
             .binary(pattern!(Regex, r"\.lcd$"))
             .layout(Layout { labels: &[(".lcd", "chromatogram")], ..Layout::default() }),
         format("waters", &["_header.txt"], vec![
-            reads(pattern!(Regex, r"_header\.txt$"), m::waters_header).byte_complete(),
-            unread(pattern!(Regex, r"(_extern\.inf|_inlet\.inf|_history\.inf)$")).byte_complete(),
+            reads(pattern!(Regex, r"_header\.txt$"), m::waters_header).byte_complete(super::waters_strings),
+            unread(pattern!(Regex, r"(_extern\.inf|_inlet\.inf|_history\.inf)$"))
+                .byte_complete(super::waters_strings),
         ])
             .signal(pattern!(Regex, r"(_func\d+\.(dat|idx|sts)|_chro\d+\.(dat|idx|inf)|_functns\.inf)$"))
             .binary(pattern!(Regex, r"(_func\d+\.(dat|idx|sts)|_chro\d+\.(dat|idx)|_functns\.inf|_history\.inf)$"))
@@ -162,11 +169,11 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
                 ..Layout::default()
             }),
         format("masshunter", &["acqdata/sample_info.xml"], vec![
-            reads(pattern!(Regex, r"(^|/)acqdata/(contents|msts|acqmethod)\.xml$"), m::masshunter_run).byte_complete(),
-            unread(pattern!(Regex, r"\.xml$")).byte_complete(),
-            reads(pattern!(Regex, r"qualresult\.bin$"), m::masshunter_qual).byte_complete(),
-            reads(pattern!(Regex, r"(^|/)\d+_\d+\.stg$"), m::masshunter_stg).byte_complete(),
-            reads(pattern!(Regex, r"(^|/)[a-z]+\d*\.cd$"), m::masshunter_cd).byte_complete(),
+            reads(pattern!(Regex, r"(^|/)acqdata/(contents|msts|acqmethod)\.xml$"), m::masshunter_run).byte_complete(super::masshunter_file_strings),
+            unread(pattern!(Regex, r"\.xml$")).byte_complete(super::masshunter_file_strings),
+            reads(pattern!(Regex, r"qualresult\.bin$"), m::masshunter_qual).byte_complete(super::masshunter_file_strings),
+            reads(pattern!(Regex, r"(^|/)\d+_\d+\.stg$"), m::masshunter_stg).byte_complete(super::masshunter_stg_strings),
+            reads(pattern!(Regex, r"(^|/)[a-z]+\d*\.cd$"), m::masshunter_cd).byte_complete(super::masshunter_cd_strings),
         ])
             .signal(pattern!(Regex, r"/((msscan|msprofile|msperiodicactuals|mspeak)\.bin|msscan\.xsd|[a-z]+\d*\.cg)$"))
             .binary(pattern!(Regex, r"\.(bin|stg|cg|cd)$"))
@@ -176,8 +183,8 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
                 ..Layout::default()
             }),
         format("bruker", &["acqus"], vec![
-            reads(pattern!(Regex, m::BRUKER_ACQUS), m::bruker_acqus).byte_complete(),
-            reads(pattern!(Regex, m::BRUKER_PROCS), m::bruker_procs).byte_complete(),
+            reads(pattern!(Regex, m::BRUKER_ACQUS), m::bruker_acqus).byte_complete(super::bruker_strings),
+            reads(pattern!(Regex, m::BRUKER_PROCS), m::bruker_procs).byte_complete(super::bruker_strings),
             unread(pattern!(Regex, r".")),
         ])
             .signal(pattern!(Regex, r"/(fid|ser|\d+[ri]+|peaks)$"))
@@ -191,8 +198,8 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
                 ..Layout::default()
             }),
         format("thermo", &[".raw", ".sld"], vec![
-            reads(pattern!(Regex, r"\.raw$"), m::thermo_raw).byte_complete(),
-            reads(pattern!(Regex, r"\.sld$"), m::thermo_sld).byte_complete(),
+            reads(pattern!(Regex, r"\.raw$"), m::thermo_raw).byte_complete(super::thermo_strings),
+            reads(pattern!(Regex, r"\.sld$"), m::thermo_sld).byte_complete(super::thermo_strings),
         ])
             .magic(crate::thermo::MAGIC)
             .binary(pattern!(Regex, r"\.(raw|sld)$"))
@@ -207,9 +214,9 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
             .layout(Layout { labels: &[(".mnova", "document")], ..Layout::default() })
             .held_for(MNOVA_INCOMPLETE),
         format("uv", &[".spe", ".sp2", ".sp3", ".sp4"], vec![
-            reads(pattern!(Regex, r"\.(spe|sp[234])$"), m::uv_spe).byte_complete(),
-            reads(pattern!(Regex, r"\.all$"), m::uv_text).byte_complete(),
-            unread(pattern!(Regex, r"\.(sca|xls|txt)$")).byte_complete(),
+            reads(pattern!(Regex, r"\.(spe|sp[234])$"), m::uv_spe).byte_complete(super::uv_spe_strings),
+            reads(pattern!(Regex, r"\.all$"), m::uv_text).byte_complete(super::uv_text_strings),
+            unread(pattern!(Regex, r"\.(sca|xls|txt)$")).byte_complete(super::uv_text_strings),
         ])
             .binary(pattern!(Regex, r"\.(spe|sp[234])$"))
             .encoding(&[(".sca", GBK), (".xls", GBK), (".all", UTF_8), (".txt", UTF_8)])
@@ -361,16 +368,17 @@ impl Format {
         self.zips
     }
 
-    /// Whether the parsed file at `path`, lowercase, has a byte-complete reader that accounts for every byte so the
-    /// fallback name scan (`UNLOCATED`) does not run on it.
+    /// The reader that reads every byte of the parsed file at `path`, lowercase, and says what each string is, or
+    /// None when the cleaner scans the file for a name (`UNLOCATED`).
     #[must_use]
-    pub fn byte_complete(&self, path: &str) -> bool {
-        self.kind(path) == Some(PARSED)
-            && self
-                .parsed
-                .iter()
-                .find(|p| p.path.is_match(path))
-                .is_some_and(|p| p.byte_complete)
+    pub fn classify(&self, path: &str) -> Option<Classify> {
+        if self.kind(path) != Some(PARSED) {
+            return None;
+        }
+        self.parsed
+            .iter()
+            .find(|p| p.path.is_match(path))
+            .and_then(|p| p.classify)
     }
 }
 

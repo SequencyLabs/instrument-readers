@@ -424,7 +424,7 @@ fn history_inf_is_binary_masks_heap_slack_and_keeps_bounded_records() {
     let format = written::format_named("waters").unwrap();
     assert_eq!(format.content("a.raw/_history.inf"), Some(BINARY));
     assert_eq!(format.content("a.raw/_header.txt"), Some(TEXT));
-    assert!(format.byte_complete("run.raw/_history.inf"));
+    assert!(format.classify("run.raw/_history.inf").is_some());
 
     let raw = build_history(
         2,
@@ -551,9 +551,12 @@ fn history_inf_refuses_corrupt_headers_trailing_bytes_and_out_of_range_record_fi
 fn waters_skips_roster_name_scan_because_format_is_byte_complete() {
     let waters = written::format_named("waters").unwrap();
     for name in ["_header.txt", "_extern.inf", "_inlet.inf", "_history.inf"] {
-        assert!(waters.byte_complete(&format!("run.raw/{name}")), "{name}");
+        assert!(
+            waters.classify(&format!("run.raw/{name}")).is_some(),
+            "{name}"
+        );
     }
-    assert!(!waters.byte_complete("run.raw/_chroms.inf"));
+    assert!(waters.classify("run.raw/_chroms.inf").is_none());
 
     let hdr = b"$$ Version: 01.00\r\n   \r\n$$ Instrument: ACQUITY QDa\r\n";
     let cleaner = cleaner_with_words(&["ACQUITY", "QDa"]);

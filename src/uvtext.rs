@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use crate::binary::decode_text_auto;
 use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentReading, Technique, Trace, VendorFormat};
+use crate::written::{Encoding, Kept, Kind};
 
 /// Parsed tabular UV-Vis export with ascending wavelengths and one absorbance column per scan.
 #[derive(Debug, Clone, PartialEq)]
@@ -875,4 +876,26 @@ pub fn read_uvtext(data: &[u8]) -> Result<InstrumentReading> {
         traces,
         ..InstrumentReading::default()
     })
+}
+
+/// What each string of a parsed UV text export is, for the cleaner's check of the strings it keeps
+/// (`written::kept`): a sample name is masked unless blank, a timestamp is a number, and a column header or a
+/// keyword is a vendor constant, as the parser accepts only its fixed header lines and keywords.
+#[must_use]
+pub fn classify_strings(data: &[u8], doc: &ParsedUvText) -> Vec<Kept> {
+    doc.strings
+        .iter()
+        .map(|sf| {
+            let kind = match sf.role {
+                StringRole::SampleName if !data[sf.start..sf.end].iter().all(|&b| b == b' ') => {
+                    Kind::Masked
+                }
+                StringRole::Timestamp => Kind::Number,
+                StringRole::SampleName | StringRole::ColumnHeader | StringRole::Keyword => {
+                    Kind::Constant
+                }
+            };
+            Kept::new(format!("{:?}", sf.role), sf.start, sf.end, Encoding::Utf8).of(kind)
+        })
+        .collect()
 }

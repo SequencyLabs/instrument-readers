@@ -2,7 +2,7 @@
 
 The `bruker` module parses every non-signal file in a Bruker TopSpin NMR dataset byte for byte. Every byte in a parsed file belongs to one typed span: fixed syntax, a number, a numeric array, or a UTF-8 string with an explicit semantic role. The reader fails closed on unrecognized file types, unknown parameter keys, unknown comments, invalid UTF-8, unverified pulse programs, trailing bytes, or Han characters inside unmasked vendor fields.
 
-Because every byte in `BRUKER_ACQUS` and `BRUKER_PROCS` files is typed, those entries carry `.byte_complete()` so the cleaner skips its residual roster-name scan on them and masks fields by semantic role alone. Other Bruker files (`unread(r".")`, signal files, and report files) keep the fallback scan.
+Because every byte in `BRUKER_ACQUS` and `BRUKER_PROCS` files is typed, those entries carry `.byte_complete(bruker_strings)`, a classifier that types each string the reader keeps, so the cleaner skips its residual roster-name scan on them and masks fields by semantic role alone. Other Bruker files (`unread(r".")`, signal files, and report files) keep the fallback scan.
 
 ## Scope and dataset layout
 
@@ -12,7 +12,7 @@ A Bruker TopSpin 3.5, 4.4, or 4.5 experiment directory holds three groups of fil
 - binary processed files (`t1_disp`, `t1elim`, `t1peaks`, `t1ints`, `intgap`, and `int`) under `pdata/<n>/`, which `bruker/binary.rs` parses byte for byte
 - text metadata, parameter, audit, configuration, export, and pulse-program files, which `bruker/jcamp.rs`, `bruker/text.rs`, and `bruker/constants.rs` parse byte for byte
 
-The file renamer in `written/own_names.rs` replaces non-standard filenames before the reader runs. The dispatcher in `bruker/mask.rs` therefore identifies text files by SHA-256 allowlist and content signature, not by filename alone, and handles both dataset paths and `.mnova` embedded member paths such as `doc.mnova!1/acqus` (routed through `bruker_byte_complete` in `written.rs`). The six binary processed filenames are kept in `written/registry.rs` so they remain identifiable and bypass text decoding. In `written/registry.rs`, `BRUKER_ACQUS` and `BRUKER_PROCS` carry `.byte_complete()` so `written/clean.rs` skips its residual roster-name scan on those files, while `unread(r".")`, signal files, and report files still run the fallback scan.
+The file renamer in `written/own_names.rs` replaces non-standard filenames before the reader runs. The dispatcher in `bruker/mask.rs` therefore identifies text files by SHA-256 allowlist and content signature, not by filename alone, and handles both dataset paths and `.mnova` embedded member paths such as `doc.mnova!1/acqus` (routed through `bruker_byte_complete` in `written.rs`). The six binary processed filenames are kept in `written/registry.rs` so they remain identifiable and bypass text decoding. In `written/registry.rs`, `BRUKER_ACQUS` and `BRUKER_PROCS` carry `.byte_complete(bruker_strings)`, a classifier that types each string the reader keeps, so `written/clean.rs` skips its residual roster-name scan on those files, while `unread(r".")`, signal files, and report files still run the fallback scan.
 
 ## Typed field model
 

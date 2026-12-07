@@ -526,6 +526,8 @@ fn adversarial_name_probes_are_either_refused_or_masked_by_cleaner() {
         ("E-1/1/acqus", b"##TITLE= Parameter file, TopSpin 4.5.0\n##XUNITS= zhangsan\n"),
         ("E-1/1/acqus", b"##TITLE= Parameter file, TopSpin 4.5.0\n##YUNITS= zhangsan\n"),
         ("E-1/1/acqus", b"##TITLE= zhangsan\n##$TD= 65536\n"),
+        ("E-1/1/acqus", b"##TITLE= Parameter file, TOPSPIN zhangsan TopSpin 4.5.0\n##$TD= 65536\n"),
+        ("E-1/1/acqus", b"##TITLE= Audit trail, TOPSPIN zhangsan TopSpin 4.5.0\n##$TD= 65536\n"),
         ("E-1/1/acqus", b"##TITLE= Parameter file\n##END= $$ zhangsan\n"),
         ("E-1/1/acqus", b"##TITLE= Parameter file\n$$ (NUMBER zhangsan)\n"),
         ("E-1/1/acqus", b"##TITLE= Parameter file\n$$ zhangsan\n"),

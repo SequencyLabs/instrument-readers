@@ -329,7 +329,6 @@ type Changes = Vec<(String, Option<Changed>, Vec<Finding>)>;
 #[pyclass(frozen)]
 struct FileCleaner {
     cleaner: w::Cleaner,
-    encoding_errors: std::collections::HashMap<&'static str, PyErr>,
 }
 
 #[pymethods]
@@ -338,28 +337,40 @@ impl FileCleaner {
     fn new(py: Python<'_>, words: &Bound<'_, PyAny>) -> PyResult<Self> {
         let words: Vec<Bound<'_, PyString>> = words.extract()?;
         let mut codecs = std::collections::HashMap::new();
-        let mut encoding_errors = std::collections::HashMap::new();
-        for encoding in ["utf-8", "utf-16-le", "utf-16-be", "gbk"] {
-            let mut patterns = Vec::with_capacity(words.len());
+        for (codec, writers) in [
+            ("utf-8", &["utf-8"][..]),
+            ("utf-16-le", &["utf-16-le"]),
+            ("utf-16-be", &["utf-16-be"]),
+            ("gbk", &["gbk", "gb18030"]),
+        ] {
+            let mut patterns: Vec<w::Pattern> = Vec::with_capacity(words.len());
             for word in &words {
-                match word.call_method1("encode", (encoding,)) {
-                    Ok(bytes) => {
-                        patterns.push((bytes.extract()?, word.to_str().is_ok_and(str::is_ascii)))
+                let ascii = word.to_str().is_ok_and(str::is_ascii);
+                let mut written = false;
+                for &encoding in writers {
+                    match word.call_method1("encode", (encoding,)) {
+                        Ok(bytes) => {
+                            let bytes: Vec<u8> = bytes.extract()?;
+                            written = true;
+                            if !patterns.iter().any(|(b, _)| *b == bytes) {
+                                patterns.push((bytes, ascii));
+                            }
+                        }
+                        Err(err) if err.is_instance_of::<PyUnicodeEncodeError>(py) => {}
+                        Err(err) => return Err(err),
                     }
-                    Err(err) if err.is_instance_of::<PyUnicodeEncodeError>(py) => {
-                        encoding_errors.insert(encoding, err);
-                        break;
-                    }
-                    Err(err) => return Err(err),
+                }
+                if !written && codec == "gbk" {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "neither GBK nor GB18030 writes the name {}",
+                        word.repr()?
+                    )));
                 }
             }
-            if !encoding_errors.contains_key(encoding) {
-                codecs.insert(encoding, w::Words::new(patterns));
-            }
+            codecs.insert(codec, w::Words::new(patterns));
         }
         Ok(Self {
             cleaner: w::Cleaner(codecs),
-            encoding_errors,
         })
     }
 
@@ -410,14 +421,7 @@ fn findings(taken: Vec<w::Found>) -> Vec<Finding> {
 
 impl FileCleaner {
     fn clean(&self, py: Python<'_>, raw: &w::Files<'_>) -> PyResult<Vec<w::CleanFile>> {
-        py.detach(|| self.cleaner.files(raw)).map_err(|err| {
-            if let w::Error::MissingEncoding(e) = err
-                && let Some(reason) = self.encoding_errors.get(e)
-            {
-                return reason.clone_ref(py);
-            }
-            error(err)
-        })
+        py.detach(|| self.cleaner.files(raw)).map_err(error)
     }
 }
 
@@ -434,6 +438,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("CLEAN_UNLOCATED", w::UNLOCATED),
         ("CLEAN_UNDECODED", w::UNDECODED),
         ("CLEAN_UNDECLARED", w::UNDECLARED),
+        ("CLEAN_KEPT_NAME", w::KEPT_NAME),
+        ("CLEAN_KEPT_CHINESE", w::KEPT_CHINESE),
+        ("CLEAN_UNTYPED", w::UNTYPED),
         ("WRITTEN_DAMAGED", w::DAMAGED),
         ("WRITTEN_UNREADABLE", w::UNREADABLE),
         ("WRITTEN_UNMEASURED", w::measure::UNMEASURED),

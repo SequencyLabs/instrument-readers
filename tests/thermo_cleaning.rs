@@ -975,9 +975,9 @@ fn chromeleon_style_embedded_raw_slice_cleans_through_written_cleaner() {
 #[test]
 fn thermo_format_is_byte_complete_per_file_and_skips_roster_scan() {
     let fmt = written::format_named("thermo").expect("thermo format registered");
-    assert!(fmt.byte_complete("run.raw"));
-    assert!(fmt.byte_complete("seq.sld"));
-    assert!(!fmt.byte_complete("other.txt"));
+    assert!(fmt.classify("run.raw").is_some());
+    assert!(fmt.classify("seq.sld").is_some());
+    assert!(fmt.classify("other.txt").is_none());
 
     let raw = build_synthetic_raw(false, false, None, "");
     let cleaned = clean_single("run.raw", &raw, &["TSQ 9610"])

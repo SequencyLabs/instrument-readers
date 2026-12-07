@@ -1,6 +1,7 @@
 //! Typed records and byte-accounting structures for Bruker TopSpin non-signal files.
 
 use crate::error::{InstrumentError, Result};
+use crate::written::{Encoding, Kept, Kind};
 
 /// Text encoding of a string field inside a Bruker TopSpin file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +156,39 @@ pub struct ParsedBrukerFile {
     pub kind: BrukerFileKind,
     pub spans: Vec<ByteSpan>,
     pub strings: Vec<StringField>,
+}
+
+impl ParsedBrukerFile {
+    /// What each string is, for the cleaner's check of the strings it keeps (`written::kept`): masked by its role
+    /// (`StringRole::is_masked`), a date or a timestamp as a number, and a vendor header, parameter, constant or
+    /// audit process as a constant the parser read from its closed tables.
+    #[must_use]
+    pub(crate) fn classify_strings(&self) -> Vec<Kept> {
+        self.strings
+            .iter()
+            .filter(|s| s.start < s.end)
+            .map(|s| {
+                let kind = match s.role {
+                    StringRole::Owner
+                    | StringRole::User
+                    | StringRole::LoginStamp
+                    | StringRole::AuditWho
+                    | StringRole::XmlPerson
+                    | StringRole::Path
+                    | StringRole::AuditHost
+                    | StringRole::DatasetName
+                    | StringRole::SampleTitle
+                    | StringRole::LabIdentifier => Kind::Masked,
+                    StringRole::Timestamp => Kind::Number,
+                    StringRole::VendorHeader
+                    | StringRole::VendorParam
+                    | StringRole::AuditProcess
+                    | StringRole::VendorConstant => Kind::Constant,
+                };
+                Kept::new(format!("{:?}", s.role), s.start, s.end, Encoding::Utf8).of(kind)
+            })
+            .collect()
+    }
 }
 
 /// Whether `text` holds a character of the Unicode Han script. This crate is mirrored on its own, so it reads the

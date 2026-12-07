@@ -16,6 +16,7 @@ use std::ops::Range;
 
 use crate::binary::{read_f64_le, read_u32_le, read_u64_le};
 use crate::error::{InstrumentError, Result};
+use crate::written::{Encoding, Kept, Kind};
 
 const AGILENT_HEADER_LEN: usize = 68;
 const CD_TYPE: [u8; 2] = [0x00, 0x02];
@@ -448,6 +449,22 @@ pub(crate) fn measured_bytes(data: &[u8]) -> Result<Vec<u8>> {
         out[start..end].fill(0);
     }
     Ok(out)
+}
+
+/// What each channel string is, for the cleaner (`written::Kind`): one it masks, or a signal id, description or unit
+/// the parser found in its closed table.
+#[must_use]
+pub(crate) fn classify_strings(doc: &ParsedCd) -> Vec<Kept> {
+    doc.strings()
+        .map(|s| {
+            let kind = if super::types::contains_han(&s.text) || s.masked {
+                Kind::Masked
+            } else {
+                Kind::Constant
+            };
+            Kept::new("channel string", s.start, s.end, Encoding::Utf8).of(kind)
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -2167,18 +2167,18 @@ fn is_known_inline_comment(cmt: &str) -> bool {
 }
 
 fn is_known_vendor_title(val: &str) -> bool {
-    if val.starts_with("Parameter file, TopSpin ")
-        || val.starts_with("Parameter file, TOPSPIN")
-        || val.starts_with("Audit trail, TopSpin ")
-        || val.starts_with("Audit trail, TOPSPIN")
-    {
-        let ver = val
-            .split_once("TopSpin ")
-            .or_else(|| val.split_once("TOPSPIN"))
-            .map_or("", |(_, tail)| tail.trim_ascii());
-        return is_valid_version_tail(ver);
-    }
-    matches!(val, "Parameter file" | "List of Points")
+    [
+        "Parameter file, TopSpin ",
+        "Parameter file, TOPSPIN",
+        "Audit trail, TopSpin ",
+        "Audit trail, TOPSPIN",
+    ]
+    .iter()
+    .find_map(|prefix| val.strip_prefix(prefix))
+    .map_or_else(
+        || matches!(val, "Parameter file" | "List of Points"),
+        |ver| is_valid_version_tail(ver.trim_ascii()),
+    )
 }
 
 pub(crate) fn is_valid_version_tail(tail: &str) -> bool {

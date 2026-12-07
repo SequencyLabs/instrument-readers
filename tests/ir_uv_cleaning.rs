@@ -840,3 +840,35 @@ fn uv_text_fails_closed_on_malformed_inputs() {
     };
     assert_eq!(err.to_string(), "its reader cannot read it");
 }
+
+#[test]
+fn uv_readers_type_every_string_they_keep() {
+    let spe = build_rich_uv_spe();
+    let sca = "  序 号\t点号\t  数 值 \t  波 长\t峰谷类型\t\r\n1\t10\t0.812\t254.0\tApex\t\r\n";
+    let xls = "  序 号\t  样品编号\t  数 值 \t  波 长\t  类 型\t  时    间\t\r\n1\t样品-001\t0.812\t254.0\tA\t10:00:00:000\t\r\n";
+    let txt = b"SPECTRUM,A\r\n4,      SAMPLE-001\r\n200,400,50,1,#2025-01-01 10:00:00#\r\n0.1,0.2\r\n0.3,0.4\r\n";
+    let fmt = written::format_named("uv").unwrap();
+    for (path, data) in [
+        ("run.spe", spe.as_slice()),
+        ("run.sca", sca.as_bytes()),
+        ("run.xls", xls.as_bytes()),
+        ("run.txt", txt.as_slice()),
+    ] {
+        assert!(fmt.classify(path).is_some(), "{path}");
+        let kept = written::kept("uv", path, data).unwrap();
+        assert!(!kept.is_empty(), "{path}");
+        assert!(kept.iter().all(|k| k.kind != written::Kind::Text), "{path}");
+    }
+    let kept = written::kept("uv", "run.spe", &spe).unwrap();
+    for (start, end) in [(16 * 21 + 1, 16 * 21 + 6), (9 * 21 + 1, 9 * 21 + 9)] {
+        let k = kept.iter().find(|k| k.pieces == [(start, end)]).unwrap();
+        assert_eq!(k.kind, written::Kind::Masked, "{}", k.field);
+    }
+    let kept = written::kept("uv", "run.xls", xls.as_bytes()).unwrap();
+    let sample = xls.find("样品-001").unwrap();
+    let k = kept
+        .iter()
+        .find(|k| k.pieces == [(sample, sample + "样品-001".len())])
+        .unwrap();
+    assert_eq!(k.kind, written::Kind::Masked);
+}

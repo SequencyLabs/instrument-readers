@@ -1,7 +1,7 @@
 //! Clean and verify one artifact while borrowing unchanged input buffers.
 use super::{
-    Decoded, Error, Files, Format, MaskEncoding, PARSED, Value, Words, archive::unpack_as, as_utf8,
-    binary, compressed, encodings, format_of, kinds, pack, place, read,
+    Decoded, Error, Files, Format, MaskEncoding, PARSED, TEXT, Value, Words, archive::unpack_as,
+    as_utf8, binary, compressed, encodings, format_of, kinds, pack, place, read, unkept, untyped,
 };
 use crate::InstrumentError;
 use std::{
@@ -241,7 +241,28 @@ impl Cleaner {
                 }
             }
         }
-        if !reader.byte_complete(&path.to_lowercase())
+        let lower = path.to_lowercase();
+        let complete = reader.classify(&lower).is_some();
+        let kept = super::kept(reader.name, path, data).map_err(reader_error)?;
+        if let Some(cause) = kept.iter().find_map(|k| untyped(k, &out, complete)) {
+            return Err(Error::Refused(cause));
+        }
+        let translated = if place(path).0 == path
+            && reader.kind(&lower) == Some(PARSED)
+            && reader.content(&lower) == Some(TEXT)
+        {
+            super::texts(reader.name, path, data)
+                .map_err(reader_error)?
+                .into_iter()
+                .map(|(a, b, _)| (a, b))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(found) = unkept(&self.0, &kept, data, &out, &translated)?.first() {
+            return Err(Error::Refused(found.cause));
+        }
+        if !complete
             && !zipped(reader, path, data)
             && Self::holds(&codecs, &out, data, binary, &compressed(path, data)?)
         {

@@ -1335,11 +1335,58 @@ fn qual_result_masks_lab_editable_signal_axis_short_title_and_display_name_field
 #[test]
 fn masshunter_parsed_entries_are_byte_complete_per_file() {
     let mh = written::format_named("masshunter").unwrap();
-    assert!(mh.byte_complete("run.d/acqdata/sample_info.xml"));
-    assert!(mh.byte_complete("run.d/acqdata/acqmethod.xml"));
-    assert!(mh.byte_complete("run.d/results/qual/version2/qualresult.bin"));
+    assert!(mh.classify("run.d/acqdata/sample_info.xml").is_some());
+    assert!(mh.classify("run.d/acqdata/acqmethod.xml").is_some());
+    assert!(
+        mh.classify("run.d/results/qual/version2/qualresult.bin")
+            .is_some()
+    );
 }
 
 fn contains_han(s: &str) -> bool {
     regex::Regex::new(r"\p{Han}").is_ok_and(|re| re.is_match(s))
+}
+
+fn qual_result_with_member_type(binary: u8, type_name: &str) -> Vec<u8> {
+    let mut b = NrbfBuilder::new();
+    b.header().library(4, LIB_QUAL_DEFS);
+    b.u8(5)
+        .i32(1)
+        .lps("Agilent.MassSpectrometry.DataAnalysis.XYProcessingHistory")
+        .i32(1)
+        .lps("m_userName")
+        .u8(binary)
+        .lps(type_name);
+    if binary == 4 {
+        b.i32(4);
+    }
+    b.i32(4).object_null().message_end();
+    b.finish()
+}
+
+#[test]
+fn qual_result_refuses_a_member_type_name_outside_its_closed_tables() {
+    for (binary, known) in [
+        (3, "System.Collections.ArrayList"),
+        (
+            4,
+            "Agilent.MassSpectrometry.DataAnalysis.XYProcessingHistory",
+        ),
+    ] {
+        parse_qual_result(&qual_result_with_member_type(binary, known))
+            .unwrap_or_else(|e| panic!("type {binary} {known}: {e}"));
+        for probe in ["Li Si", "System.Collections.ArrayList Li Si"] {
+            assert!(
+                parse_qual_result(&qual_result_with_member_type(binary, probe)).is_err(),
+                "type {binary} {probe}"
+            );
+        }
+    }
+    assert!(
+        parse_qual_result(&qual_result_with_member_type(
+            3,
+            "Agilent.MassSpectrometry.DataAnalysis.XYProcessingHistory"
+        ))
+        .is_err()
+    );
 }

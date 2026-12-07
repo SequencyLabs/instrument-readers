@@ -21,6 +21,7 @@
 use crate::binary::{read_f64_le, read_i16_le, read_i32_le, read_u16_le, read_u32_le, read_u64_le};
 use crate::error::{InstrumentError, Result};
 use crate::ole::{self, OLE_MAGIC};
+use crate::written::{Encoding, Kept, Kind};
 
 const SECTOR_SIZE: usize = 512;
 const MINI_SECTOR_SIZE: usize = 64;
@@ -1427,6 +1428,26 @@ pub(crate) fn measured_bytes(data: &[u8]) -> Result<Vec<u8>> {
         out[start..end].fill(0);
     }
     Ok(out)
+}
+
+/// What each `MSMETHOD` string is, for the cleaner (`written::Kind`): one it masks, or a vendor constant the parser
+/// found in its closed table, such as a standard tune file, a collision gas or a model, in UTF-16.
+#[must_use]
+pub(crate) fn classify_strings(doc: &ParsedStg) -> Vec<Kept> {
+    doc.strings
+        .iter()
+        .map(|s| Kept {
+            field: format!("{:?}", s.role),
+            pieces: s.file_runs.iter().copied().filter(|(a, b)| a < b).collect(),
+            encoding: Encoding::Utf16Le,
+            xml: false,
+            kind: if should_mask_string(s) {
+                Kind::Masked
+            } else {
+                Kind::Constant
+            },
+        })
+        .collect()
 }
 
 #[cfg(test)]

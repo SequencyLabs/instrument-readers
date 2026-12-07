@@ -165,7 +165,7 @@ Both readers emit a `ParsedFile` (`types.rs`) containing three span lists:
 - `mask_spans`: exact byte ranges overwritten in place with ASCII `X` bytes (keeping NUL bytes and exact file length)
 - `text_spans`: exact byte ranges of kept localized XML text fields with their XML escape depth (`1` for outer XML, `2` for embedded escaped XML), returned through `written::texts`
 
-String roles decide masking without any fallback name scan: every MassHunter XML and `QualResult.bin` entry in `written/registry.rs` is marked `.byte_complete()`.
+String roles decide masking without any fallback name scan: every MassHunter XML and `QualResult.bin` entry in `written/registry.rs` is marked `.byte_complete(...)` with a classifier that types each string it keeps.
 
 | Role | Masked | Meaning |
 | --- | --- | --- |
