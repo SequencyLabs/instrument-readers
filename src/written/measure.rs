@@ -198,10 +198,41 @@ impl Measured for andi::AndiDataset {
     }
 }
 
-/// A Thermo run or sequence: its scans, its times and how many rows it has.
-impl Measured for thermo::ThermoFile {
+/// A fully parsed Thermo run or sequence: its numeric injection fields, scan counts, times, mass
+/// ranges, and per-scan retention times and TICs (excluding all masked strings).
+impl Measured for thermo::ParsedThermo {
     fn measure(&self, m: &mut Measures) {
-        (&self.scans, &self.minutes, &self.rows.len()).measure(m);
+        self.version.measure(m);
+        self.rows.len().measure(m);
+        for r in &self.rows {
+            (
+                &r.injection.unknown1,
+                &r.injection.row_number,
+                &r.injection.unknown2,
+            )
+                .measure(m);
+            (
+                &r.injection.injection_volume,
+                &r.injection.sample_weight,
+                &r.injection.sample_volume,
+            )
+                .measure(m);
+            (
+                &r.injection.istd_amount,
+                &r.injection.dilution_factor,
+                &r.mid_u32,
+            )
+                .measure(m);
+        }
+        self.controllers.len().measure(m);
+        for c in &self.controllers {
+            (&c.kind, &c.number, &c.scan_count).measure(m);
+            (&c.minutes, &c.low_mz, &c.high_mz).measure(m);
+            c.max_ion_current.measure(m);
+            for &(rt, tic, _, plen) in &c.scans {
+                (&rt, &tic, &plen).measure(m);
+            }
+        }
     }
 }
 
@@ -280,11 +311,21 @@ pub(super) fn shimadzu_lcd(files: &Lookup<'_>, path: &str) -> Result<Measures, E
 }
 
 pub(super) fn thermo_raw(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
-    one(thermo::parse_run(file(files, path)?))
+    let data = file(files, path)?;
+    let parsed = thermo::parse_raw_document(data)?;
+    let mut m = Measures::new().put(&parsed);
+    for c in &parsed.controllers {
+        for &(_, _, pstart, plen) in &c.scans {
+            if let Some(slice) = data.get(pstart..pstart + plen) {
+                m.bytes(slice);
+            }
+        }
+    }
+    Ok(m)
 }
 
 pub(super) fn thermo_sld(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
-    one(thermo::parse_sequence(file(files, path)?))
+    one(thermo::parse_sld_document(file(files, path)?))
 }
 
 pub(super) fn chromeleon_header(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {

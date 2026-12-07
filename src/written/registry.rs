@@ -191,8 +191,8 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
                 ..Layout::default()
             }),
         format("thermo", &[".raw", ".sld"], vec![
-            reads(pattern!(Regex, r"\.raw$"), m::thermo_raw),
-            reads(pattern!(Regex, r"\.sld$"), m::thermo_sld),
+            reads(pattern!(Regex, r"\.raw$"), m::thermo_raw).byte_complete(),
+            reads(pattern!(Regex, r"\.sld$"), m::thermo_sld).byte_complete(),
         ])
             .magic(crate::thermo::MAGIC)
             .binary(pattern!(Regex, r"\.(raw|sld)$"))

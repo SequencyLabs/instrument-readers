@@ -367,6 +367,7 @@ fn build_minimal_thermo_run(login: &str, sample: &str) -> Vec<u8> {
     };
     let mut buf = vec![0u8; 1356];
     buf[..thermo::MAGIC.len()].copy_from_slice(thermo::MAGIC);
+    buf[0x22..0x24].copy_from_slice(&thermo::FILE_TYPE_RAW.to_le_bytes());
     buf[0x24..0x28].copy_from_slice(&66u32.to_le_bytes());
     let login_bytes: Vec<u8> = login
         .encode_utf16()
@@ -384,7 +385,13 @@ fn build_minimal_thermo_run(login: &str, sample: &str) -> Vec<u8> {
     }
     buf.extend_from_slice(&[0u8; 24]);
     buf.extend_from_slice(&0u32.to_le_bytes());
-    buf.extend_from_slice(&[0u8; 0x330]);
+    let rfi_start = buf.len();
+    buf.extend_from_slice(&[0u8; 0x740]);
+    for _ in 0..6 {
+        buf.extend_from_slice(&utf16_field(""));
+    }
+    let data_addr = buf.len() as u64;
+    buf[rfi_start + 0x328..rfi_start + 0x330].copy_from_slice(&data_addr.to_le_bytes());
     buf
 }
 
@@ -489,7 +496,7 @@ fn seeds_parse() {
 
     let thermo_seed = build_minimal_thermo_run("LAB\\alice", "SAMP01");
     thermo::parse_run(&thermo_seed).unwrap();
-    thermo::text_spans(&thermo_seed, false).unwrap();
+    thermo::parse_raw_document(&thermo_seed).unwrap();
 
     let mh_seg = build_minimal_masshunter_profile_segment();
     let cal = [0.001, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -727,8 +734,9 @@ proptest! {
     ) {
         let _ = thermo::parse_run(&data);
         let _ = thermo::parse_sequence(&data);
-        let _ = thermo::text_spans(&data, false);
-        let _ = thermo::text_spans(&data, true);
+        let _ = thermo::parse_document(&data);
+        let _ = thermo::parse_raw_document(&data);
+        let _ = thermo::parse_sld_document(&data);
         let _ = thermo::ms_header_ranges(header_offset);
         let _ = thermo::ms_header_offset(&data);
         let _ = thermo::decode_scan_range(&data, &other);
@@ -982,7 +990,7 @@ proptest! {
         let mutated_thermo = apply_mutations(&thermo_seed, &mutations);
         let _ = thermo::parse_run(&mutated_thermo);
         let _ = thermo::parse_sequence(&mutated_thermo);
-        let _ = thermo::text_spans(&mutated_thermo, false);
+        let _ = thermo::parse_document(&mutated_thermo);
         let _ = thermo::read_raw(&mutated_thermo);
         let _ = written::read("thermo", "run.raw", &mutated_thermo);
 

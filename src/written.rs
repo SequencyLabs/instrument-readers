@@ -81,6 +81,16 @@ impl MaskEncoding {
     }
 }
 
+impl From<thermo::StringEncoding> for MaskEncoding {
+    fn from(encoding: thermo::StringEncoding) -> Self {
+        match encoding {
+            thermo::StringEncoding::Utf16Le => Self::Utf16Le,
+            thermo::StringEncoding::Utf8 | thermo::StringEncoding::Ascii => Self::Bytes,
+            thermo::StringEncoding::Zero => Self::Zero,
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Value<'a> {
     pub before: &'a [u8],
@@ -303,30 +313,18 @@ fn bruker<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
 }
 
 fn thermo<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    let spans = thermo::text_spans(data, path.ends_with(".sld"))?;
-    let mut out = Vec::new();
-    for (a, b, end) in spans.logins {
-        out.push(Value {
-            value: &data[a..b],
-            after: &data[b..end],
-            personal: true,
-            encoding: MaskEncoding::Utf16Le,
-            ..Value::default()
-        });
-    }
-    for (a, b) in spans.strings {
-        let before = a
-            .checked_sub(4)
-            .and_then(|start| data.get(start..a))
-            .ok_or_else(|| Error::Invalid(format!("no string length before byte {a}")))?;
-        out.push(Value {
-            before,
-            value: &data[a..b],
-            encoding: MaskEncoding::Utf16Le,
-            ..Value::default()
-        });
-    }
-    Ok(out)
+    let doc = if path.ends_with(".sld") {
+        thermo::parse_sld_document(data)?
+    } else if path.ends_with(".raw") {
+        thermo::parse_raw_document(data)?
+    } else {
+        thermo::parse_document(data)?
+    };
+    let fields = thermo::select_fields_to_mask(data, &doc);
+    Ok(fields
+        .into_iter()
+        .map(|f| Value::placed_encoded(data, f.start, f.end, f.personal, f.encoding.into()))
+        .collect())
 }
 
 /// What a person typed into a UV file: a text export's typed fields (`.all`, `.sca`, `.xls`, `.txt`),
@@ -501,7 +499,8 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
         "chromeleon" if name.ends_with(".cmd") => {
             out = matches(pattern!(Regex, CHROMELEON), data, &[1])
         }
-        "chromeleon" | "thermo" if data.starts_with(thermo::MAGIC) => out = thermo(&name, data)?,
+        "thermo" if name.ends_with(".raw") || name.ends_with(".sld") => out = thermo(&name, data)?,
+        "chromeleon" if data.starts_with(thermo::MAGIC) => out = thermo(&name, data)?,
         "chromeleon"
             if name.ends_with(".raw") && !data.starts_with(crate::chromeleon::SIGNAL_TAG) =>
         {

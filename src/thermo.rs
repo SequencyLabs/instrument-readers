@@ -1,32 +1,41 @@
-//! Pure-Rust reader for Thermo Finnigan v66 `.raw` runs and `.sld` sequence files.
+//! Pure-Rust byte-complete reader and by-field mask selector for Thermo Finnigan v66 `.raw` runs
+//! and `.sld` sequence files.
 //!
-//! Reads the 1,356-byte Finnigan header, audit timestamps and Windows logins, 31-string sample
-//! rows, mass spectrometer run header (controller type 0), scan index entries, and centroided
-//! `(m/z, intensity)` peak packets.
+//! Walks every section of a v66 `.raw` run or `.sld` sequence from byte 0 to EOF, assigning every
+//! byte to a typed [`FieldKind`] (including embedded OLE2 method files, auxiliary/status
+//! controllers, scan data packets, scan index, trailers, and tune data). See `src/thermo/README.md`
+//! for the full binary specification.
+//!
+//! Also provides Python-facing metadata views (`parse_run`, `parse_sequence`, `read_raw`) and
+//! ranged-read helpers (`ms_header_offset`, `ms_header_ranges`, `decode_scan_range`,
+//! `decode_scan_index`, `decode_peak_record`, `decode_peak_pairs`) built on the single shared
+//! parser in `src/thermo/parser.rs`.
 
 use std::collections::BTreeSet;
 
+mod cursor;
+pub mod mask;
+mod parser;
+mod schema;
+mod types;
+
+pub use mask::{MaskedField, select_fields_to_mask};
+pub use parser::{parse_document, parse_raw_document, parse_sld_document};
+pub use types::{
+    ByteSpan, FILE_HEADER_LEN, FILE_TYPE_METHOD, FILE_TYPE_RAW, FILE_TYPE_SLD, FieldKind,
+    INJECTION_LEN, PEAK_RECORD_LEN, ParsedController, ParsedInjectionData, ParsedMethodFile,
+    ParsedOleStream, ParsedSeqRow, ParsedThermo, RUN_HEADER_LEN, SCAN_ENTRY_LEN, StringEncoding,
+    StringField, StringRole, ThermoKind, VERSION,
+};
+
 use crate::binary::{
-    decode_utf16le, file_name, format_unix_timestamp, read_f32_le, read_f64_le, read_u32_le,
-    read_u64_le,
+    file_name, format_unix_timestamp, read_f32_le, read_f64_le, read_u32_le, read_u64_le,
 };
 use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentMethod, InstrumentReading, Technique, Trace, VendorFormat};
 
-pub const MAGIC: &[u8] = b"\x01\xa1F\0i\0n\0n\0i\0g\0a\0n\0";
-const VERSION: u32 = 66;
-const HEADER_LEN: usize = 1356;
-const INJECTION_LEN: usize = 64;
-const MIN_ROW_BYTES: usize = INJECTION_LEN + 31 * 4 + 4;
-const LOGIN_OFFSETS: [usize; 4] = [0x30, 0x62, 0xA0, 0xD2];
-const LOGIN_BYTES: usize = 50;
-const SEQUENCE_LABELS_OFF: usize = 0x5B0;
-const CONTROLLERS_OFF: usize = 0x1C;
-const CONTROLLER_TABLE_OFF: usize = 0x330;
-const INSTRUMENT_ID_OFF: usize = 0x1D98;
+pub const MAGIC: &[u8] = types::MAGIC;
 const SCAN_INDEX_OFF: usize = 0x1CF0;
-const SCAN_ENTRY_LEN: usize = 88;
-pub const PEAK_RECORD_LEN: usize = 56;
 const FILETIME_EPOCH_DIFF_SECS: i64 = 11_644_473_600;
 
 /// One sample row from a Thermo Finnigan `.raw` run or `.sld` sequence.
@@ -62,111 +71,76 @@ pub struct ThermoScans {
     pub data_offset: u64,
 }
 
-/// Physical byte spans of user-written login slots and UTF-16LE strings in a Thermo Finnigan file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThermoTextSpans {
-    pub logins: Vec<(usize, usize, usize)>,
-    pub strings: Vec<(usize, usize)>,
+fn format_filetime_plus_0800(ticks: u64) -> String {
+    let secs = (ticks / 10_000_000) as i64 - FILETIME_EPOCH_DIFF_SECS;
+    format_unix_timestamp(secs, 0, 'T', "+08:00")
 }
 
-fn parse_run_with_offset(data: &[u8]) -> Result<(ThermoFile, Option<usize>)> {
-    let mut file = parse_header(data)?;
-    let (row, ms_header) = parse_ms_header(data)?;
-    file.rows = vec![row];
-
-    let Some(header_u64) = ms_header else {
-        return Ok((file, None));
-    };
-    let Ok(header) = usize::try_from(header_u64) else {
-        return Ok((file, None));
-    };
-
-    let Some(min_end) = header.checked_add(0x58) else {
-        return Ok((file, Some(header)));
-    };
-    if min_end <= data.len() {
-        let first = read_u32_le(data, header + 8).ok_or_else(truncated)?;
-        let last = read_u32_le(data, header + 12).ok_or_else(truncated)?;
-        let count_u64 = if last != 0 && last >= first {
-            u64::from(last) - u64::from(first) + 1
-        } else {
-            0
-        };
-        file.scans = u32::try_from(count_u64).unwrap_or(u32::MAX);
-        if let (Some(t0), Some(t1)) = (
-            read_f64_le(data, header + 0x48),
-            read_f64_le(data, header + 0x50),
-        ) {
-            file.minutes = Some((t0, t1));
-        }
-    }
-
-    if let Some(inst_off) = header.checked_add(INSTRUMENT_ID_OFF + 12)
-        && inst_off < data.len()
-        && let Ok((name, next)) = read_utf16_field(data, inst_off)
-        && let Ok((model, _)) = read_utf16_field(data, next)
-    {
-        file.instrument = if !model.is_empty() {
-            Some(format!("Thermo {model}"))
-        } else if !name.is_empty() {
-            Some(name)
-        } else {
-            None
-        };
-    }
-
-    Ok((file, Some(header)))
-}
-
-/// Parses the header, sample row, scan count, and instrument model from a Thermo `.raw` buffer.
-pub fn parse_run(data: &[u8]) -> Result<ThermoFile> {
-    Ok(parse_run_with_offset(data)?.0)
-}
-
-/// Parses the header and all sample rows from a Thermo `.sld` sequence file.
-pub fn parse_sequence(data: &[u8]) -> Result<ThermoFile> {
-    let mut file = parse_header(data)?;
-    let (_, row_span_list) = sequence_spans(data)?;
-    file.rows = row_span_list
-        .iter()
-        .map(|spans| decode_row(data, spans))
-        .collect();
-    Ok(file)
-}
-
-/// Returns physical byte spans for the four header login slots and every UTF-16LE string field.
-pub fn text_spans(data: &[u8], is_sequence: bool) -> Result<ThermoTextSpans> {
-    if !data.starts_with(MAGIC) {
-        return Err(InstrumentError::InvalidThermo(
-            "not a Thermo Finnigan file".to_owned(),
-        ));
-    }
-    let mut logins = Vec::with_capacity(LOGIN_OFFSETS.len());
-    for off in LOGIN_OFFSETS {
-        let slice = data.get(off..off + LOGIN_BYTES).ok_or_else(truncated)?;
-        let units: Vec<u16> = slice
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| u16::from_le_bytes(c))
-            .collect();
-        String::from_utf16(&units).map_err(|_| {
-            InstrumentError::InvalidThermo(format!("invalid UTF-16LE in login slot at byte {off}"))
-        })?;
-        let nul_units = units.iter().position(|&u| u == 0).unwrap_or(units.len());
-        logins.push((off, off + nul_units * 2, off + LOGIN_BYTES));
-    }
-    let strings = if is_sequence {
-        let (labels, rows) = sequence_spans(data)?;
-        let mut all = labels;
-        for row in rows {
-            all.extend(row);
-        }
-        all
+fn format_instrument(name: Option<&str>, model: Option<&str>) -> Option<String> {
+    if let Some(m) = model.filter(|s| !s.is_empty()) {
+        Some(format!("Thermo {m}"))
     } else {
-        row_spans(data, HEADER_LEN)?.0
-    };
-    Ok(ThermoTextSpans { logins, strings })
+        name.filter(|s| !s.is_empty()).map(str::to_owned)
+    }
+}
+
+fn row_from_parsed(r: &ParsedSeqRow) -> ThermoRow {
+    ThermoRow {
+        sample_name: r.sample_name.clone(),
+        sample_id: r.sample_id.clone(),
+        method: file_name(&r.instrument_method).to_owned(),
+        data_file: file_name(&r.data_file).to_owned(),
+        vial: r.vial.clone(),
+    }
+}
+
+fn logins_set(logins: &[String]) -> BTreeSet<String> {
+    logins
+        .iter()
+        .map(|s| s.split('\0').next().unwrap_or("").to_owned())
+        .collect()
+}
+
+/// Parses the header, sample row, scan count, and instrument model from a Thermo `.raw` buffer
+/// (full file or leading prefix for ranged reads) using the shared v66 parser.
+pub fn parse_run(data: &[u8]) -> Result<ThermoFile> {
+    if let Ok(doc) = parse_raw_document(data) {
+        let ms = doc.controllers.iter().find(|c| c.kind == 0);
+        return Ok(ThermoFile {
+            first: format_filetime_plus_0800(doc.audit_first_ticks),
+            second: format_filetime_plus_0800(doc.audit_second_ticks),
+            logins: logins_set(&doc.audit_logins),
+            rows: doc.rows.iter().map(row_from_parsed).collect(),
+            instrument: ms.and_then(|c| format_instrument(Some(&c.inst_name), Some(&c.inst_model))),
+            scans: ms.map_or(0, |c| c.scan_count),
+            minutes: ms.map(|c| c.minutes),
+        });
+    }
+    let prefix = parser::parse_run_prefix(data)?;
+    Ok(ThermoFile {
+        first: format_filetime_plus_0800(prefix.first_ticks),
+        second: format_filetime_plus_0800(prefix.second_ticks),
+        logins: logins_set(&prefix.logins),
+        rows: vec![row_from_parsed(&prefix.row)],
+        instrument: format_instrument(prefix.inst_name.as_deref(), prefix.inst_model.as_deref()),
+        scans: prefix.scans,
+        minutes: prefix.minutes,
+    })
+}
+
+/// Parses the header and all sample rows from a Thermo `.sld` sequence file using the shared
+/// byte-complete v66 parser.
+pub fn parse_sequence(data: &[u8]) -> Result<ThermoFile> {
+    let doc = parse_sld_document(data)?;
+    Ok(ThermoFile {
+        first: format_filetime_plus_0800(doc.audit_first_ticks),
+        second: format_filetime_plus_0800(doc.audit_second_ticks),
+        logins: logins_set(&doc.audit_logins),
+        rows: doc.rows.iter().map(row_from_parsed).collect(),
+        instrument: None,
+        scans: 0,
+        minutes: None,
+    })
 }
 
 /// Returns the `(offset, length)` byte ranges to read scan bounds and index pointers from an MS run header.
@@ -196,39 +170,9 @@ pub fn decode_scan_range(bounds: &[u8], pointers: &[u8]) -> Result<(u64, usize, 
     Ok((index_offset, index_bytes, data_offset))
 }
 
-type SequenceSpans = (Vec<(usize, usize)>, Vec<Vec<(usize, usize)>>);
-
-fn sequence_spans(data: &[u8]) -> Result<SequenceSpans> {
-    let mut labels = Vec::with_capacity(5);
-    let mut at = SEQUENCE_LABELS_OFF;
-    for _ in 0..5 {
-        let span = string_span(data, at)?;
-        at = span.1;
-        labels.push(span);
-    }
-    let count_off = at.checked_add(64).ok_or_else(truncated)?;
-    let count = read_u32_le(data, count_off).ok_or_else(truncated)? as usize;
-    at = at.checked_add(68).ok_or_else(truncated)?;
-
-    let max_rows = data.len().saturating_sub(at) / MIN_ROW_BYTES;
-    if count > max_rows {
-        return Err(truncated());
-    }
-
-    let mut rows = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (spans, next_at) = row_spans(data, at)?;
-        rows.push(spans);
-        at = next_at;
-    }
-    Ok((labels, rows))
-}
-
 /// Returns the mass spectrometer run header file offset (controller type 0), if present.
 pub fn ms_header_offset(data: &[u8]) -> Result<Option<u64>> {
-    parse_header(data)?;
-    let (_, header) = parse_ms_header(data)?;
-    Ok(header)
+    Ok(parser::parse_run_prefix(data)?.ms_header_offset)
 }
 
 /// Decodes raw 88-byte scan index entries into retention times (min), TIC values, and peak offsets.
@@ -290,21 +234,17 @@ pub fn decode_peak_pairs(bytes: &[u8]) -> Result<(Vec<f64>, Vec<f64>)> {
 
 /// Parses a complete Thermo Finnigan `.raw` file into a unified [`InstrumentReading`].
 pub fn read_raw(data: &[u8]) -> Result<InstrumentReading> {
-    let (run, header_opt) = parse_run_with_offset(data)?;
+    let doc = parse_raw_document(data)?;
+    let ms = doc.controllers.iter().find(|c| c.kind == 0);
     let mut traces = Vec::new();
-    if let Some(header) = header_opt
-        && run.scans > 0
-        && let Some(idx_field) = header.checked_add(SCAN_INDEX_OFF)
-        && let Some(data_field) = idx_field.checked_add(8)
-        && let (Some(idx_off), Some(data_off)) =
-            (read_u64_le(data, idx_field), read_u64_le(data, data_field))
-        && let Ok(start) = usize::try_from(idx_off)
-        && let Some(byte_len) = (run.scans as usize).checked_mul(SCAN_ENTRY_LEN)
-        && let Some(end) = start.checked_add(byte_len)
-        && let Some(slice) = data.get(start..end)
-        && let Ok(scans) = decode_scan_index(slice, data_off)
+    if let Some(ctrl) = ms
+        && !ctrl.scans.is_empty()
     {
-        let points = scans.minutes.into_iter().zip(scans.tic).collect();
+        let points = ctrl
+            .scans
+            .iter()
+            .map(|&(rt, tic, _, _)| (rt, tic))
+            .collect();
         traces.push(Trace {
             label: "TIC".to_owned(),
             x_unit: "min".to_owned(),
@@ -313,17 +253,19 @@ pub fn read_raw(data: &[u8]) -> Result<InstrumentReading> {
         });
     }
 
-    let first_row = run.rows.first();
+    let first_row = doc.rows.first().map(row_from_parsed);
     Ok(InstrumentReading {
         technique: Technique::LcMs,
         vendor_format: VendorFormat::ThermoRaw,
-        acquired_at: Some(run.second),
+        acquired_at: Some(format_filetime_plus_0800(doc.audit_second_ticks)),
         sample_name: first_row
+            .as_ref()
             .map(|r| r.sample_name.clone())
             .filter(|s| !s.is_empty()),
-        instrument: run.instrument,
+        instrument: ms.and_then(|c| format_instrument(Some(&c.inst_name), Some(&c.inst_model))),
         method: InstrumentMethod {
             name: first_row
+                .as_ref()
                 .map(|r| r.method.clone())
                 .filter(|s| !s.is_empty()),
             ..InstrumentMethod::default()
@@ -333,117 +275,6 @@ pub fn read_raw(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-fn parse_header(data: &[u8]) -> Result<ThermoFile> {
-    if !data.starts_with(MAGIC) {
-        return Err(InstrumentError::InvalidThermo(
-            "not a Thermo Finnigan file".to_owned(),
-        ));
-    }
-    let version = read_u32_le(data, 0x24).ok_or_else(truncated)?;
-    if version != VERSION {
-        return Err(InstrumentError::InvalidThermo(format!(
-            "Finnigan file version {version}, not {VERSION}"
-        )));
-    }
-
-    let mut logins = BTreeSet::new();
-    for off in LOGIN_OFFSETS {
-        let slice = data.get(off..off + LOGIN_BYTES).ok_or_else(truncated)?;
-        let decoded = decode_utf16le(slice);
-        let first_nul = decoded.split('\0').next().unwrap_or("");
-        logins.insert(first_nul.to_owned());
-    }
-
-    Ok(ThermoFile {
-        first: parse_filetime_plus_0800(data, 0x28)?,
-        second: parse_filetime_plus_0800(data, 0x98)?,
-        logins,
-        rows: Vec::new(),
-        instrument: None,
-        scans: 0,
-        minutes: None,
-    })
-}
-
-fn parse_ms_header(data: &[u8]) -> Result<(ThermoRow, Option<u64>)> {
-    let (spans, at) = row_spans(data, HEADER_LEN)?;
-    let row = decode_row(data, &spans);
-    let (_, at) = read_utf16_field(data, at.checked_add(24).ok_or_else(truncated)?)?;
-    let count_off = at.checked_add(CONTROLLERS_OFF).ok_or_else(truncated)?;
-    let n_controllers = read_u32_le(data, count_off).ok_or_else(truncated)? as usize;
-    let table_start = at.checked_add(CONTROLLER_TABLE_OFF).ok_or_else(truncated)?;
-    let max_entries = data.len().saturating_sub(table_start) / 16;
-    if n_controllers > max_entries {
-        return Err(truncated());
-    }
-    for i in 0..n_controllers {
-        let entry = table_start + 16 * i;
-        let kind = read_u32_le(data, entry).ok_or_else(truncated)?;
-        let header = read_u64_le(data, entry + 8).ok_or_else(truncated)?;
-        if kind == 0 {
-            return Ok((row, Some(header)));
-        }
-    }
-    Ok((row, None))
-}
-
-fn string_span(data: &[u8], at: usize) -> Result<(usize, usize)> {
-    let chars = read_u32_le(data, at).ok_or_else(truncated)? as usize;
-    let byte_len = chars.checked_mul(2).ok_or_else(truncated)?;
-    let start = at.checked_add(4).ok_or_else(truncated)?;
-    let end = start.checked_add(byte_len).ok_or_else(truncated)?;
-    if end > data.len() {
-        return Err(InstrumentError::InvalidThermo(format!(
-            "string at byte {at} runs past the end of the file"
-        )));
-    }
-    Ok((start, end))
-}
-
-fn read_utf16_field(data: &[u8], at: usize) -> Result<(String, usize)> {
-    let (start, end) = string_span(data, at)?;
-    Ok((decode_utf16le(&data[start..end]), end))
-}
-
-fn row_spans(data: &[u8], start: usize) -> Result<(Vec<(usize, usize)>, usize)> {
-    let mut at = start.checked_add(INJECTION_LEN).ok_or_else(truncated)?;
-    let mut spans = Vec::with_capacity(31);
-    for i in 0..31 {
-        let field_at = if i == 16 {
-            at.checked_add(4).ok_or_else(truncated)?
-        } else {
-            at
-        };
-        let span = string_span(data, field_at)?;
-        at = span.1;
-        spans.push(span);
-    }
-    Ok((spans, at))
-}
-
-fn decode_row(data: &[u8], spans: &[(usize, usize)]) -> ThermoRow {
-    let field = |idx: usize| -> String {
-        spans
-            .get(idx)
-            .and_then(|&(s, e)| data.get(s..e))
-            .map(decode_utf16le)
-            .unwrap_or_default()
-    };
-    ThermoRow {
-        sample_name: field(1),
-        sample_id: field(2),
-        method: file_name(&field(9)).to_owned(),
-        data_file: file_name(&field(11)).to_owned(),
-        vial: field(13),
-    }
-}
-
-fn parse_filetime_plus_0800(data: &[u8], at: usize) -> Result<String> {
-    let ticks = read_u64_le(data, at).ok_or_else(truncated)?;
-    let secs = (ticks / 10_000_000) as i64 - FILETIME_EPOCH_DIFF_SECS;
-    Ok(format_unix_timestamp(secs, 0, 'T', "+08:00"))
-}
-
 fn truncated() -> InstrumentError {
     InstrumentError::InvalidThermo("Finnigan file truncated".to_owned())
 }
@@ -451,70 +282,6 @@ fn truncated() -> InstrumentError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn utf16_field(text: &str) -> Vec<u8> {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let mut out = Vec::with_capacity(4 + units.len() * 2);
-        out.extend_from_slice(&(units.len() as u32).to_le_bytes());
-        for u in units {
-            out.extend_from_slice(&u.to_le_bytes());
-        }
-        out
-    }
-
-    fn synthetic_header(login: &str) -> Vec<u8> {
-        let mut buf = vec![0u8; HEADER_LEN];
-        buf[..MAGIC.len()].copy_from_slice(MAGIC);
-        buf[0x24..0x28].copy_from_slice(&VERSION.to_le_bytes());
-        let login_bytes: Vec<u8> = login.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        buf[0x30..0x30 + login_bytes.len()].copy_from_slice(&login_bytes);
-        buf
-    }
-
-    fn synthetic_row(sample: &str) -> Vec<u8> {
-        let mut out = vec![0u8; INJECTION_LEN];
-        for i in 0..31 {
-            if i == 16 {
-                out.extend_from_slice(&0u32.to_le_bytes());
-            }
-            let text = if i == 1 { sample } else { "" };
-            out.extend_from_slice(&utf16_field(text));
-        }
-        out
-    }
-
-    #[test]
-    fn text_spans_finds_logins_and_row_strings_in_run_and_sequence() {
-        let mut run = synthetic_header("LAB\\alice");
-        run.extend_from_slice(&synthetic_row("TBP-1"));
-        let spans = text_spans(&run, false).expect("run spans");
-        assert_eq!(spans.logins.len(), 4);
-        let (s, e, slot_end) = spans.logins[0];
-        assert_eq!(decode_utf16le(&run[s..e]), "LAB\\alice");
-        assert_eq!(slot_end - s, LOGIN_BYTES);
-        assert_eq!(spans.strings.len(), 31);
-        let (rs, re) = spans.strings[1];
-        assert_eq!(decode_utf16le(&run[rs..re]), "TBP-1");
-
-        let mut seq = synthetic_header("LAB\\bob");
-        seq.resize(SEQUENCE_LABELS_OFF, 0);
-        for label in ["L1", "L2", "L3", "L4", "L5"] {
-            seq.extend_from_slice(&utf16_field(label));
-        }
-        seq.extend_from_slice(&[0u8; 64]);
-        seq.extend_from_slice(&1u32.to_le_bytes());
-        seq.extend_from_slice(&synthetic_row("SEQ-1"));
-        let seq_spans = text_spans(&seq, true).expect("sequence spans");
-        assert_eq!(seq_spans.strings.len(), 5 + 31);
-        assert_eq!(
-            decode_utf16le(&seq[seq_spans.strings[0].0..seq_spans.strings[0].1]),
-            "L1"
-        );
-        assert_eq!(
-            decode_utf16le(&seq[seq_spans.strings[6].0..seq_spans.strings[6].1]),
-            "SEQ-1"
-        );
-    }
 
     #[test]
     fn ms_header_ranges_and_decode_scan_range_match_layout() {
