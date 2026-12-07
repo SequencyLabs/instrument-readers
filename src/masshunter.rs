@@ -13,14 +13,21 @@ use crate::types::{InstrumentMethod, InstrumentReading, Technique, Trace, Vendor
 use crate::xml::{elements, parse_xml, trimmed_text};
 
 mod binner;
+pub(crate) mod cd;
 mod run;
+pub(crate) mod stg;
 
 pub use binner::{MassHunterBinner, MassHunterTraces};
+pub use cd::{ParsedCd, parse_cd};
 pub use run::{MassHunterRun, MassHunterWorklistRow, read_run, read_worklist};
+pub use stg::{ParsedStg, parse_stg};
 
 const MAX_SPECTRUM_BLOCKS: usize = 8;
 const MAX_RLE_POINTS: u32 = 0x00FF_FFFF;
 const PROFILE_FORMAT_ID: i64 = 1;
+const PEAK_FORMAT_ID: i64 = 2;
+/// Centroid peak bytes per point in `MSPeak.bin`: one `f64` X value and one `f32` Y intensity (SoA).
+pub const PEAK_BYTES_PER_POINT: usize = 12;
 const RUN_LENGTH_MARKER: u32 = 0x90;
 
 /// One MS1 profile scan parsed from `MSScan.bin` with its 10-double mass calibration row.
@@ -240,9 +247,16 @@ pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     })
 }
 
-/// The size of one scan record of `MSScan.bin`, as `MSScan.xsd` lays it out.
+/// The size of one scan record of `MSScan.bin` with one `SpectrumParamsType` block, as `MSScan.xsd` lays it out.
 pub fn scan_record_size(msscan_xsd: &[u8]) -> Result<usize> {
     Ok(resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?.full_rec)
+}
+
+/// The scalar prefix size and per-`SpectrumParamsType` block size of one scan record of `MSScan.bin`,
+/// as `MSScan.xsd` lays it out. A record with `n` spectrum blocks has byte size `scalar + n * block`.
+pub fn scan_record_sizes(msscan_xsd: &[u8]) -> Result<(usize, usize)> {
+    let layout = resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?;
+    Ok((layout.scalar_size, layout.block_size))
 }
 
 /// Where each profile scan `MSScan.bin` lists sits in `MSProfile.bin`, of every MS level, by its offset and byte count:
@@ -253,22 +267,80 @@ pub fn profile_spans(
     msts_xml: Option<&[u8]>,
 ) -> Result<Vec<(usize, usize)>> {
     let layout = resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?;
+    let (offsets, n_blocks) =
+        scan_record_layout(msscan_bin, &layout, msts_xml.and_then(count_scans_msts))?;
     let mut spans = Vec::new();
-    for rec_pos in scan_record_offsets(msscan_bin, &layout, msts_xml.and_then(count_scans_msts))? {
-        let field = |slot: &FieldSlot| slot.ty.read_i64(msscan_bin, rec_pos + slot.offset);
-        if field(&layout.spectrum_format_id)? != PROFILE_FORMAT_ID {
-            continue;
+    for rec_pos in offsets {
+        for blk in 0..n_blocks {
+            let delta = blk * layout.block_size;
+            let field =
+                |slot: &FieldSlot| slot.ty.read_i64(msscan_bin, rec_pos + delta + slot.offset);
+            if field(&layout.spectrum_format_id)? != PROFILE_FORMAT_ID {
+                continue;
+            }
+            let offset = usize::try_from(field(&layout.spectrum_offset)?)
+                .map_err(|_| invalid("invalid SpectrumOffset"))?;
+            let length = usize::try_from(field(&layout.byte_count)?)
+                .map_err(|_| invalid("invalid ByteCount"))?;
+            spans.push((
+                offset,
+                offset
+                    .checked_add(length)
+                    .ok_or_else(|| invalid("profile scan offset overflow"))?,
+            ));
         }
-        let offset = usize::try_from(field(&layout.spectrum_offset)?)
-            .map_err(|_| invalid("invalid SpectrumOffset"))?;
-        let length = usize::try_from(field(&layout.byte_count)?)
-            .map_err(|_| invalid("invalid ByteCount"))?;
-        spans.push((
-            offset,
-            offset
-                .checked_add(length)
-                .ok_or_else(|| invalid("profile scan offset overflow"))?,
-        ));
+    }
+    Ok(spans)
+}
+
+/// Where each centroid peak scan `MSScan.bin` lists sits in `MSPeak.bin`, of every MS level, by its
+/// offset and byte count, verifying that every centroid scan stores `PointCount * 12` bytes
+/// (`PointCount` `f64` X values followed by `PointCount` `f32` Y intensities). Empty scans
+/// (`PointCount == 0 && ByteCount == 0 && SpectrumOffset == 0`) occupy no bytes in `MSPeak.bin`.
+pub fn peak_spans(
+    msscan_bin: &[u8],
+    msscan_xsd: &[u8],
+    msts_xml: Option<&[u8]>,
+) -> Result<Vec<(usize, usize)>> {
+    let layout = resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?;
+    let (offsets, n_blocks) =
+        scan_record_layout(msscan_bin, &layout, msts_xml.and_then(count_scans_msts))?;
+    let mut spans = Vec::new();
+    for rec_pos in offsets {
+        for blk in 0..n_blocks {
+            let delta = blk * layout.block_size;
+            let field =
+                |slot: &FieldSlot| slot.ty.read_i64(msscan_bin, rec_pos + delta + slot.offset);
+            if field(&layout.spectrum_format_id)? != PEAK_FORMAT_ID {
+                continue;
+            }
+            let offset = usize::try_from(field(&layout.spectrum_offset)?)
+                .map_err(|_| invalid("invalid SpectrumOffset"))?;
+            let length = usize::try_from(field(&layout.byte_count)?)
+                .map_err(|_| invalid("invalid ByteCount"))?;
+            let points = usize::try_from(field(&layout.point_count)?)
+                .map_err(|_| invalid("invalid PointCount"))?;
+            let expected = points
+                .checked_mul(PEAK_BYTES_PER_POINT)
+                .ok_or_else(|| invalid("peak scan point count overflow"))?;
+            if length != expected {
+                return Err(invalid(format!(
+                    "centroid scan ByteCount {length} != PointCount {points} * {PEAK_BYTES_PER_POINT}"
+                )));
+            }
+            if points == 0 {
+                if offset != 0 {
+                    return Err(invalid("empty centroid scan has non-zero SpectrumOffset"));
+                }
+                continue;
+            }
+            spans.push((
+                offset,
+                offset
+                    .checked_add(length)
+                    .ok_or_else(|| invalid("peak scan offset overflow"))?,
+            ));
+        }
     }
     Ok(spans)
 }
@@ -657,6 +729,14 @@ fn scan_record_offsets(
     layout: &ScanLayout,
     num_hint: Option<usize>,
 ) -> Result<Vec<usize>> {
+    Ok(scan_record_layout(msscan_bin, layout, num_hint)?.0)
+}
+
+fn scan_record_layout(
+    msscan_bin: &[u8],
+    layout: &ScanLayout,
+    num_hint: Option<usize>,
+) -> Result<(Vec<usize>, usize)> {
     let rec_start = read_u32_le(msscan_bin, 0x58)
         .ok_or_else(|| invalid("truncated MSScan.bin header"))? as usize;
     if rec_start > msscan_bin.len() {
@@ -682,6 +762,18 @@ fn scan_record_offsets(
             stride = Some(hinted);
         }
     }
+    if stride.is_none()
+        && let Some(declared_blocks) = read_u32_le(msscan_bin, 0x4C)
+            .map(|n| n as usize)
+            .filter(|&n| (1..=MAX_SPECTRUM_BLOCKS).contains(&n))
+        && let Some(declared_stride) = layout
+            .scalar_size
+            .checked_add(declared_blocks.saturating_mul(layout.block_size))
+        && declared_stride > 0
+        && body.is_multiple_of(declared_stride)
+    {
+        stride = Some(declared_stride);
+    }
     if stride.is_none() {
         let divisors: Vec<usize> = candidates
             .iter()
@@ -697,23 +789,24 @@ fn scan_record_offsets(
     }
 
     let step = stride.unwrap_or(layout.full_rec);
-    if step == 0 || layout.full_rec == 0 {
+    if step == 0 || layout.full_rec == 0 || layout.block_size == 0 {
         return Err(invalid("zero MSScan.bin record stride"));
     }
+    let n_blocks = step
+        .checked_sub(layout.scalar_size)
+        .filter(|rem| rem.is_multiple_of(layout.block_size))
+        .map_or(1, |rem| (rem / layout.block_size).max(1));
 
     let mut offsets = Vec::with_capacity(body / step);
     let mut pos = rec_start;
-    while let Some(end) = pos.checked_add(layout.full_rec)
+    while let Some(end) = pos.checked_add(step)
         && end <= msscan_bin.len()
     {
         offsets.push(pos);
-        let Some(next) = pos.checked_add(step) else {
-            break;
-        };
-        pos = next;
+        pos = end;
     }
 
-    Ok(offsets)
+    Ok((offsets, n_blocks))
 }
 
 fn load_calibration(

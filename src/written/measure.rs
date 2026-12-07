@@ -357,6 +357,20 @@ pub(super) fn masshunter_qual(files: &Lookup<'_>, path: &str) -> Result<Measures
     Ok(m)
 }
 
+/// Every non-masked byte of a MassHunter `*.stg` method file (`masshunter::stg::measured_bytes`).
+pub(super) fn masshunter_stg(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
+    Ok(
+        Measures::new().put(&Bytes(&masshunter::stg::measured_bytes(file(
+            files, path,
+        )?)?)),
+    )
+}
+
+/// Every non-masked byte of a MassHunter `*.cd` chromatogram directory (`masshunter::cd::measured_bytes`).
+pub(super) fn masshunter_cd(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
+    Ok(Measures::new().put(&Bytes(&masshunter::cd::measured_bytes(file(files, path)?)?)))
+}
+
 /// The parameters of a Bruker acquisition or processing file, each `##` entry but those that name a person or a
 /// dataset's path, which the cleaner masks.
 fn jcamp(data: &[u8]) -> Measures {

@@ -660,6 +660,9 @@ proptest! {
             ("AcqData/sample_info.xml", &xsd),
         ]);
         let _ = masshunter::parse_profile_scans(&bin, &xsd, Some(&xsd), Some(&bin), Some(&xsd));
+        let _ = masshunter::peak_spans(&bin, &xsd, Some(&xsd));
+        let _ = masshunter::parse_cd(&bin);
+        let _ = masshunter::parse_stg(&bin);
         let cal = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let _ = masshunter::decode_profile_spectrum(&bin, num_points, &cal, None);
         let _ = masshunter::read_run(

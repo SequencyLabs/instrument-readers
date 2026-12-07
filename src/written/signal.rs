@@ -44,6 +44,8 @@ enum Class {
     ScanIndex,
     Actuals,
     Profile,
+    Peak,
+    Chromatogram,
     Unknown(&'static str),
 }
 
@@ -56,9 +58,13 @@ const AGILENT_HEADER: usize = 68;
 const SCAN_TYPE: [u8; 2] = [0x01, 0x01];
 /// Where `MSScan.bin`'s scan records start, after its header and the table of its fields.
 const SCAN_RECORDS: usize = 228;
-/// The SHA-256 of the table of fields between `MSScan.bin`'s header and its records, the same in every one the lab has
-/// written.
+/// The SHA-256 of the table of fields between `MSScan.bin`'s header and its records when each scan holds one
+/// `SpectrumParamsType` block (`0x4c == 1`).
 const SCAN_FIELDS_SHA256: &str = "b6b8cecad8b734a2114576d7ae1ff725379e3ade8e18f37a60b624bb258c7f14";
+/// The SHA-256 of the table of fields between `MSScan.bin`'s header and its records when each scan holds two
+/// `SpectrumParamsType` blocks (`0x4c == 2`, profile and centroid).
+const SCAN_FIELDS_2_SHA256: &str =
+    "98d291b8ace80a859a2333375ac6313e69df3f942e0cf9a3b4b4b329a9d8a485";
 /// The SHA-256 of `MSScan.xsd`, the schema of `MSScan.bin`'s records, the same in every run the lab has written: names
 /// of fields and types MassHunter gives, no text of the lab's.
 const SCAN_SCHEMA_SHA256: &str = "2f1d3de114d7b1ef0ba6e133d7326420d6c487450b598c3e27e9bc421582177c";
@@ -68,6 +74,10 @@ const ACTUALS_TYPE: [u8; 2] = [0x09, 0x01];
 const ACTUALS_RECORD: usize = 20;
 /// The type `MSProfile.bin`'s header gives.
 const PROFILE_TYPE: [u8; 2] = [0x02, 0x01];
+/// The type `MSPeak.bin`'s header gives.
+const PEAK_TYPE: [u8; 2] = [0x03, 0x01];
+/// The type `*.cg` chromatogram data files' header gives.
+const CHROMATOGRAM_TYPE: [u8; 2] = [0x01, 0x02];
 /// A Bruker row of acquired points is padded with zeros to a whole number of these.
 const BRUKER_BLOCK: usize = 1024;
 /// A Bruker `peaks` file's header: three `f32` values, then the count of its records.
@@ -166,11 +176,9 @@ fn class(format: &str, path: &str) -> Class {
         MASSHUNTER if n == "msprofile.bin" => Class::Profile,
         MASSHUNTER if n == "msscan.bin" => Class::ScanIndex,
         MASSHUNTER if n == "msscan.xsd" => Class::Schema,
-        MASSHUNTER if n == "mspeak.bin" => Class::Unknown("MSPeak.bin"),
+        MASSHUNTER if n == "mspeak.bin" => Class::Peak,
         MASSHUNTER if n == "msperiodicactuals.bin" => Class::Actuals,
-        MASSHUNTER if n.ends_with(".stg") => Class::Unknown("*.stg"),
-        MASSHUNTER if n.ends_with(".cg") => Class::Unknown("*.cg"),
-        MASSHUNTER if n.ends_with(".cd") => Class::Unknown("*.cd"),
+        MASSHUNTER if n.ends_with(".cg") => Class::Chromatogram,
         "chromeleon" if n.ends_with(".sfd") => Class::Unknown("*.sfd"),
         _ => Class::Unknown("signal file"),
     }
@@ -187,8 +195,9 @@ pub fn needs(format: &str, path: &str) -> Vec<String> {
         Class::Ser => at(&["acqus", "acqu2s", "acqu3s"]),
         Class::Processed(_) => at(&["procs", "proc2s", "proc3s"]),
         Class::Scans => vec![format!("{}.idx", &path[..path.len() - ".dat".len()])],
-        Class::Profile => at(&["msscan.bin", "msscan.xsd", "msts.xml"]),
+        Class::Profile | Class::Peak => at(&["msscan.bin", "msscan.xsd", "msts.xml"]),
         Class::ScanIndex => at(&["msscan.xsd"]),
+        Class::Chromatogram => vec![format!("{}.cd", &path[..path.len() - ".cg".len()])],
         _ => Vec::new(),
     }
 }
@@ -260,6 +269,21 @@ pub fn misfit(format: &str, path: &str, data: &[u8], files: &[(&str, &[u8])]) ->
             file("msts.xml"),
         )
         .and_then(|(at, e)| fail("MSProfile.bin", at, e)),
+        Class::Peak => peak(
+            data,
+            file("msscan.bin"),
+            file("msscan.xsd"),
+            file("msts.xml"),
+        )
+        .and_then(|(at, e)| fail("MSPeak.bin", at, e)),
+        Class::Chromatogram => {
+            let cd_path = format!("{}.cd", &path[..path.len() - ".cg".len()]);
+            let cd = files
+                .iter()
+                .find(|(q, _)| q.to_lowercase() == cd_path)
+                .map(|&(_, b)| b);
+            chromatogram(data, cd).and_then(|(at, e)| fail("*.cg", at, e))
+        }
         Class::Unknown(name) => fail(name, 0, "a layout the cleaner knows"),
     }
 }
@@ -537,6 +561,92 @@ fn profile(
     ))
 }
 
+/// Where `MSPeak.bin` departs from its header (`03 01` then zeros) and the centroid peak scans
+/// (`SpectrumFormatID == 2`, each `PointCount * 12` bytes of `f64` X values then `f32` Y
+/// intensities) listed by `MSScan.bin`, end to end.
+fn peak(
+    data: &[u8],
+    msscan_bin: Option<&[u8]>,
+    msscan_xsd: Option<&[u8]>,
+    msts_xml: Option<&[u8]>,
+) -> Option<(usize, &'static str)> {
+    if let Some(at) = header(data, PEAK_TYPE) {
+        return Some((at, "the MSPeak.bin header, its type then zeros"));
+    }
+    let (Some(bin), Some(xsd)) = (msscan_bin, msscan_xsd) else {
+        return Some((
+            AGILENT_HEADER,
+            "the scan index of an MSScan.bin and MSScan.xsd beside it",
+        ));
+    };
+    let Ok(mut spans) = masshunter::peak_spans(bin, xsd, msts_xml) else {
+        return Some((
+            AGILENT_HEADER,
+            "the scan index of an MSScan.bin and MSScan.xsd beside it",
+        ));
+    };
+    spans.sort_unstable();
+    spans.dedup();
+    let mut at = AGILENT_HEADER;
+    for (start, end) in spans {
+        if start != at || end < start || end > data.len() {
+            return Some((
+                at.min(start).min(data.len()),
+                "the centroid peak scans MSScan.bin lists, end to end",
+            ));
+        }
+        at = end;
+    }
+    (at != data.len()).then_some((
+        at.min(data.len()),
+        "the centroid peak scans MSScan.bin lists, end to end",
+    ))
+}
+
+/// Where a MassHunter `*.cg` chromatogram data file departs from its header (`01 02` then zeros)
+/// followed end to end by the `(start_time: f64, step_time: f64, values: [f64; point_count])`
+/// blocks declared by its sibling `*.cd` directory file.
+fn chromatogram(data: &[u8], cd_bytes: Option<&[u8]>) -> Option<(usize, &'static str)> {
+    if let Some(at) = header(data, CHROMATOGRAM_TYPE) {
+        return Some((at, "the *.cg header, its type then zeros"));
+    }
+    let Some(cd) = cd_bytes.and_then(|b| masshunter::parse_cd(b).ok()) else {
+        return Some((AGILENT_HEADER, "a valid *.cd directory file beside it"));
+    };
+    let mut at = AGILENT_HEADER;
+    for sig in &cd.signals {
+        let Ok(offset) = usize::try_from(sig.cg_offset) else {
+            return Some((
+                AGILENT_HEADER,
+                "the chromatogram channel blocks its *.cd declares, end to end",
+            ));
+        };
+        let Some(len) = sig.cg_byte_len() else {
+            return Some((
+                at.min(data.len()),
+                "the chromatogram channel blocks its *.cd declares, end to end",
+            ));
+        };
+        let Some(end) = offset.checked_add(len) else {
+            return Some((
+                at.min(data.len()),
+                "the chromatogram channel blocks its *.cd declares, end to end",
+            ));
+        };
+        if offset != at || end > data.len() {
+            return Some((
+                at.min(offset).min(data.len()),
+                "the chromatogram channel blocks its *.cd declares, end to end",
+            ));
+        }
+        at = end;
+    }
+    (at != data.len()).then_some((
+        at.min(data.len()),
+        "the chromatogram channel blocks its *.cd declares, end to end",
+    ))
+}
+
 /// Whether `data` is the `MSScan.xsd` MassHunter writes (`SCAN_SCHEMA_SHA256`).
 fn schema(data: &[u8]) -> bool {
     hex(&Sha256::digest(data)) == SCAN_SCHEMA_SHA256
@@ -547,20 +657,25 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Where `MSScan.bin` departs from its header, its type then zeros, the table of fields MassHunter writes
-/// (`SCAN_FIELDS_SHA256`), then whole scan records of the size the `MSScan.xsd` MassHunter writes gives them.
+/// (`SCAN_FIELDS_SHA256` for 1 spectrum block or `SCAN_FIELDS_2_SHA256` for 2 spectrum blocks), then whole scan
+/// records of the size the `MSScan.xsd` MassHunter writes gives them.
 fn scan_index(data: &[u8], msscan_xsd: Option<&[u8]>) -> Option<(usize, &'static str)> {
     if let Some(at) = header(data, SCAN_TYPE) {
         return Some((at, "the MSScan.bin header, its type then zeros"));
     }
-    if data
+    let blocks = match data
         .get(AGILENT_HEADER..SCAN_RECORDS)
-        .is_none_or(|t| hex(&Sha256::digest(t)) != SCAN_FIELDS_SHA256)
+        .map(|t| hex(&Sha256::digest(t)))
+        .as_deref()
     {
-        return Some((AGILENT_HEADER, "the table of fields MassHunter writes"));
-    }
+        Some(SCAN_FIELDS_SHA256) => 1usize,
+        Some(SCAN_FIELDS_2_SHA256) => 2usize,
+        _ => return Some((AGILENT_HEADER, "the table of fields MassHunter writes")),
+    };
     let size = msscan_xsd
         .filter(|x| schema(x))
-        .and_then(|x| masshunter::scan_record_size(x).ok())
+        .and_then(|x| masshunter::scan_record_sizes(x).ok())
+        .and_then(|(scalar, block)| scalar.checked_add(blocks.checked_mul(block)?))
         .filter(|&s| s > 0);
     let Some(size) = size else {
         return Some((

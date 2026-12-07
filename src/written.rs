@@ -439,6 +439,22 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
             if name.ends_with("qualresult.bin") {
                 out = qual_result(data)?;
             }
+            if name.ends_with(".stg") {
+                let doc = crate::masshunter::parse_stg(data)?;
+                out = crate::masshunter::stg::select_fields_to_mask(data, &doc)
+                    .into_iter()
+                    .map(|(start, end)| {
+                        Value::placed_encoded(data, start, end, false, MaskEncoding::Utf16Le)
+                    })
+                    .collect();
+            }
+            if name.ends_with(".cd") {
+                let doc = crate::masshunter::parse_cd(data)?;
+                out = crate::masshunter::cd::select_fields_to_mask(&doc)
+                    .into_iter()
+                    .map(|(start, end)| Value::placed(data, start, end, false))
+                    .collect();
+            }
             if name.ends_with("sample_info.xml") {
                 let personal = personal_re();
                 let mut previous = 0;

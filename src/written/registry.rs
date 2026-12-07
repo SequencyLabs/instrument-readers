@@ -165,8 +165,10 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
             reads(pattern!(Regex, r"(^|/)acqdata/(contents|msts|acqmethod)\.xml$"), m::masshunter_run),
             unread(pattern!(Regex, r"\.xml$")),
             reads(pattern!(Regex, r"qualresult\.bin$"), m::masshunter_qual),
+            reads(pattern!(Regex, r"(^|/)\d+_\d+\.stg$"), m::masshunter_stg).byte_complete(),
+            reads(pattern!(Regex, r"(^|/)[a-z]+\d*\.cd$"), m::masshunter_cd).byte_complete(),
         ])
-            .signal(pattern!(Regex, r"/((msscan|msprofile|msperiodicactuals|mspeak)\.bin|msscan\.xsd|\d+_\d+\.stg|[a-z]+\d*\.(cg|cd))$"))
+            .signal(pattern!(Regex, r"/((msscan|msprofile|msperiodicactuals|mspeak)\.bin|msscan\.xsd|[a-z]+\d*\.cg)$"))
             .binary(pattern!(Regex, r"\.(bin|stg|cg|cd)$"))
             .layout(Layout {
                 kept: Some(pattern!(Regex, r"(?i)^(?:AcqData|Results|Qual|Quant|Bioconfirm|DaMethod|MethodDA|Reports|Version\d+|(Contents|DeviceConfigInfo|sample_info|AcqMethod|method|info|InstrConfig|MSActualDefs|DefaultMassCal|Devices|MSTS|checksum|qualitative|bioconfirm)\.xml|MS(Scan|Profile|PeriodicActuals|Peak|MassCal)\.bin|MSScan\.xsd|QualResult\.bin|bioconfirm\.bin|InstrConfig\.pdf|\d+_\d+\.stg|(ALS|BinPump|QuatPump|TCC|VWD|Valve)(\d+\.(cg|cd)|_\d+(_(Pretreatment|MethodMetaData))?\.xml))$")),
