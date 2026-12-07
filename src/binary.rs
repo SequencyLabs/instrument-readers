@@ -217,3 +217,37 @@ pub(crate) fn format_unix_timestamp(
 pub(crate) fn format_unix_plus_0800(unix_secs: i64) -> String {
     format_unix_timestamp(unix_secs, 8 * 3600, ' ', " +0800")
 }
+
+/// Why `spans`, each a `(start, end)` byte range, do not partition `0..len` exactly: the first gap, overlap,
+/// inverted range, or unaccounted tail, by byte offset.
+pub(crate) fn coverage_gap(
+    spans: impl IntoIterator<Item = (usize, usize)>,
+    len: usize,
+) -> Option<String> {
+    let mut sorted: Vec<_> = spans.into_iter().collect();
+    sorted.sort_unstable();
+    let mut cursor = 0usize;
+    for (start, end) in sorted {
+        if start > cursor {
+            return Some(format!(
+                "byte {cursor}: unaccounted gap of {} bytes before offset {start}",
+                start - cursor
+            ));
+        }
+        if start < cursor {
+            return Some(format!(
+                "byte {start}: overlapping typed span ({start}..{end} overlaps cursor {cursor})"
+            ));
+        }
+        if end < start {
+            return Some(format!("byte {start}: inverted span {start}..{end}"));
+        }
+        cursor = end;
+    }
+    (cursor != len).then(|| {
+        format!(
+            "byte {cursor}: unaccounted trailing {} bytes before EOF ({len})",
+            len.saturating_sub(cursor)
+        )
+    })
+}

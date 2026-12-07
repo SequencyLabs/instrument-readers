@@ -80,6 +80,10 @@ fn detect_by_magic(base_lower: &str, data: &[u8]) -> Option<VendorFormat> {
         return Some(VendorFormat::ChemStation);
     }
 
+    if data.starts_with(b"%PDF-") {
+        return Some(VendorFormat::Unknown);
+    }
+
     if data.starts_with(b"Spectral Data File")
         || (data.len() >= 30 && &data[..2] == b"\x00\x04" && base_lower.ends_with(".spa"))
     {

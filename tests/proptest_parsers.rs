@@ -24,6 +24,7 @@ use sequency_instruments::openlab;
 use sequency_instruments::shimadzu;
 use sequency_instruments::thermo;
 use sequency_instruments::types::minmax_bins;
+use sequency_instruments::uvspe;
 use sequency_instruments::uvtext;
 use sequency_instruments::waters::{self, WatersBundleFile};
 use sequency_instruments::written;
@@ -273,17 +274,24 @@ fn build_minimal_chromeleon() -> Vec<u8> {
 }
 
 fn build_minimal_omnic(title: &str) -> Vec<u8> {
-    let hdr_off = 1360usize;
-    let pts_off = 1400usize;
-    let mut buf = vec![0u8; pts_off + 16];
-    buf[..18].copy_from_slice(b"Spectral Data File");
+    let hdr_off = 560usize;
+    let hdr_len = 140usize;
+    let pts_off = hdr_off + hdr_len;
+    let pts_len = 16usize;
+    let mut buf = vec![0u8; pts_off + pts_len];
+    buf[..20].copy_from_slice(b"Spectral Data File\r\n");
     let tbytes = title.as_bytes();
     buf[30..30 + tbytes.len().min(254)].copy_from_slice(&tbytes[..tbytes.len().min(254)]);
-    buf[296..300].copy_from_slice(&1_000_000u32.to_le_bytes());
+    buf[286..292].copy_from_slice(b"\x1a\x00\x01\x00\xca\x03");
+    buf[292..294].copy_from_slice(&1u16.to_le_bytes());
+    buf[294..296].copy_from_slice(&2u16.to_le_bytes());
+    buf[296..300].copy_from_slice(&3_950_000_000u32.to_le_bytes());
     buf[304] = 2;
     buf[306..310].copy_from_slice(&(hdr_off as u32).to_le_bytes());
+    buf[310..314].copy_from_slice(&(hdr_len as u32).to_le_bytes());
     buf[320] = 3;
     buf[322..326].copy_from_slice(&(pts_off as u32).to_le_bytes());
+    buf[326..330].copy_from_slice(&(pts_len as u32).to_le_bytes());
     buf[hdr_off + 4..hdr_off + 8].copy_from_slice(&4i32.to_le_bytes());
     buf[hdr_off + 12] = 17;
     buf[hdr_off + 16..hdr_off + 20].copy_from_slice(&4000.0f32.to_le_bytes());
@@ -748,6 +756,13 @@ proptest! {
         let _ = omnic::parse_header(&data);
         let _ = omnic::parse_spa(&data);
         let _ = omnic::read_spa(&data);
+        if let Ok(doc) = omnic::parse_document(&data) {
+            let _ = omnic::select_fields_to_mask(&data, &doc);
+        }
+
+        if let Ok(doc) = uvspe::parse_document(&data) {
+            let _ = uvspe::select_fields_to_mask(&data, &doc);
+        }
 
         let _ = newstyle::read_data(&data);
         let _ = newstyle::read_icm(&data);
@@ -755,6 +770,17 @@ proptest! {
 
         let _ = uvtext::parse_uvtext(&data);
         let _ = uvtext::read_uvtext(&data);
+        for kind in [
+            uvtext::UvTextKind::All,
+            uvtext::UvTextKind::Sca,
+            uvtext::UvTextKind::Xls,
+            uvtext::UvTextKind::Txt,
+        ] {
+            if let Ok(doc) = uvtext::parse_document(kind, &data) {
+                let _ = uvtext::select_fields_to_mask(&data, &doc);
+            }
+            let _ = uvtext::kept_text_fields(kind, &data);
+        }
 
         let _ = waters::pair_has_complete_scan(&data, other.len());
         let _ = waters::read_header(&data);
@@ -809,9 +835,11 @@ proptest! {
             ("thermo", "run.raw"),
             ("thermo", "seq.sld"),
             ("omnic", "ir.spa"),
+            ("uv", "scan.all"),
+            ("uv", "scan.sca"),
             ("uv", "scan.txt"),
             ("uv", "scan.xls"),
-            ("uv", "scan.sp"),
+            ("uv", "scan.spe"),
             ("openlab", "sequence.acaml"),
             ("openlab", "run.ch"),
             ("openlab", "run.dx!10/audittrail"),
@@ -913,6 +941,9 @@ proptest! {
         let mutated_spa = apply_mutations(&spa_seed, &mutations);
         let _ = omnic::parse_spa(&mutated_spa);
         let _ = omnic::read_spa(&mutated_spa);
+        if let Ok(doc) = omnic::parse_document(&mutated_spa) {
+            let _ = omnic::select_fields_to_mask(&mutated_spa, &doc);
+        }
         let _ = written::read("omnic", "ir.spa", &mutated_spa);
 
         let acaml_seed = build_acaml("SAMP01", "alice");
@@ -988,6 +1019,9 @@ proptest! {
         let mutated_uv = apply_mutations(build_minimal_uvtext(), &mutations);
         let _ = uvtext::parse_uvtext(&mutated_uv);
         let _ = uvtext::read_uvtext(&mutated_uv);
+        if let Ok(doc) = uvtext::parse_document(uvtext::UvTextKind::All, &mutated_uv) {
+            let _ = uvtext::select_fields_to_mask(&mutated_uv, &doc);
+        }
 
         let mutated_ns = apply_mutations(build_minimal_newstyle_data(), &mutations);
         let _ = newstyle::read_data(&mutated_ns);

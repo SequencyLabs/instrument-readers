@@ -34,6 +34,7 @@ pub mod openlab;
 pub mod shimadzu;
 pub mod thermo;
 pub mod types;
+pub mod uvspe;
 pub mod uvtext;
 pub mod waters;
 pub mod written;

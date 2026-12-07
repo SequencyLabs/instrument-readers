@@ -198,6 +198,7 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
             .binary(pattern!(Regex, r"\.(raw|sld)$"))
             .layout(Layout { labels: &[(".raw", "run"), (".sld", "sequence")], ..Layout::default() }),
         format("omnic", &[".spa"], vec![reads(pattern!(Regex, r"\.spa$"), m::omnic_spa)])
+            .magic(b"Spectral Data File")
             .binary(pattern!(Regex, r"\.spa$"))
             .layout(Layout { labels: &[(".spa", "spectrum")], ..Layout::default() }),
         format("mnova", &[".mnova"], vec![reads(pattern!(Regex, r"\.mnova$"), m::mnova_document)])
@@ -206,11 +207,11 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
             .layout(Layout { labels: &[(".mnova", "document")], ..Layout::default() })
             .held_for(MNOVA_INCOMPLETE),
         format("uv", &[".spe", ".sp2", ".sp3", ".sp4"], vec![
-            reads(pattern!(Regex, r"\.(spe|sp[234])$"), m::uv_spe),
-            reads(pattern!(Regex, r"\.all$"), m::uv_text),
-            unread(pattern!(Regex, r"\.(sca|xls|txt)$")),
+            reads(pattern!(Regex, r"\.(spe|sp[234])$"), m::uv_spe).byte_complete(),
+            reads(pattern!(Regex, r"\.all$"), m::uv_text).byte_complete(),
+            unread(pattern!(Regex, r"\.(sca|xls|txt)$")).byte_complete(),
         ])
-            .binary(pattern!(Regex, r"\.(spe|sp[234]|xls)$"))
+            .binary(pattern!(Regex, r"\.(spe|sp[234])$"))
             .encoding(&[(".sca", GBK), (".xls", GBK), (".all", UTF_8), (".txt", UTF_8)])
             .layout(Layout {
                 labels: &[(".spe", "spectrum"), (".sp2", "spectrum"), (".sp3", "spectrum"), (".sp4", "spectrum"),

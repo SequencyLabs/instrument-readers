@@ -1,81 +1,39 @@
-//! A UV quantitation file (`.spe`, `.sp2`, `.sp3`, `.sp4`): a header of 1,050 bytes, then a record of 525 bytes for
-//! each measurement. Each holds Pascal strings of 20 characters at most, a length byte then the text, in slots of 21
-//! bytes, and an operator's login after them. A record keeps its operator with no length byte, ended by a NUL.
+//! By-field cleaning adapter for UV quantitation files (`.spe`, `.sp2`, `.sp3`, `.sp4`), backed
+//! by the byte-complete [`crate::uvspe`] parser.
 use super::Error;
+use crate::uvspe;
 use std::ops::Range;
 
-pub const HEADER: usize = 1050;
-pub const RECORD: usize = 525;
-/// The slots of a header or a record that hold its date, its numbers and its units, by their offsets.
-const SLOTS: [usize; 7] = [0, 21, 42, 63, 84, 105, 126];
-/// Where a record's sample name sits.
-const SAMPLE: usize = 21;
-/// Where the operator's login sits, after its length byte in the header.
-const OPERATOR: usize = 337;
-const SLOT: usize = 21;
+pub const HEADER: usize = uvspe::HEADER_LEN;
+pub const RECORD: usize = uvspe::RECORD_LEN;
 
-/// Where each value a person types sits: the operator's login in the header and in each record, and each record's
-/// sample name.
+/// Where each value a person types sits: personal operator fields (`operators`) and lab-typed
+/// sample names, descriptions, and stale buffer copies (`samples`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spe {
     pub operators: Vec<Range<usize>>,
     pub samples: Vec<Range<usize>>,
 }
 
-fn invalid(what: &str) -> Error {
-    Error::Invalid(format!("a UV quantitation file {what}"))
-}
-
-/// The length a Pascal slot at `at` gives, refusing one longer than its slot.
-fn pascal(data: &[u8], at: usize) -> Result<usize, Error> {
-    let len = usize::from(data[at]);
-    if len >= SLOT {
-        return Err(invalid(&format!(
-            "gives {len} characters in the slot at byte {at}"
-        )));
-    }
-    Ok(len)
-}
-
-/// Read the layout of `data`, refusing a file that is not a header and whole records, or whose slots overrun.
+/// Reads the full byte-complete layout of `data`, refusing any truncated file, overrun Pascal slot,
+/// non-zero unused slot, or malformed numeric/date field.
 pub fn read(data: &[u8]) -> Result<Spe, Error> {
-    if data.len() < HEADER || !data.len().is_multiple_of(RECORD) {
-        return Err(invalid(&format!(
-            "of {} bytes is not a header and whole records",
-            data.len()
-        )));
-    }
-    for &s in &SLOTS {
-        pascal(data, s)?;
-    }
+    let doc = uvspe::parse_document(data)?;
+    let fields = uvspe::select_fields_to_mask(data, &doc);
     let mut operators = Vec::new();
-    let len = pascal(data, OPERATOR - 1)?;
-    if len > 0 && !data[OPERATOR..OPERATOR + len].contains(&0) {
-        operators.push(OPERATOR..OPERATOR + len);
-    }
     let mut samples = Vec::new();
-    for at in (HEADER..data.len()).step_by(RECORD) {
-        for &s in &SLOTS {
-            pascal(data, at + s)?;
+    for f in fields {
+        if f.personal {
+            operators.push(f.start..f.end);
+        } else {
+            samples.push(f.start..f.end);
         }
-        let field = &data[at + SAMPLE..at + SAMPLE + SLOT];
-        let len = usize::from(field[0]);
-        if len == 0 || field[1..=len].contains(&0) || field[len + 1..].iter().any(|&b| b != 0) {
-            return Err(invalid(&format!(
-                "has no sample name at byte {}",
-                at + SAMPLE
-            )));
-        }
-        samples.push(at + SAMPLE + 1..at + SAMPLE + 1 + len);
-        let login = &data[at + OPERATOR..at + OPERATOR + SLOT];
-        let end = login.iter().position(|&b| b == 0).unwrap_or(SLOT);
-        operators.push(at + OPERATOR..at + OPERATOR + end);
     }
     Ok(Spe { operators, samples })
 }
 
-/// What the file measures: every byte but the values a person types (`read`), so a mask written anywhere else, or a
-/// slot it moved, changes it.
+/// What the file measures: every byte except the maskable fields (`read`), so a mask written
+/// anywhere else, or a slot it moved, changes it.
 pub fn measured(data: &[u8]) -> Result<Vec<u8>, Error> {
     let spe = read(data)?;
     let mut typed: Vec<_> = spe.operators.iter().chain(&spe.samples).cloned().collect();
@@ -94,6 +52,9 @@ pub fn measured(data: &[u8]) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SLOT: usize = uvspe::SLOT_LEN;
+    const OPERATOR: usize = 337;
 
     fn slot(text: &[u8]) -> Vec<u8> {
         let mut s = vec![text.len() as u8];
@@ -148,8 +109,28 @@ mod tests {
         }
         assert_eq!(measured(&masked).unwrap(), measured(&data).unwrap());
         let mut moved = data.clone();
-        moved[HEADER + 42 + 1] = b'X';
+        moved[HEADER + 42 + 1] = b'1';
         assert_ne!(measured(&moved).unwrap(), measured(&data).unwrap());
+        let mut corrupt = data.clone();
+        corrupt[HEADER + 42 + 1] = b'X';
+        assert!(read(&corrupt).is_err());
+    }
+
+    #[test]
+    fn a_missing_sample_name_reads_without_refusal_and_masks_stale_tail() {
+        let mut data = spe(b"wangwu", &[b""]);
+        let sample_slot = HEADER + SLOT;
+        data[sample_slot] = 1;
+        data[sample_slot + 1..sample_slot + 7].copy_from_slice(b" B-ACN");
+        let found = read(&data).unwrap();
+        assert_eq!(
+            found
+                .samples
+                .iter()
+                .map(|r| &data[r.clone()])
+                .collect::<Vec<_>>(),
+            [b"B-ACN"]
+        );
     }
 
     #[test]

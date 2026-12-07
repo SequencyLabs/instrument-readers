@@ -15,7 +15,7 @@ pub mod signal;
 pub mod spe;
 mod text;
 
-use crate::{ole, openlab, thermo, waters};
+use crate::{ole, omnic, openlab, thermo, uvtext, waters};
 pub use archive::*;
 use patterns::*;
 use regex::bytes::Regex;
@@ -329,14 +329,27 @@ fn thermo<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     Ok(out)
 }
 
-/// What a person typed into a UV file: a text export's fields, or a quantitation file's operators and sample names,
-/// as its reader lays them out (`spe::read`).
+/// What a person typed into a UV file: a text export's typed fields (`.all`, `.sca`, `.xls`, `.txt`),
+/// or a quantitation file's operators, descriptions, and sample names (`spe::read`).
 fn uv<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    if path.ends_with(".txt") {
-        return Ok(matches(pattern!(Regex, UV_TXT), data, &[1]));
-    }
-    if path.ends_with(".xls") {
-        return Ok(matches(pattern!(Regex, UV_XLS), data, &[1]));
+    let text_kind = if path.ends_with(".all") {
+        Some(uvtext::UvTextKind::All)
+    } else if path.ends_with(".sca") {
+        Some(uvtext::UvTextKind::Sca)
+    } else if path.ends_with(".xls") {
+        Some(uvtext::UvTextKind::Xls)
+    } else if path.ends_with(".txt") {
+        Some(uvtext::UvTextKind::Txt)
+    } else {
+        None
+    };
+    if let Some(kind) = text_kind {
+        let doc = uvtext::parse_document(kind, data)?;
+        let fields = uvtext::select_fields_to_mask(data, &doc);
+        return Ok(fields
+            .into_iter()
+            .map(|f| Value::placed(data, f.start, f.end, f.personal))
+            .collect());
     }
     if !format_named("uv")?.ends.iter().any(|s| path.ends_with(s)) {
         return Ok(Vec::new());
@@ -495,18 +508,11 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
             out = binary_paths(data)
         }
         "omnic" if name.ends_with(".spa") => {
-            if !data.starts_with(b"Spectral Data File") {
-                return Err(Error::Invalid(format!("{path} is not an OMNIC spectrum")));
-            }
-            let start = data.len().min(30);
-            let field = &data[start..data.len().min(285)];
-            let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
-            out.push(Value {
-                before: &data[..start],
-                value: &field[..end],
-                after: &field[end..],
-                ..Value::default()
-            });
+            let doc = omnic::parse_document(data)?;
+            out = omnic::select_fields_to_mask(data, &doc)
+                .into_iter()
+                .map(|f| Value::placed(data, f.start, f.end, f.personal))
+                .collect();
         }
         "uv" => out = uv(&name, data)?,
         "openlab" => out = openlab(&name, data)?,
@@ -529,7 +535,12 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
 pub fn texts(format: &str, path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
     let name = path.to_lowercase();
     match format {
-        "uv" if name.ends_with(".sca") => Ok(sca_headers(data)),
+        "uv" if name.ends_with(".sca") => {
+            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Sca, data)?)
+        }
+        "uv" if name.ends_with(".xls") => {
+            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Xls, data)?)
+        }
         "openlab"
             if !name.ends_with(".chk")
                 && !name.ends_with(".ch")
@@ -548,30 +559,6 @@ pub fn texts(format: &str, path: &str, data: &[u8]) -> Result<Vec<(usize, usize)
         }
         _ => Ok(Vec::new()),
     }
-}
-
-/// The column headers of a UV peak table (`.sca`): each cell of its first line, between tabs, without the spaces
-/// around it. Every other line is a peak's numbers and its type.
-fn sca_headers(data: &[u8]) -> Vec<(usize, usize)> {
-    let line = data
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(data, |end| &data[..end]);
-    let mut out = Vec::new();
-    let mut start = 0;
-    for cell in line.split(|&b| b == b'\t') {
-        let lead = cell.iter().take_while(|b| b" \r".contains(b)).count();
-        let trail = cell[lead..]
-            .iter()
-            .rev()
-            .take_while(|b| b" \r".contains(b))
-            .count();
-        if lead + trail < cell.len() {
-            out.push((start + lead, start + cell.len() - trail));
-        }
-        start += cell.len() + 1;
-    }
-    out
 }
 
 fn personal_re() -> &'static Regex {
