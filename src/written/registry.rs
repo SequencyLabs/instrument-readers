@@ -28,6 +28,17 @@ pub const WINDOWS_1252: &str = "windows-1252";
 struct Parsed {
     path: &'static Regex,
     measure: Measure,
+    byte_complete: bool,
+}
+
+impl Parsed {
+    /// Marks files matching this entry as parsed byte for byte, skipping the fallback name scan (`UNLOCATED`).
+    fn byte_complete(self) -> Self {
+        Self {
+            byte_complete: true,
+            ..self
+        }
+    }
 }
 
 /// Files at `path` whose reader measures them (`Measure::Reads`).
@@ -35,6 +46,7 @@ fn reads(path: &'static Regex, read: measure::Read) -> Parsed {
     Parsed {
         path,
         measure: Measure::Reads(read),
+        byte_complete: false,
     }
 }
 
@@ -43,6 +55,7 @@ fn unread(path: &'static Regex) -> Parsed {
     Parsed {
         path,
         measure: Measure::Unread,
+        byte_complete: false,
     }
 }
 
@@ -137,11 +150,11 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
             .binary(pattern!(Regex, r"\.lcd$"))
             .layout(Layout { labels: &[(".lcd", "chromatogram")], ..Layout::default() }),
         format("waters", &["_header.txt"], vec![
-            reads(pattern!(Regex, r"_header\.txt$"), m::waters_header),
-            unread(pattern!(Regex, r"(_extern\.inf|_inlet\.inf|_history\.inf)$")),
+            reads(pattern!(Regex, r"_header\.txt$"), m::waters_header).byte_complete(),
+            unread(pattern!(Regex, r"(_extern\.inf|_inlet\.inf|_history\.inf)$")).byte_complete(),
         ])
             .signal(pattern!(Regex, r"(_func\d+\.(dat|idx|sts)|_chro\d+\.(dat|idx|inf)|_functns\.inf)$"))
-            .binary(pattern!(Regex, r"(_func\d+\.(dat|idx|sts)|_chro\d+\.(dat|idx)|_functns\.inf)$"))
+            .binary(pattern!(Regex, r"(_func\d+\.(dat|idx|sts)|_chro\d+\.(dat|idx)|_functns\.inf|_history\.inf)$"))
             .encoding(&[("_header.txt", UTF_8), ("_extern.inf", GBK), ("_inlet.inf", WINDOWS_1252)])
             .layout(Layout {
                 kept: Some(pattern!(Regex, r"(?i)^(?:_FUNC\d+\.(DAT|IDX|STS)|_HEADER\.TXT|_FUNCTNS\.INF|_extern\.inf|_INLET\.INF|_HISTORY\.INF)$")),
@@ -325,6 +338,16 @@ impl Format {
     /// The pattern of the zip archives whose members this format's reader reads, as the format declares (`zips`).
     pub(super) fn zipped(&self) -> Option<&'static Regex> {
         self.zips
+    }
+
+    /// Whether the parsed file at `path`, lowercase, has a byte-complete reader that accounts for every byte so the
+    /// fallback name scan (`UNLOCATED`) does not run on it.
+    #[must_use]
+    pub fn byte_complete(&self, path: &str) -> bool {
+        self.parsed
+            .iter()
+            .find(|p| p.path.is_match(path))
+            .is_some_and(|p| p.byte_complete)
     }
 }
 

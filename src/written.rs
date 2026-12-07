@@ -15,7 +15,7 @@ pub mod signal;
 pub mod spe;
 mod text;
 
-use crate::{ole, openlab, thermo};
+use crate::{ole, openlab, thermo, waters};
 pub use archive::*;
 use patterns::*;
 use regex::bytes::Regex;
@@ -408,6 +408,21 @@ fn openlab<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     Ok(binary_paths(data))
 }
 
+fn waters_written<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
+    if !(name.ends_with("_header.txt")
+        || name.ends_with("_extern.inf")
+        || name.ends_with("_inlet.inf")
+        || name.ends_with("_history.inf"))
+    {
+        return Ok(Vec::new());
+    }
+    let parsed = waters::parse_file(name, data)?;
+    Ok(waters::select_fields_to_mask(&parsed)
+        .into_iter()
+        .map(|f| Value::placed(data, f.start, f.end, f.personal))
+        .collect())
+}
+
 pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let name = path.to_lowercase();
     let mut out = Vec::new();
@@ -415,17 +430,7 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
         "andi" if name.ends_with(".cdf") => out = andi(data),
         "shimadzu" if name.ends_with(".lcd") => out = lcd::read(data)?,
         "bruker" => out = bruker(&name, data)?,
-        "waters" => {
-            if name.ends_with("_history.inf") {
-                out = binary_paths(data);
-            }
-            if name.ends_with("_header.txt") {
-                out.extend(matches(pattern!(Regex, WATERS), data, &[1]));
-            }
-            if !binary(data) {
-                out.extend(matches(pattern!(Regex, WINDOWS_PATH), data, &[1]));
-            }
-        }
+        "waters" => out = waters_written(&name, data)?,
         "masshunter" => {
             if name.ends_with(".xml") {
                 out = matches(pattern!(Regex, XML_PATH), data, &[1]);

@@ -241,7 +241,8 @@ impl Cleaner {
                 }
             }
         }
-        if !zipped(reader, path, data)
+        if !reader.byte_complete(&path.to_lowercase())
+            && !zipped(reader, path, data)
             && Self::holds(&codecs, &out, data, binary, &compressed(path, data)?)
         {
             return Err(Error::Refused(UNLOCATED));

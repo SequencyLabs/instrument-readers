@@ -795,6 +795,8 @@ proptest! {
             ("bruker", "audit.xml"),
             ("bruker", "info.txt"),
             ("waters", "_HEADER.TXT"),
+            ("waters", "_extern.inf"),
+            ("waters", "_inlet.inf"),
             ("waters", "_HISTORY.INF"),
             ("masshunter", "AcqData/sample_info.xml"),
             ("masshunter", "AcqData/qualresult.bin"),

@@ -2,8 +2,6 @@ pub(super) const LCD_KEPT: &str = r#"\A(?:LSS Raw Data/(?:Chromatogram Ch\d+|Chr
 pub(super) const GUMM_ID: &str = r#"<UPD ID="([^"]*)""#;
 pub(super) const GUMM_TEXT: &str = r#"<(\w+)(?: [^>]*)?>([^<]+)</(\w+)>"#;
 pub(super) const GUMM_NUMBER: &str = r#"\A(?:[-\d.,: ]*|[0-9A-F]{8,16})\z"#;
-pub(super) const WATERS: &str = r#"(?m-u)^(\$\$ (?:Acquired Name|User Name|Sample Description|Submitter|Job Code|Task Code|Laboratory Name|Conditions|SampleID|Associated Datafile|Plate Desc|Inlet Method|MS Method|Tune Method):[ \t]*)(\S[^\r\n]*?)[ \t]*\r?$"#;
-pub(super) const WINDOWS_PATH: &str = r#"(?-u)([ \t])([A-Za-z]:\\[^\r\n]*?)([ \t]*\r?\n)"#;
 pub(super) const BRUKER: &str = r#"(?m-u)^(##OWNER=[ \t]*)(\S[^\r\n]*?)[ \t]*\r?$|^(\$\$ )((?:[A-Za-z]:)?[/\\][^\r\n]*?)[ \t]*\r?$"#;
 /// A Bruker parameter that names a person, such as `##$USER2= <...>` or `##$USERA1= <...>`, or one that gives a
 /// dataset's path, `##$DATPATH= <D:/nmr_data/...>`, `##$DATPATH1=` as a `curdat2` numbers each dataset, or

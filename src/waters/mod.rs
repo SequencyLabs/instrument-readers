@@ -5,8 +5,11 @@
 //! and 8-byte intensity records into lossless acquisitions, 1D TIC/UV traces, and 2D matrices.
 
 mod decode;
+mod mask;
 mod metadata;
+mod parse;
 mod readiness;
+mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +22,8 @@ use self::decode::{
 };
 use self::metadata::{collect_bundle, is_uv_function, parse_functns_inf, parse_header_txt};
 
+pub(crate) use self::mask::select_fields_to_mask;
+pub(crate) use self::parse::parse_file;
 pub use self::readiness::{WatersBundleFile, is_bundle_ready};
 
 pub(crate) const IDX_RECORD_LEN: usize = 22;
