@@ -243,6 +243,24 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
                         path: false,
                     },
                     Reference {
+                        holder: pattern!(Regex, r"(?i)^(?:.*\.acaml)$"),
+                        pattern: pattern!(regex::bytes::Regex, r"(<DataItem>(?:\s|<!--(?:[^-]|-[^-])*-->)*<Name>)([^<]*)(</Name>)"),
+                        stem: "",
+                        path: false,
+                    },
+                    Reference {
+                        holder: pattern!(Regex, r"(?i)^(?:.*\.acaml)$"),
+                        pattern: pattern!(regex::bytes::Regex, r"(<OriginalFilePath>)([^<]*)(</OriginalFilePath>)"),
+                        stem: "",
+                        path: true,
+                    },
+                    Reference {
+                        holder: pattern!(Regex, r"(?i)^(?:.*\.acaml)$"),
+                        pattern: pattern!(regex::bytes::Regex, r"(<DataFileReference>(?:\s|<!--(?:[^-]|-[^-])*-->)*<Path>)([^<]*)(</Path>)"),
+                        stem: "",
+                        path: true,
+                    },
+                    Reference {
                         holder: pattern!(Regex, r"(?i)^(?:.*\.mfx)$"),
                         pattern: pattern!(regex::bytes::Regex, r#"(<File Path=")([^"]*)(")"#),
                         stem: "",

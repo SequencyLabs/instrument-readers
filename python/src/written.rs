@@ -33,24 +33,26 @@ fn buffer(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<pyo3_bytes::PyByt
         Ok(buffer.to_vec(py)?.into())
     }
 }
-/// The lab paths of an artifact's files whose clean copy fails its check (`measure::changed`), given each as (lab
-/// path, lab bytes, the path the cleaner read it under, what it read, its clean copy or None). Raises `WrittenRefused`
-/// when a reader cannot read a lab's file masking changed.
-/// One file `written_changed` checks: its lab path and bytes, the path the cleaner read it under and what it read, and
-/// its clean copy, if any.
+/// One file `written_changed` checks: its lab path and bytes, the path the cleaner read it under and what it read, its
+/// clean copy, if any, and each text field the cleaner translated in it, as (offset in the masked copy, what it was,
+/// its English).
 type ShippedFile<'py> = (
     String,
     Bound<'py, PyAny>,
     String,
     Bound<'py, PyAny>,
     Option<Bound<'py, PyAny>>,
+    Vec<(usize, Vec<u8>, Vec<u8>)>,
 );
+/// The lab paths of an artifact's files whose clean copy fails its check (`measure::changed`), given each as a
+/// `ShippedFile`. Raises `WrittenRefused` when a reader cannot read a lab's file masking changed, or a translation is
+/// not of a text field its reader locates.
 #[pyfunction]
 fn written_changed(py: Python<'_>, files: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let files: Vec<ShippedFile<'_>> = files.extract()?;
     let held = files
         .iter()
-        .map(|(_, lab, _, input, copy)| {
+        .map(|(_, lab, _, input, copy, _)| {
             Ok((
                 buffer(py, lab)?,
                 buffer(py, input)?,
@@ -62,16 +64,37 @@ fn written_changed(py: Python<'_>, files: &Bound<'_, PyAny>) -> PyResult<Vec<Str
         .iter()
         .zip(&held)
         .map(
-            |((lab_path, _, path, _, _), (lab, input, copy))| w::measure::Shipped {
+            |((lab_path, _, path, _, _, translated), (lab, input, copy))| w::measure::Shipped {
                 lab_path,
                 lab: lab.as_slice(),
                 path,
                 input: input.as_slice(),
                 copy: copy.as_ref().map(|c| c.as_slice()),
+                translated: translated
+                    .iter()
+                    .map(|(at, was, english)| w::measure::Translated {
+                        at: *at,
+                        was,
+                        english,
+                    })
+                    .collect(),
             },
         )
         .collect();
     py.detach(|| w::measure::changed(&shipped)).map_err(error)
+}
+/// Where each text field of a file sits that its reader locates and the cleaner keeps as written (`written::texts`),
+/// as byte offsets in `data`, the file in UTF-8.
+#[pyfunction]
+fn written_texts(
+    py: Python<'_>,
+    format: &str,
+    path: &str,
+    data: &Bound<'_, PyAny>,
+) -> PyResult<Vec<(usize, usize)>> {
+    let data = buffer(py, data)?;
+    py.detach(|| w::texts(format, path, data.as_slice()))
+        .map_err(error)
 }
 /// What the reader of `files`' format measures in the file at `path`, as `written_changed` compares a lab's file
 /// with its copy, or None when it measures no file there.
@@ -415,6 +438,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("WRITTEN_UNREADABLE", w::UNREADABLE),
         ("WRITTEN_UNREAD_TAIL", w::UNREAD_TAIL),
         ("WRITTEN_UNMEASURED", w::measure::UNMEASURED),
+        ("WRITTEN_MISTRANSLATED", w::measure::MISTRANSLATED),
         ("WRITTEN_NO_READER", w::NO_READER),
         ("WRITTEN_MNOVA_INCOMPLETE", w::MNOVA_INCOMPLETE),
         ("WRITTEN_PARSED", w::PARSED),
@@ -444,6 +468,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(written_text_encoding, m)?)?;
     m.add_function(wrap_pyfunction!(written_contents, m)?)?;
     m.add_function(wrap_pyfunction!(written_changed, m)?)?;
+    m.add_function(wrap_pyfunction!(written_texts, m)?)?;
     m.add_function(wrap_pyfunction!(written_measured, m)?)?;
     m.add_function(wrap_pyfunction!(written_measuring_formats, m)?)?;
     m.add_function(wrap_pyfunction!(written_utf8, m)?)?;

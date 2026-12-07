@@ -20,7 +20,7 @@ fn spans(name: &str, data: &[u8]) -> Result<Vec<Span>, Error> {
             }
         }
     } else if name.starts_with("GUMM_Information/") {
-        let source = Text::utf16(data, 0)?;
+        let source = Text::utf16(data, 0, u16::from_le_bytes)?;
         let mut ids = pattern!(Regex, GUMM_ID)
             .captures_iter(&source.text)
             .filter_map(|m| Some((m.get(0)?.start(), m.get(1)?.as_str().rsplit('$').next()?)))

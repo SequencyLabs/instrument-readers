@@ -433,14 +433,27 @@ const BRUKER_PARAMETERS: &str = r"^(acqus?|acqu\d+s?|procs?|proc\d+s?)$";
 
 /// A file of an artifact the cleaner masked: where the lab's file sits and what it holds, where the cleaner read it
 /// (its own name, `own_names`) and what it read, with each name it gives another file rewritten, and the clean copy,
-/// if masking changed it.
+/// if masking changed it, with each text field the cleaner translated in it (`Translated`).
 pub struct Shipped<'a> {
     pub lab_path: &'a str,
     pub lab: &'a [u8],
     pub path: &'a str,
     pub input: &'a [u8],
     pub copy: Option<&'a [u8]>,
+    pub translated: Vec<Translated<'a>>,
 }
+
+/// A text field the cleaner wrote in English (sequency_engine.masking): at byte `at` of the masked copy, the bytes
+/// `was`, which the clean copy gives as `english`.
+pub struct Translated<'a> {
+    pub at: usize,
+    pub was: &'a [u8],
+    pub english: &'a [u8],
+}
+
+/// A translation that is not the English of a text field its reader locates, in place of the field's text, or that
+/// holds a line break or a tab, which would end its field.
+pub const MISTRANSLATED: &str = "a translation sits outside every text field its reader locates";
 
 /// The digest of what the reader of `files`' format measures in the file at `path`, as `changed` compares a lab's
 /// file with its copy: None when the format measures no file at `path`.
@@ -488,7 +501,8 @@ pub fn changed(files: &[Shipped<'_>]) -> Result<Vec<String>, Error> {
             continue;
         };
         let lower = f.lab_path.to_lowercase();
-        let differs = !outside(format, f.path, f.input, copy)?
+        let masked = untranslated(format, f.path, f.input, copy, &f.translated)?;
+        let differs = !outside(format, f.path, f.input, masked.as_deref().unwrap_or(copy))?
             || match format.measure(&lower) {
                 Some(Measure::Reads(measure)) => {
                     let before = measure(&lab_files, &lower)
@@ -503,6 +517,57 @@ pub fn changed(files: &[Shipped<'_>]) -> Result<Vec<String>, Error> {
         }
     }
     Ok(out)
+}
+
+/// The masked copy a clean `copy` was translated from: each of `translated` written back as it `was`, once each is
+/// found to be the whole of, or part of, a text field the reader locates in `input`, decoded as the cleaner reads it
+/// (`written::texts`), and the copy to give its English there. None when the cleaner translated nothing.
+fn untranslated(
+    format: &Format,
+    path: &str,
+    input: &[u8],
+    copy: &[u8],
+    translated: &[Translated<'_>],
+) -> Result<Option<Vec<u8>>, Error> {
+    if translated.is_empty() {
+        return Ok(None);
+    }
+    let decoded = match format.kind(&path.to_lowercase()) {
+        Some(PARSED) if place(path).0 == path => as_utf8(format, path, input)?,
+        _ => None,
+    };
+    let input = decoded.as_ref().map_or(input, |d| d.utf8.as_slice());
+    let fields = super::texts(format.name, path, input)?;
+    let mut out = Vec::with_capacity(copy.len());
+    let (mut from, mut was_end) = (0, 0);
+    for t in translated {
+        let end =
+            t.at.checked_add(t.was.len())
+                .ok_or(Error::Refused(MISTRANSLATED))?;
+        if t.at < was_end
+            || !fields.iter().any(|&(a, b)| a <= t.at && end <= b)
+            || t.english.iter().any(|b| b"\r\n\t\0".contains(b))
+        {
+            return Err(Error::Refused(MISTRANSLATED));
+        }
+        let english_at = from + (t.at - was_end);
+        if copy.get(english_at..english_at + t.english.len()) != Some(t.english) {
+            return Err(Error::Refused(MISTRANSLATED));
+        }
+        out.extend_from_slice(&copy[from..english_at]);
+        out.extend_from_slice(t.was);
+        from = english_at + t.english.len();
+        was_end = end;
+    }
+    out.extend_from_slice(&copy[from..]);
+    let name = path.to_lowercase();
+    if format.name == "openlab"
+        && name.ends_with(".rdl")
+        && crate::openlab::report::code(&name, &out)? != crate::openlab::report::code(&name, copy)?
+    {
+        return Err(Error::Refused(crate::openlab::report::UNRESOLVED));
+    }
+    Ok(Some(out))
 }
 
 /// Whether `copy`, the clean copy of the file at `path` the cleaner read as `input`, differs from it only by an X

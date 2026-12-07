@@ -355,6 +355,11 @@ fn uv<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
         .collect())
 }
 
+fn openlab_xml(data: &[u8]) -> bool {
+    pattern!(Regex, r"(?-u)\A(?:(?:\xef\xbb\xbf)?[ \t\r\n]*<|(?:\xff\xfe)?(?:[ \t\r\n]\x00)*<\x00|(?:\xfe\xff)?(?:\x00[ \t\r\n])*\x00<)")
+        .is_match(data)
+}
+
 fn openlab<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     if name.ends_with(".chk")
         || format_named("openlab")?
@@ -402,7 +407,7 @@ fn openlab<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
             MaskEncoding::Zero,
         )]);
     }
-    if data.iter().find(|b| !b"\xef\xbb\xbf\xff\xfe".contains(b)) == Some(&b'<') {
+    if openlab_xml(data) {
         return openlab::written_values(name, data);
     }
     Ok(binary_paths(data))
@@ -515,6 +520,58 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
         v.value.iter().any(|b| !b" \0".contains(b))
     });
     Ok(out)
+}
+
+/// Where each text field of a file sits that the cleaner keeps as the lab's software wrote it, such as a column's
+/// header or a module's name, as byte offsets in `data`, the file as the cleaner writes it: in UTF-8, decoded from the
+/// encoding its format declares (`as_utf8`). Chinese in one is translated (sequency_engine.masking), and Chinese
+/// anywhere else holds the artifact. A format whose reader locates no such field gives none.
+pub fn texts(format: &str, path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
+    let name = path.to_lowercase();
+    match format {
+        "uv" if name.ends_with(".sca") => Ok(sca_headers(data)),
+        "openlab"
+            if !name.ends_with(".chk")
+                && !name.ends_with(".ch")
+                && !name.ends_with("/audittrail")
+                && !format_named("openlab")?
+                    .zipped()
+                    .is_some_and(|z| z.is_match(&name))
+                && openlab_xml(data) =>
+        {
+            let fields = openlab::kept_fields(&name, data)?;
+            Ok(if name.ends_with(".rdl") {
+                openlab::report::texts(data, fields)
+            } else {
+                fields
+            })
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The column headers of a UV peak table (`.sca`): each cell of its first line, between tabs, without the spaces
+/// around it. Every other line is a peak's numbers and its type.
+fn sca_headers(data: &[u8]) -> Vec<(usize, usize)> {
+    let line = data
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(data, |end| &data[..end]);
+    let mut out = Vec::new();
+    let mut start = 0;
+    for cell in line.split(|&b| b == b'\t') {
+        let lead = cell.iter().take_while(|b| b" \r".contains(b)).count();
+        let trail = cell[lead..]
+            .iter()
+            .rev()
+            .take_while(|b| b" \r".contains(b))
+            .count();
+        if lead + trail < cell.len() {
+            out.push((start + lead, start + cell.len() - trail));
+        }
+        start += cell.len() + 1;
+    }
+    out
 }
 
 fn personal_re() -> &'static Regex {

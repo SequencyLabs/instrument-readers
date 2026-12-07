@@ -519,6 +519,7 @@ fn utf16le_masking_in_shared_cleaner_never_produces_u5858() {
         lab: zip.as_slice(),
         input: zip.as_slice(),
         copy: Some(cleaned),
+        translated: Vec::new(),
     }])
     .expect("measure::changed should succeed on UTF-16LE masked output");
     assert!(diffs.is_empty(), "unexpected measure diffs: {diffs:?}");

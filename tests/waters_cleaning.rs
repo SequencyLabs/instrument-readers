@@ -235,6 +235,7 @@ fn clean_and_verify(cleaner: &Cleaner, bundle: &[(&str, &[u8])]) -> Vec<Vec<u8>>
                 path: p,
                 input: orig,
                 copy,
+                translated: Vec::new(),
             }
         })
         .collect();

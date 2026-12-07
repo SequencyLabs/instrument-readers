@@ -668,6 +668,7 @@ fn cleaner_masks_chinese_tune_file_and_free_sector_without_u5858() {
             path: files[0].0,
             input: files[0].1,
             copy: cleaned[0].changed.as_deref(),
+            translated: Vec::new(),
         },
         Shipped {
             lab_path: files[1].0,
@@ -675,6 +676,7 @@ fn cleaner_masks_chinese_tune_file_and_free_sector_without_u5858() {
             path: files[1].0,
             input: files[1].1,
             copy: Some(stg_clean),
+            translated: Vec::new(),
         },
     ];
     assert!(changed(&shipped).unwrap().is_empty());
@@ -721,6 +723,7 @@ fn cleaner_masks_stg_and_cd_without_name_scan_and_passes_measure_changed() {
             path: files[0].0,
             input: files[0].1,
             copy: cleaned[0].changed.as_deref(),
+            translated: Vec::new(),
         },
         Shipped {
             lab_path: files[1].0,
@@ -728,6 +731,7 @@ fn cleaner_masks_stg_and_cd_without_name_scan_and_passes_measure_changed() {
             path: files[1].0,
             input: files[1].1,
             copy: Some(cd_clean),
+            translated: Vec::new(),
         },
         Shipped {
             lab_path: files[2].0,
@@ -735,6 +739,7 @@ fn cleaner_masks_stg_and_cd_without_name_scan_and_passes_measure_changed() {
             path: files[2].0,
             input: files[2].1,
             copy: Some(stg_clean),
+            translated: Vec::new(),
         },
     ];
     assert!(changed(&shipped).unwrap().is_empty());
@@ -931,6 +936,7 @@ fn cleaner_enforces_stg_slot_schema_safearrays_mtime_and_cd_pins() {
             path: files[0].0,
             input: files[0].1,
             copy: cleaned[0].changed.as_deref(),
+            translated: Vec::new(),
         },
         Shipped {
             lab_path: files[1].0,
@@ -938,6 +944,7 @@ fn cleaner_enforces_stg_slot_schema_safearrays_mtime_and_cd_pins() {
             path: files[1].0,
             input: files[1].1,
             copy: Some(stg_clean),
+            translated: Vec::new(),
         },
     ];
     assert!(changed(&shipped).unwrap().is_empty());

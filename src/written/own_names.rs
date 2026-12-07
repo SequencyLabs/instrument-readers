@@ -401,9 +401,75 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// The lab's name of the file `value` names: with its `stem` extension, when it leaves it out.
+/// The path from the file `holder` to the file `value` in it names, as a release ships them both (`named`, by the
+/// lab's path), with the separator `value` uses: of a relative path of a `Reference` to a path, or of a bare name
+/// beside `holder`, so a name two result sets of an artifact share names the one in its own. None for a path from a
+/// drive or the root, or one that names no file there.
+fn relative(
+    holder: &str,
+    value: &[u8],
+    r: &Reference,
+    named: &HashMap<&str, &str>,
+) -> Option<String> {
+    let value = unescape(&String::from_utf8_lossy(value));
+    let separator = if value.contains('\\') { '\\' } else { '/' };
+    let bare = !value.is_empty() && !value.contains(['\\', '/', ':']);
+    let stem_only = bare && !r.stem.is_empty() && !value.to_lowercase().ends_with(r.stem);
+    let parts = relative_parts(&value)
+        .filter(|_| r.path)
+        .or_else(|| bare.then(|| vec![value.as_str()]))?;
+    let mut lab: Vec<&str> = holder.split('/').collect();
+    lab.pop();
+    for part in parts {
+        match part {
+            "." => {}
+            ".." => {
+                lab.pop()?;
+            }
+            p => lab.push(p),
+        }
+    }
+    let lab = lab.join("/");
+    let own = named.get(lab.as_str()).or_else(|| {
+        stem_only
+            .then(|| named.get((lab + r.stem).as_str()))
+            .flatten()
+    })?;
+    let own = if stem_only {
+        own.strip_suffix(r.stem).unwrap_or(own)
+    } else {
+        own
+    };
+    let from: Vec<&str> = named.get(holder)?.split('/').collect();
+    let to: Vec<&str> = own.split('/').collect();
+    let shared = from[..from.len() - 1]
+        .iter()
+        .zip(&to)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = std::iter::repeat_n("..", from.len() - 1 - shared);
+    Some(
+        up.chain(to[shared..].iter().copied())
+            .collect::<Vec<_>>()
+            .join(&separator.to_string()),
+    )
+}
+
+/// The parts of `value` when it is a relative path with a folder, such as `Methods\R.rdl`: None for a bare name, or
+/// a path from a drive or the root.
+fn relative_parts(value: &str) -> Option<Vec<&str>> {
+    let parts: Vec<&str> = value.split(['\\', '/']).collect();
+    (parts.len() > 1 && !parts[0].is_empty() && !parts[0].ends_with(':')).then_some(parts)
+}
+
+/// The lab's name of the file `value` names, by the path of a relative one with a folder that names no file the
+/// artifact holds (`relative` gives one it holds), so it takes an unshipped name of its own; with its `stem`
+/// extension, when it leaves it out.
 fn target(value: &[u8], r: &Reference, own: &HashMap<String, String>) -> String {
     let mut name = unescape(&String::from_utf8_lossy(value));
+    if r.path && relative_parts(&name).is_some() {
+        return name.replace('\\', "/");
+    }
     if r.path {
         name = name
             .replace('\\', "/")
@@ -448,9 +514,12 @@ pub fn renamed<'a>(files: &[(&str, &'a [u8])], names: &[(String, String)]) -> Ve
         })
         .collect();
     let mut absent = BTreeSet::new();
-    for ((_, data), refs) in files.iter().zip(&holders) {
+    for ((holder, data), refs) in files.iter().zip(&holders) {
         for r in refs {
             for m in r.pattern.captures_iter(data) {
+                if relative(holder, &m[2], r, &named).is_some() {
+                    continue;
+                }
                 let t = target(&m[2], r, &own);
                 if !own.contains_key(&t) && !found.kept(&t) {
                     absent.insert(t);
@@ -488,6 +557,9 @@ pub fn renamed<'a>(files: &[(&str, &'a [u8])], names: &[(String, String)]) -> Ve
                 .flat_map(|r| {
                     r.pattern.captures_iter(data).map(|m| {
                         let g = m.get(2).map_or(0..0, |g| g.range());
+                        if let Some(new) = relative(path, &data[g.clone()], r, &named) {
+                            return (g.start, g.end, escape(&new).into_bytes());
+                        }
                         let t = target(&data[g.clone()], r, &own);
                         let new = own
                             .get(&t)

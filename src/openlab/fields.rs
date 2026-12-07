@@ -156,7 +156,8 @@ static RULES: std::sync::LazyLock<BTreeMap<&str, &str>> =
 const XML_TAG: &str = r#"(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*(/?)>"#;
 const XML_ATTRIBUTE: &str = r#"([^\s=]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"#;
 const NUMBER: &str = r#"[-+\d.eE:TZ ,/;]*|[0-9a-fA-F-]{32,36}|true|false|True|False"#;
-const DRIVE_PATH: &str = r#"[A-Za-z]:[\\/][^<>\"'&\r\n]*"#;
+const DRIVE_PATH: &str =
+    r#"[A-Za-z]:[\\/](?:[^<>"'&\r\n]|&(?:amp|apos|#0*3[89]|#[xX]0*2[67]);|'[^<>"'&/\s])*"#;
 const PLACEHOLDER: &str = "TODO: need user name here";
 
 /// Offset of each decoded UTF-8 boundary in the original Latin-1 or UTF-16LE view.
@@ -171,22 +172,31 @@ enum Offsets {
     Mapped(Vec<usize>),
 }
 impl<'a> Text<'a> {
-    pub(crate) fn utf16(data: &[u8], start: usize) -> Result<Self, Error> {
-        let text = crate::binary::utf16(data, u16::from_le_bytes)
-            .ok_or_else(|| Error::Invalid("not UTF-16".into()))?;
+    pub(crate) fn utf16(
+        data: &[u8],
+        start: usize,
+        unit: fn([u8; 2]) -> u16,
+    ) -> Result<Self, Error> {
+        let text =
+            crate::binary::utf16(data, unit).ok_or_else(|| Error::Invalid("not UTF-16".into()))?;
+        let encoding = if unit([0, 1]) == 1 {
+            MaskEncoding::Utf16Be
+        } else {
+            MaskEncoding::Utf16Le
+        };
         if text.is_ascii() {
             return Ok(Self {
                 text: text.into(),
                 offsets: Offsets::Linear { start, width: 2 },
-                encoding: MaskEncoding::Utf16Le,
+                encoding,
             });
         }
         if text.chars().count() * 2 != data.len() {
             return Err(Error::Invalid("not UTF-16 of the basic plane".into()));
         }
-        Ok(Self::mapped(text, start, 2))
+        Ok(Self::mapped(text, start, 2, encoding))
     }
-    fn mapped(text: String, start: usize, width: usize) -> Self {
+    fn mapped(text: String, start: usize, width: usize, encoding: MaskEncoding) -> Self {
         let mut offsets = vec![0; text.len() + 1];
         for (i, (p, _)) in text.char_indices().enumerate() {
             offsets[p] = start + width * i;
@@ -195,19 +205,21 @@ impl<'a> Text<'a> {
         Self {
             text: text.into(),
             offsets: Offsets::Mapped(offsets),
-            encoding: if width == 2 {
-                MaskEncoding::Utf16Le
-            } else {
-                MaskEncoding::Bytes
-            },
+            encoding,
         }
     }
     fn from_xml(data: &'a [u8]) -> Result<Self, Error> {
         if let Some(rest) = data.strip_prefix(b"\xff\xfe") {
-            return Self::utf16(rest, 2);
+            return Self::utf16(rest, 2, u16::from_le_bytes);
+        }
+        if let Some(rest) = data.strip_prefix(b"\xfe\xff") {
+            return Self::utf16(rest, 2, u16::from_be_bytes);
         }
         if data.get(1) == Some(&0) {
-            return Self::utf16(data, 0);
+            return Self::utf16(data, 0, u16::from_le_bytes);
+        }
+        if data.first() == Some(&0) {
+            return Self::utf16(data, 0, u16::from_be_bytes);
         }
         if data.is_ascii() {
             return Ok(Self {
@@ -218,7 +230,12 @@ impl<'a> Text<'a> {
                 encoding: MaskEncoding::Bytes,
             });
         }
-        Ok(Self::mapped(crate::binary::latin_1(data), 0, 1))
+        Ok(Self::mapped(
+            crate::binary::latin_1(data),
+            0,
+            1,
+            MaskEncoding::Bytes,
+        ))
     }
     pub(crate) fn at(&self, i: usize) -> usize {
         match &self.offsets {
@@ -396,17 +413,51 @@ fn scan_fields<'a>(source: &'a Text<'_>) -> Result<Vec<Field<'a>>, Error> {
     Ok(fields)
 }
 fn scan_paths(source: &Text<'_>) -> Vec<(usize, usize)> {
+    let text = source.text.as_ref();
     let mut spans = Vec::new();
     let mut at = 0;
-    while let Some(m) = pattern!(Regex, DRIVE_PATH).find_at(&source.text, at) {
-        if m.start() > 0 && source.text.as_bytes()[m.start() - 1].is_ascii_alphabetic() {
+    while let Some(m) = pattern!(Regex, DRIVE_PATH).find_at(text, at) {
+        if m.start() > 0 && text.as_bytes()[m.start() - 1].is_ascii_alphabetic() {
             at = m.start() + 1;
             continue;
         }
-        spans.push((source.at(m.start()), source.at(m.end())));
-        at = m.end();
+        let end = path_end(text, m.start()).max(m.end());
+        spans.push((source.at(m.start()), source.at(end)));
+        at = end;
     }
     spans
+}
+
+/// Where a path that starts at `start` of an XML `text` ends, by where it sits: in a comment or a CDATA section, at
+/// its end; in an element's text, at the next tag; in an attribute, at its quote (`DRIVE_PATH`, which this returns
+/// `start` for). A line break ends it anywhere. A path in a comment or in text may hold any character but those, such
+/// as a raw & or an apostrophe and a space, so no part of it is left.
+fn path_end(text: &str, start: usize) -> usize {
+    let before = &text[..start];
+    let opened = |open: &str, close: &str| {
+        before
+            .rfind(open)
+            .is_some_and(|o| before.rfind(close).is_none_or(|c| c < o))
+    };
+    let close = if opened("<!--", "-->") {
+        "-->"
+    } else if opened("<![CDATA[", "]]>") {
+        "]]>"
+    } else if before
+        .rfind('<')
+        .is_none_or(|lt| before.rfind('>').is_some_and(|gt| gt > lt))
+    {
+        "<"
+    } else {
+        return start;
+    };
+    let rest = &text[start..];
+    let stop = [rest.find(close), rest.find(['\r', '\n'])]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
+    start + rest[..stop].trim_end().len()
 }
 
 pub const SYSTEM_LOGINS: &[&str] = &[
@@ -425,6 +476,32 @@ pub(crate) fn login(text: &str) -> bool {
     names_a_person(text) && text.trim() != PLACEHOLDER
 }
 
+/// The rule `FIELDS` gives a field of the OpenLab file `name`, lowercase: by its whole path, then with the names in
+/// its brackets left out, then by its last part.
+fn rule_of(name: &str, field: &str) -> Option<&'static str> {
+    let injection = name.ends_with("/injectionacaml");
+    let sequence = name.contains(".sqx!");
+    let rule = |field: &str| match field {
+        "DocInfo/Description" if injection => Some(KEPT),
+        "coreProperties/title" if sequence => Some(TYPED),
+        _ => RULES.get(field).copied(),
+    };
+    rule(field)
+        .or_else(|| {
+            field
+                .contains('[')
+                .then(|| pattern!(Regex, r"\[.*\]").replace(field, ""))
+                .and_then(|s| rule(&s))
+        })
+        .or_else(|| rule(field.rsplit('/').next().unwrap_or("")))
+}
+
+/// Whether the cleaner masks a field of rule `rule` that holds `text`: what names a person or what one typed, unless
+/// it is markup escaped as text.
+fn masked(rule: Option<&str>, text: &str) -> bool {
+    matches!(rule, Some(PERSON | TYPED)) && !text.starts_with("&lt;")
+}
+
 pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let whole = [
         ".acaml",
@@ -434,29 +511,15 @@ pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, 
     ]
     .iter()
     .any(|s| name.ends_with(s));
-    let injection = name.ends_with("/injectionacaml");
-    let sequence = name.contains(".sqx!");
-    let rule = |field: &str| match field {
-        "DocInfo/Description" if injection => Some(KEPT),
-        "coreProperties/title" if sequence => Some(TYPED),
-        _ => RULES.get(field).copied(),
-    };
     let source = Text::from_xml(data)?;
     let mut out = Vec::new();
     for (start, end, field, text) in scan_fields(&source)? {
-        let rule = rule(&field)
-            .or_else(|| {
-                field
-                    .contains('[')
-                    .then(|| pattern!(Regex, r"\[.*\]").replace(&field, ""))
-                    .and_then(|s| rule(&s))
-            })
-            .or_else(|| rule(field.rsplit('/').next().unwrap_or("")));
+        let rule = rule_of(name, &field);
         if rule.is_none() && whole && !pattern!(Regex, &format!(r"\A(?:{NUMBER})\z")).is_match(text)
         {
             return Err(Error::Refused(UNCLASSIFIED));
         }
-        if matches!(rule, Some(PERSON | TYPED)) && !text.starts_with("&lt;") {
+        if masked(rule, text) {
             out.push(Value::placed_encoded(
                 data,
                 start,
@@ -488,6 +551,18 @@ pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, 
         }
     }
     Ok(out)
+}
+
+/// Where each field of the OpenLab XML file `name`, lowercase, sits that the cleaner keeps as it was written, such as
+/// a module's or a method's name or a message the software wrote: every element's text and attribute value it does
+/// not mask (`written_values`), as byte offsets in `data`. Text outside every field, such as a comment, is in none.
+pub fn kept_fields(name: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
+    let source = Text::from_xml(data)?;
+    Ok(scan_fields(&source)?
+        .into_iter()
+        .filter(|(_, _, field, text)| !masked(rule_of(name, field), text))
+        .map(|(start, end, _, _)| (start, end))
+        .collect())
 }
 
 #[cfg(test)]
