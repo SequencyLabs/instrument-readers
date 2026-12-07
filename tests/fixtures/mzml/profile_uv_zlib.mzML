@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">
+<cvList count="2">
+<cv id="MS" fullName="Proteomics Standards Initiative Mass Spectrometry Ontology" URI="https://raw.githubusercontent.com/HUPO-PSI/psi-ms-CV/master/psi-ms.obo"/>
+<cv id="UO" fullName="Unit Ontology" URI="http://ontologies.berkeleybop.org/uo.obo"/>
+</cvList>
+<fileDescription>
+<fileContent>
+<cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000235" name="total ion current chromatogram" value=""/>
+<cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram" value=""/>
+</fileContent>
+<sourceFileList count="1">
+<sourceFile id="source_1" name="source_1" location="file:///">
+<cvParam cvRef="MS" accession="MS:1000776" name="scan number only nativeID format" value=""/>
+<cvParam cvRef="MS" accession="MS:1001509" name="Agilent MassHunter format" value=""/>
+</sourceFile>
+</sourceFileList>
+</fileDescription>
+<softwareList count="1">
+<software id="sequency_instruments" version="0.2.1">
+<cvParam cvRef="MS" accession="MS:1000799" name="custom unreleased software tool" value=""/>
+</software>
+</softwareList>
+<instrumentConfigurationList count="1">
+<instrumentConfiguration id="ic_1">
+<cvParam cvRef="MS" accession="MS:1002786" name="6530A Q-TOF LC/MS" value=""/>
+</instrumentConfiguration>
+</instrumentConfigurationList>
+<dataProcessingList count="1">
+<dataProcessing id="dp_1">
+<processingMethod order="1" softwareRef="sequency_instruments">
+<cvParam cvRef="MS" accession="MS:1000544" name="Conversion to mzML" value=""/>
+</processingMethod>
+</dataProcessing>
+</dataProcessingList>
+<run id="run_1" defaultInstrumentConfigurationRef="ic_1" defaultSourceFileRef="source_1">
+<spectrumList count="3" defaultDataProcessingRef="dp_1">
+<spectrum index="0" id="scan=1" defaultArrayLength="400">
+<cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+<cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="1136">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+<binary>eJwt1vl7DgQAwPGVYRiGYRiGYRjGhmF4k7Nc5cj7UklCRYSKkDMp91Ved6Vyp1CuSiWpXuWqXBUlVEiOnMUzz+f78+cP+EZFZRcM7IpEIpGoYGBeOBwO3xEM9M7uzmAgPbscwcBtFs1Fczm5XFxuLoaL4fJwebl8XCwXy+XnCnAFuTgujivEFeaKcPFcPFeUK8YV5xK4BK4EV5IrxSVyiVxprgxXlkvikrhyXHmuApfMJXMVuUpcZS6FS+GqcFW5alwql8pV52pwNbk0Lo2rxdXm0rkMLoOrw9Xl6nGZXCZXn2vANeSyuCyuEdeYa8IFuAB3F9eUu5trxjXjmnMtuJZcK64V15q7h7uXa8O14dpy7bj2XAeuA3cfdz/XkevEdeI6c124B7iuXFcuyIW4blx3rjv3IPcQ9zDXg+vBPcL15B7lenG9uMe43lwfri/Xl3uce4J7kuvH9eP6c09xA7iB3EDuaW4QN5gbwg3hnuGe5Z7jhnJDuWHc89xwbgQ3ghvJvcCN4kZzo7kx3FhuHDeeG8+9yE3gXuImchO5l7lXuEncZG4yN4Wbyk3jpnPTuRncTG4WN5ubzc3hXuVe4+Zyc7kwN4+bzy3gFnALuUXcYm4Jt4R7nXuDe5Nbyi3l3uLe5t7hlnHLuOXcCm4lt4pbxa3m1nDvcmu5tdx73PvcOm49t57bwH3Afcht5DZym7jN3BZuK7eV+4j7mPuE28Zt4z7lPuM+57Zz27kvuB3cl9xObif3Ffc19w0X4SLcLu5b7jtuN7eb28Pt5fZx+7n93PfcD9yP3AHuAHeQO8Qd5o5wR7ifuJ+5X7ij3FHuGPcr9xt3nDvO/c6d4E5yp7hT3B/cn9xf3GnuNHeGO8v9zZ3jznH/cOe5C9xF7iJ3ifuXu8xd4a5wV7lr3HXuBneD+4/7n7vJRYX8X8j/hfxfyP+F/B8XzeXkcnG5uRguhsvD5eXycbFcLJefK8AV5OK4OK4QV5grwsVz8VxRrhhXnEvgErgSXEmuFJfIJXKluTJcWS6JS+LKceW5Clwyl8xV5CpxlbkULoWrwlXlqnGpXCpXnavB1eTSuDSuFlebS+cyuAyuDleXq8dlcplcfa4B15DL4rK4RlxjrkkocAvV17Xd</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="356">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+<binary>eJztlrtuAjEQRV1SpqCgoIgihBBCEQRCgAR2gIRHnrwT/mY/zZ/EJ1D43Iiaetwc3VlrVmfXlh3CxcgnlrhJDBXynLyHHeqf8Jf6KDGuyAX4mmhbch0uma++T/Cb+X/0N7jmeYn8Rt7BJvV3eKA+IP+QjxBfk+8dxDeqbxvia/Id0le+gTwly7dGfQHl2yV/kfEN+Jp8ixDfqL73EF+Tbx/iG/Udx9Tle0t9BuX7QP4gy/eF98j3lCXiG9W3CvE1+T5CfKP6ZlC+N7yfdZPLt0Fm3QT59qizbnJ9R3yj+pYhvibfFsQ3qu8z/P+/afg+8X3i+8T3iZ8nfp74eeL3Lr932bX3rjMlkiOE</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+<spectrum index="1" id="scan=2" defaultArrayLength="400">
+<cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+<cvParam cvRef="MS" accession="MS:1000129" name="negative scan" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.1" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="1148">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+<binary>eJwtynt4zQUAANBbqSiKUhGFoiSVPPKsfhiGYRh2r2GYGYZhGIblkXepFNcrpFKpVCqFUqlUl5AkqeRN8q5UKt++e87fJxQKhUJBONgci8ViQTiYH41Go43DQWahJuGgVqGm4aCwhRK8BK+Z19xr4SV6iV5Lr5XX2kvykrw2XluvnZfsJXvtvQ5eRy/FS/E6eZ29Ll6ql+qFvYjX1Uvz0rxuXnevh5fupXs9vV5eby/Dy/D6eJleXy/Ly/L6ef29AV62l+0N9AZ5g70cL8cb4g31hnm5Xq433BvhjfTyvDxvlDfaG+Ple/neWG+cN94r8Aq8R7wJ3kRvkjfJm+w96k3xpnpTvWnedG+GN9Ob6c3yHvMe92Z7s70nvCe9p7w53hzvae8Zb643z5vnRb353gJvobfQW+Qt9p71lnhLvKXeMu85b7m33Hvee8F70VvhrfBe8l72XvFWeiu9V73XvNe9Vd4q7w3vTe8tb7W32nvbe8d711vjrfHe89731nrrvHXeeu8D70Nvg7fB+8j72PvE2+ht9D71PvM+9zZ5m7wvvC+9r7yYF/M2e1u8r72t3lZvm7fd+8bb4e3wvvV2et95u7xd3vfebu8Hb4+3x/vR+8n72dvr7fV+8fZ5+70D3gHvoHfIO+wd8Y54R71j3q/ece+495t3wjvpnfJOeae9M95Z75x3zvvd+8P70zvvnff+8v72/vEueBe8f73/vP+9UCT+QpH4uyQSf5dG4u+ySPwV8Yp4l3tXeFd6Rb2iXjHvKu9qr7hX3CvhXeNd65X0SnqlvOu8673SXmnvBu9G7yavjFfGK+vd7JXzynvlvVu8W70KXkWvolfJu8273avsVfaqeHd4d3pVvareXV41726vulfdu8e717vPq+HV8O73anq1vNpeba+O94BX16vn1fPqew28hl4jr5H3oPeQ97AXeIHX2GviNfUSvASvmdfca+EleoleS6+V19pL8pK8Nl5br52X7CV77b0OXkcvxUvxOnmdvS5eqpfqhb2I19VL89K8bl53r4eX7qV7Pb1eXm8vw8vw+niZXl8vy8vy+nn9vQFetpftDfQGeYO9HC/HG+IN9YZ5uV6uN9wb4Y308rw8b5Q32hvj5Xv53lhvnDc+ElwEAGDKLQ==</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="368">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+<binary>eJztlk1OAkEQRmvJkgULFi6IIYQYY/xBRFGnEFRAUEFFvU0frY/kEcgw7+MArqs3L19lUs1rutNtVo6/Ygcb+w55XdE6cFrRv8iXcMn33+QCrmC9YprAD+rH5Bl5AwfUX+EP9RHzqO8BfOJ3fZLP4Avfq+8QvkNGemAe+bbJz2T59qgvoHzvmUd9axBfl+8RxDer7xXE1/FNDuXbJD+S5XtKfQ7le0N+I/9CfF2+hxDfrL4XEF+X7x199+tIZt+YfLvU2TdJvn0y+8b0/+Lr8m1AfLP6nkB8Xb7XEN+sdWTfmHxb1Nk3Sb7nZPaNyfeWeeQb56RahzgncU7inMR9EvdJ3CfliHdXvLvsX++uLb8DI4I=</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+<spectrum index="2" id="scan=3" defaultArrayLength="400">
+<cvParam cvRef="MS" accession="MS:1000579" name="MS1 spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+<cvParam cvRef="MS" accession="MS:1000130" name="positive scan" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.2" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="1148">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value="" unitCvRef="MS" unitAccession="MS:1000040" unitName="m/z"/>
+<binary>eJwtynt8DAQAAOATZYlCEqWSJBVSlLeuUikSUrmjKJJQFEleDcMwDMNuxoZhGIZhmFcpqlMqr0qFFEVSJM/02+++7+8vEAgEAvGh4I5oNBqNDwXTIpFIZFgo2K3Q8FCwTqERoWBhCyR4Cd5Ib5Q32kv0Er0x3lhvnJfkJXnjvQneRC/ZS/YmeZO9KV6Kl+JN9aZ5071UL9WLeGneDC/dS/dmerO8DC/Ty/Rme3O8uV6Wl+XN8+Z7C7xsL9tb6C3yFns5Xo63xFvqLfNyvVxvubfCW+nleXneKm+1t8bL9/K9td46b71X4BV4G7yN3iZvs7fZ2+J96H3kbfW2eh97n3jbvO3edu9T7zPvcy/qRb0d3hfel95Ob6f3lfe19423y9vl7fb2eHu9fd4+71vvO+97b7+33/vB+9H7yTvgHfAOeoe8n73D3mHvF+9X74h31Dvq/eb97h3zjnvHvT+8E96f3knvpPeX97d3yjvtnfb+8c54/3pnvbPeOe+8d8G76F30Lnn/eZe9QDj2AuHYKxKOvSvCsVc0HHvFvGLeld5VXnEvzovzrvZKeNd4Jb2SXinvWu86r7RX2ivjlfWu98p55bwbvPLejV4Fr4JX0bvJu9mr5FXybvFu9W7zKnuVvdu9Kt4dXlWvqnenV827y6vuVffu9u7x7vVqeDW8ml4t7z6vtlfbu997wKvj1fXqeg96D3n1vPpefa+B19Br5DX2GntNvKbew17QC3qPeI96j3nNvGbe494T3pNec6+595T3tNfCa+m19J7xWnnPeq291l4br633nNfOa+c9773gvei199p7IS/sdfA6eh29l7yXvU5eZ6+z94r3qtfF6+p19V7zunmve9297t4bXg+vp9fL6+W96b3l9fb6eH28t713vL5eP6+f967X33vPG+AN8N73BnqDvMHeYG+IN9T7wIv34r1h3nBvhJfgJXgjvVHeaC/RS/TGeGO9cV6Sl+SN9yZ4E71kL9mb5E32pngpXoo31ZvmTfdSvVQv4qV5M7x0L92b6c3yMrxML9Ob7c3x5npZXpY3z5vvLfCyvWxvobfIW+zleDneEm+pt8zL9XK95d4Kb6WX5+V5q7zV3hov38v31nrrvPVegVfgbfA2epvCwf8B5yLefQ==</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="364">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+<binary>eJztlkluAjEQRb3MkgWLLFigKEJRhBBDIANDVwJhyjww3cZH85E4AqL7fQ7Aurzop19qlfW6bdkh5MPyZxwXDH/whvocrqj3yB/kLbSC9kMuw9eCSX0bcMn7a/Ij/OJ9+sZn6r+wSn0K/6m3yW/kDRwwzzd5nxXEN6lvDeJr8u1CfJP6ZlC+JeafQPnWyQuyfB+of0J9R3yT+lYgvibfFsQ3qW8fypcRX5hHvtfkGVm+d9TfoXxHzKO+FxBfk+8txDep7z3E1/R/WTdRvpdk1k2Qb5M66ybK94nMugk7iK/J9wrim9S3A/E1+Q7pe/qOvk/y4fvE94nvEz9P/Dzx8+Q4/N7l965w1r3rAO2jI4A=</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+</spectrumList>
+<chromatogramList count="3" defaultDataProcessingRef="dp_1">
+<chromatogram index="0" id="chromatogram=1" defaultArrayLength="3">
+<cvParam cvRef="MS" accession="MS:1000235" name="total ion current chromatogram" value=""/>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="28">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000595" name="time array" value="" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+<binary>eJxjYICAWTNBYKc9hD5pDwBPlAkv</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="32">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="MS" unitAccession="MS:1000131" unitName="number of detector counts"/>
+<binary>eJxjYACBD/ZgioHBAUJxOAAAF7cBuA==</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</chromatogram>
+<chromatogram index="1" id="chromatogram=2" defaultArrayLength="600">
+<cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram" value=""/>
+<cvParam cvRef="MS" accession="MS:1004058" name="detection wavelength" value="254" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="1720">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000595" name="time array" value="" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+<binary>eJwt1DtQIwUcBvDNe/POZitbS1tLi2xhaWtpa2lrqx0tJXYyYyGOhcM4joPO+MA359yL8x5yAgccx0EIISQhhOBc9vdvGCD7/b4PCEGQXjS/jzvpx8XOJ0vz8/mnnXfn95mvf955uvXqvvT9rzpvzm/V677ufDi/b7z+2853a/Pz3PedVP3B8z92Xp/fT3J+7rw9v3V5v3Ten9+vcn/rLMzvd/l/dL5YeXV/cv7q3NqYH+9W57T76v7m3vb8bf4dOXf0uCvvrj735N7T6778+/ptcjb1fMB7oO8/3Ifch9xH3Efcx9zH3CfcJ9x/uf9yt7hb3Kfcp9z/uNue3+Zvy9nWY0fejj47cnf02pW/q98uZ1fPZ7xn+j7j7nH3uHvcPe4+d5+7z93nHnAPuAfcA+5z7nPuc+4h95B7yD3kvuC+4L7gvuAecY+4R9wj7kvuS+5L7jH3mHvMPeaecE866dvrhHvC7XK73C63yz3lnnJPuT3P9/g9OT09evJ6+vTk9vQ6k3+m3xnnzM/njHem7xm3z+1z+9w+t8/tc/vcPvece849555zz7nn3HPugDvgDrgD7oA74A64A+4F94J7wb3gXnAvuBfcIXfIHXKH3CF3yB1yh9wRd8QdcUfcEXfEHXHH3DF3zB1zx9wxd8wdcy+5l9xL7iX3knvJveROuBPuhDvhTrgT7oQ74V5xr7hX3Ct//1fcK+4Vd8qdcqfcKXfKnXKn3Cn3mnvNveZec6+519xr7ow74864M+6MO+POuDPuDfeGe8O94d5wb7g33CBJnw+S1A+SNCdI0h5BkuYFSdonSNLcIEl7BUn6ewyStF+QpE6QpD2DJPWCJO0bJCmb4Wa4GW6Gm+FmuBluhpvhZrgZboab4Wa4GW6Wm+VmuVlulpvlZrlZbpab5Wa5WW6Wm+VmuTlujpvj5rg5bo6b4+a4OW6Om+PmuDlujpvj5rl5bp6b5+a5eW6em+fmuXlunpvn5rl5bp5b4Ba4BW6BW+AWuAVugVvgFrgFboFb4Ba4BW6RW+QWuUVukVvkFrlFbpFb5Ba5RW6RW+QWuSVuiVvilrglbolb4pa4JW6JW+KWuCVuiVvihtyQG3JDbsgNuSE35IbckBtyQ27IDbkht8wtc8vcMrfMLXPL3DK3zC1zy9wyt8wtc8vcCrfCrXAr3Aq3wq1wK9xKkv4/rHAr3Aq3wq1wK9wqt8qtcqvcKrfKrXKr3Cq3yq1yq9wqt8qtcmvcGrfGrXFr3Bq3xq1xa9wat8atcWvcGrfGrXPr3Dq3zq1z69w6t86tc+vcOrfOrXPr3Dq3wW1wG9wGt8FtcBvcBrfBbXAb3Aa3wW1wG9wmt8ltcpvcJrfJbXKb3Ca3yW1ym9wmt8ltclvp82GL30rfF6+19GileW+09GmluW+19Gql+e+09GulznstPVup90FL31bqfsRd4C5yl7jL3BXuKneNu87d4G5yt7gH3C53xA0ieyN7I3sjeyN7I3sjeyN7I3sjeyN7I3sjeyN7I3u5C9xF7hJ3mbvCXeWucde5G9xN7hb3gNvljrhB2962vW172/a27W3b27a3bW/b3ra9bXvb9rbtbdvbtpe7wF3kLnGXuSvcVe4ad527wd3kbnEPuF3uiBvE9sb2xvbG9sb2xvbG9sb2xvbG9sb2xvbG9sb2xvZyF7iL3CXuMneFu8pd465zN7ib3C3uAbfLHcXJ/0ecAn0=</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="6112">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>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</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</chromatogram>
+<chromatogram index="2" id="chromatogram=3" defaultArrayLength="2">
+<cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram" value=""/>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="20">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000595" name="time array" value="" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+<binary>eJxjYEAGD+wBAg8BIA==</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="28">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>eJz7s/LjJd+kgP1/wHSCPQBc0And</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</chromatogram>
+</chromatogramList>
+</run>
+</mzML>

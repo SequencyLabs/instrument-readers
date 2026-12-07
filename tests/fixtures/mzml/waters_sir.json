@@ -1,0 +1,35 @@
+{
+  "chromatograms": [
+    {
+      "intensity": [
+        5.0,
+        50.0,
+        5.0
+      ],
+      "kind": "sic",
+      "polarity": "positive",
+      "time": [
+        1.0,
+        2.0,
+        3.0
+      ]
+    }
+  ],
+  "spectra": [
+    {
+      "centroid": true,
+      "intensity": [
+        1.0,
+        2.0
+      ],
+      "ms_level": 1,
+      "mz": [
+        150.1,
+        300.2
+      ],
+      "polarity": null,
+      "precursor_mz": null,
+      "rt_minutes": 2.0
+    }
+  ]
+}

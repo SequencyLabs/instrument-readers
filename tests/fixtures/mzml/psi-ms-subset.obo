@@ -1,0 +1,946 @@
+format-version: 1.2
+data-version: 4.2.21
+date: 28:11:2026 19:31
+saved-by: Yasin El Abiead
+default-namespace: MS
+subsetdef: core "Core community curated PSI-MS controlled vocabulary"
+subsetdef: columns "PSI-MS Chromatographic column models (from RepoRT)"
+subsetdef: NCIT "NCI Thesaurus terms"
+subsetdef: mzQC "Mass spectrometry quality control terms"
+subsetdef: PEFF "PSI Extended FASTA Format terms"
+subsetdef: UO "Unit Ontology terms"
+subsetdef: unit_group_slim "unit group slim"
+subsetdef: unit_slim "unit slim"
+namespace-id-rule: * MS:$sequence(7,0,9999999)$
+namespace-id-rule: * PEFF:$sequence(7,0,9999999)$
+remark: GENERATED FILE, do not edit. This release is built by scripts/build_release_obo.py from psi-ms-core.obo and psi-ms-columns.obo-fragment. Edit psi-ms-core.obo instead.
+remark: coverage of namespace-id: MS:$sequence(7,4000000,4999999)$: Mass spectrometry quality control metrics
+remark: namespace: MS
+remark: namespace: PEFF
+remark: coverage: Mass spectrometer output files and spectra interpretation
+remark: The chromatographic column models (MS:5000000-MS:5999999) are derived from the RepoRT column database, https://github.com/michaelwitting/RepoRT. See Kretschmer F, Harrieder EM, Hoffmann MA, Boecker S, Witting M. RepoRT: a comprehensive repository for small molecule retention times. Nat Methods. 2024;21(2):153-155. PMID:38191934, doi:10.1038/s41592-023-02143-z
+remark: creator: Yasset Perez-Riverol <yperez <-at-> ebi.ac.uk>
+remark: creator: Matt Chambers <matt.chambers <-at-> vanderbilt.edu>
+remark: creator: Andreas Bertsch <bertsch <-at-> informatik.uni-tuebingen.de>
+remark: creator: Marius Kallhardt <Marius.Kallhardt <-at-> bdal.de>
+remark: creator: Eric Deutsch <edeutsch <-at-> systemsbiology.org>
+remark: creator: Fredrik Levander <fredrik.levander <-at-> immun.lth.se>
+remark: creator: Pierre-Alain Binz <pierre-alain.binz <-at-> chuv.ch>
+remark: creator: Gerhard Mayer <mayerg97 <-at-> rub.de>
+remark: creator: Joshua Klein <jaklein <-at-> bu.edu>
+remark: creator: Chris Bielow <chris.bielow <-at-> fu-berlin.de>
+remark: creator: Wout Bittremieux <wout.bittremieux <-at-> uantwerpen.be>
+remark: creator: Nils Hoffmann < nils.hoffmann <-at-> cebitec.uni-bielefeld.de>
+remark: creator: Julian Uszkoreit <julian.uszkoreit <-at-> ruhr-uni-bochum.de>
+remark: creator: Mathias Walzer <walzer <-at-> ebi.ac.uk>
+remark: creator: Nithu Sara John <nithu <-at-> ebi.ac.uk>
+remark: creator: David Cox <david.cox <-at-> sciex.com>
+remark: creator: Jonathan Hunter <jhunter <-at-> ebi.ac.uk>
+remark: creator: Samuel Wein <sam <-at-> openms.de>
+remark: creator: Jeroen Van Goey <j.vangoey <-at-> instadeep.com>
+remark: creator: Fatemeh Mirzadeh Sarcheshmeh <fatemeh.mirzadehsarcheshmeh <-at-> uantwerpen.be>
+remark: creator: Jannick Kappelmann <jannick.kappelmann <-at-> gmail.com>
+remark: creator: Patrick Boschmann <patrick.boschmann <-at-> uni-tuebingen.de>
+remark: creator: Ethan Bass <ethanbass <-at-> gmail.com>
+remark: creator: Franziska Nicolaus <f.nicolaus <-at-> fz-juelich.de>
+remark: publisher: HUPO Proteomics Standards Initiative Mass Spectrometry Standards Working Group and HUPO Proteomics Standards Initiative Proteomics Informatics Working Group
+remark: When appropriate the definition and synonyms of a term are reported exactly as in the chapter 12 of IUPAC orange book. See http://www.iupac.org/projects/2003/2003-056-2-500.html and http://mass-spec.lsu.edu/msterms/index.php/Main_Page
+remark: For any queries contact psidev-ms-vocab@lists.sourceforge.net
+remark: URL: http://purl.obolibrary.org/obo/ms/psi-ms.obo
+remark: This work is licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.
+remark: To view a copy of this license, visit https://creativecommons.org/licenses/by/4.0/ or send a letter to Creative Commons, 444 Castro Street, Suite 900, Mountain View, California, 94041, USA.
+remark: Subset of https://raw.githubusercontent.com/HUPO-PSI/psi-ms-CV/27938cc19ebf9693b33a6f18247cf8b306f27b33/psi-ms.obo (SHA-256 a1f8278b7c04f425b1eb11c2afbbc0cda99f5c954494bcbd56503362eb8f9f8e): the header, the typedefs, and the terms the sequency-instruments mzML writer can write with every term they refer to, each copied unchanged. All other terms are left out.
+ontology: ms
+
+[Typedef]
+id: has_regexp
+name: has regexp
+
+[Typedef]
+id: has_units
+name: has_units
+
+[Typedef]
+id: part_of
+name: part_of
+xref: BFO:0000050
+is_transitive: true
+
+[Typedef]
+id: has_order
+name: has_order
+
+[Typedef]
+id: has_domain
+name: has_domain
+
+[Typedef]
+id: has_value_type
+name: has value type
+def: "'Entity A' has value type 'Entity B', such as xsd:float." []
+
+[Typedef]
+id: has_structured_representation_in_format
+name: has structured representation in format
+def: "The term is encoded in the structure of the named file format rather than as an explicit parameter, and should not be used as one in that format." []
+
+[Typedef]
+id: has_metric_category
+name: has_metric_category
+
+[Typedef]
+id: has_value_concept
+name: has_value_concept
+
+[Typedef]
+id: has_relation
+name: has relation
+def: "'Term A' has relation 'Term B', where the value of A is computed from, summarises, or is otherwise directly associated with B, and neither is_a nor part_of applies. Used chiefly to link a QC metric to the measured quantity or data it is derived from, such as a total ion current metric to total ion current (MS:1000285)." []
+
+[Typedef]
+id: has_column
+name: has_column
+
+[Typedef]
+id: has_optional_column
+name: has_optional_column
+
+[Typedef]
+id: has_separation_mode
+name: has_separation_mode
+
+[Typedef]
+id: usp_designation
+name: usp_designation
+def: "The United States Pharmacopeia packing classification code, such as L1, assigned to a chromatographic column's stationary phase." []
+is_metadata_tag: true
+
+[Term]
+id: MS:0000000
+name: Proteomics Standards Initiative Mass Spectrometry Vocabularies
+def: "Proteomics Standards Initiative Mass Spectrometry Vocabularies." [PSI:MS]
+subset: core
+
+[Term]
+id: MS:1000016
+name: scan start time
+def: "The time that an analyzer started a scan, relative to the start of the MS run." [PSI:MS]
+subset: core
+is_a: MS:1000503 ! scan attribute
+is_a: MS:1002345 ! PSM-level attribute
+relationship: has_units UO:0000010 ! second
+relationship: has_units UO:0000031 ! minute
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000031
+name: instrument model
+def: "Instrument model name not including the vendor's name." [PSI:MS]
+subset: core
+relationship: part_of MS:1000463 ! instrument
+
+[Term]
+id: MS:1000040
+name: m/z
+def: "Three-character symbol m/z is used to denote the quantity formed by dividing the mass of an ion in unified atomic mass units by its charge number (regardless of sign). The symbol is written in italicized lower case letters with no spaces. Note 1: The term mass-to-charge-ratio is deprecated. Mass-to-charge ratio has been used for the abscissa of a mass spectrum, although the quantity measured is not the quotient of the ion's mass to its electric charge. The three-character symbol m/z is recommended for the quantity that is the independent variable in a mass spectrum Note 2: The proposed unit thomson (Th) is deprecated." [PSI:MS]
+subset: core
+synonym: "mass-to-charge ratio" EXACT []
+synonym: "Th" EXACT []
+synonym: "thomson" EXACT []
+is_a: UO:0000000 ! unit
+
+[Term]
+id: MS:1000043
+name: intensity unit
+def: "Intensity units are commonly arbitrary. Detected in counts per second (cps) when using counting detectors, but measured in volts when using analog detectors." [PSI:MS]
+subset: core
+is_a: UO:0000000 ! unit
+
+[Term]
+id: MS:1000044
+name: dissociation method
+def: "Fragmentation method used for dissociation or fragmentation." [PSI:MS]
+subset: core
+synonym: "Activation Method" RELATED []
+relationship: part_of MS:1000456 ! precursor activation
+
+[Term]
+id: MS:1000045
+name: collision energy
+def: "Energy for an ion experiencing collision with a stationary gas particle resulting in dissociation of the ion." [PSI:MS]
+subset: core
+is_a: MS:1000510 ! precursor activation attribute
+relationship: has_units UO:0000266 ! electronvolt
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000126
+name: Waters instrument model
+def: "Waters Corporation instrument model." [PSI:MS]
+subset: core
+is_a: MS:1000031 ! instrument model
+
+[Term]
+id: MS:1000127
+name: centroid spectrum
+def: "A spectrum representation in which each peak is recorded as a single discrete data point at a distinct coordinate value (e.g. m/z; wavelength; drift time) with a corresponding intensity." [PSI:MS]
+subset: core
+synonym: "Discrete Mass Spectrum" EXACT []
+is_a: MS:1000525 ! spectrum representation
+
+[Term]
+id: MS:1000128
+name: profile spectrum
+def: "A spectrum representation in which ion signal for each peak is recorded as a distribution of intensity values across the coordinate range (e.g. m/z; wavelength; drift time)." [PSI:MS]
+subset: core
+synonym: "continuous mass spectrum" EXACT []
+synonym: "Continuum Mass Spectrum" EXACT []
+is_a: MS:1000525 ! spectrum representation
+
+[Term]
+id: MS:1000129
+name: negative scan
+def: "Polarity of the scan is negative." [PSI:MS]
+subset: core
+is_a: MS:1000465 ! scan polarity
+is_a: MS:1000808 ! chromatogram attribute
+
+[Term]
+id: MS:1000130
+name: positive scan
+def: "Polarity of the scan is positive." [PSI:MS]
+subset: core
+is_a: MS:1000465 ! scan polarity
+is_a: MS:1000808 ! chromatogram attribute
+
+[Term]
+id: MS:1000131
+name: number of detector counts
+def: "The number of counted events observed in one or a group of elements of a detector." [PSI:MS]
+subset: core
+is_a: MS:1000043 ! intensity unit
+
+[Term]
+id: MS:1000132
+name: percent of base peak
+def: "The magnitude of a peak or measurement element expressed in terms of the percentage of the magnitude of the base peak intensity." [PSI:MS]
+subset: core
+is_a: MS:1000043 ! intensity unit
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000133
+name: collision-induced dissociation
+def: "The dissociation of an ion after collisional excitation. The term collisional-activated dissociation is not recommended." [PSI:MS]
+subset: core
+synonym: "CID" EXACT []
+synonym: "CAD" EXACT []
+synonym: "collisionally activated dissociation" EXACT []
+is_a: MS:1000044 ! dissociation method
+
+[Term]
+id: MS:1000235
+name: total ion current chromatogram
+def: "Representation of the total ion current detected in each of a series of mass spectra versus time." [PSI:MS]
+subset: core
+synonym: "TIC chromatogram" EXACT []
+is_a: MS:1000810 ! ion current chromatogram
+
+[Term]
+id: MS:1000294
+name: mass spectrum
+def: "A plot of the relative abundance of a beam or other collection of ions as a function of the mass-to-charge ratio (m/z)." [PSI:MS]
+subset: core
+is_a: MS:1000524 ! data file content
+is_a: MS:1000559 ! spectrum type
+
+[Term]
+id: MS:1000441
+name: scan
+def: "Function or process of the mass spectrometer where it records a spectrum." [PSI:MS]
+subset: core
+relationship: part_of MS:1001458 ! spectrum generation information
+
+[Term]
+id: MS:1000442
+name: spectrum
+def: "Representation of intensity values corresponding to a range of measurement space." [PSI:MS]
+subset: core
+relationship: part_of MS:1001458 ! spectrum generation information
+
+[Term]
+id: MS:1000452
+name: data transformation
+def: "Terms used to describe types of data processing." [PSI:MS]
+subset: core
+synonym: "data processing" EXACT []
+relationship: part_of MS:1001458 ! spectrum generation information
+
+[Term]
+id: MS:1000455
+name: ion selection attribute
+def: "Ion selection properties that are associated with a value." [PSI:MS]
+subset: core
+is_a: MS:1000547 ! object attribute
+relationship: part_of MS:1000442 ! spectrum
+
+[Term]
+id: MS:1000456
+name: precursor activation
+def: "Terms to describe the precursor activation." [PSI:MS]
+subset: core
+synonym: "activation" EXACT []
+relationship: part_of MS:1000442 ! spectrum
+
+[Term]
+id: MS:1000463
+name: instrument
+def: "Description of the instrument or the mass spectrometer." [PSI:MS]
+subset: core
+synonym: "instrument configuration" EXACT []
+relationship: part_of MS:1001458 ! spectrum generation information
+
+[Term]
+id: MS:1000465
+name: scan polarity
+def: "Relative orientation of the electromagnetic field during the selection and detection of ions in the mass spectrometer." [PSI:MS]
+subset: core
+relationship: part_of MS:1000441 ! scan
+
+[Term]
+id: MS:1000483
+name: Thermo Fisher Scientific instrument model
+def: "Thermo Fisher Scientific instrument model. The company has gone through several names including Thermo Finnigan, Thermo Scientific." [PSI:MS]
+subset: core
+synonym: "Thermo Scientific" RELATED []
+is_a: MS:1000031 ! instrument model
+
+[Term]
+id: MS:1000490
+name: Agilent instrument model
+def: "Agilent instrument model." [PSI:MS]
+subset: core
+is_a: MS:1000031 ! instrument model
+
+[Term]
+id: MS:1000499
+name: spectrum attribute
+def: "Nonphysical characteristic attributed to a spectrum." [PSI:MS]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
+
+[Term]
+id: MS:1000503
+name: scan attribute
+def: "Nonphysical characteristic attributed to a spectrum acquisition scan." [PSI:MS]
+subset: core
+is_a: MS:1000547 ! object attribute
+relationship: part_of MS:1000441 ! scan
+
+[Term]
+id: MS:1000510
+name: precursor activation attribute
+def: "Precursor Activation Attribute." [PSI:MS]
+subset: core
+relationship: part_of MS:1000456 ! precursor activation
+
+[Term]
+id: MS:1000511
+name: ms level
+def: "Stage number achieved in a multi stage mass spectrometry acquisition." [PSI:MS]
+subset: core
+is_a: MS:1000499 ! spectrum attribute
+relationship: has_value_type xsd:int ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000513
+name: binary data array
+def: "A data array of values." [PSI:MS]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
+relationship: part_of MS:1000625 ! chromatogram
+
+[Term]
+id: MS:1000514
+name: m/z array
+def: "A data array of m/z values." [PSI:MS]
+subset: core
+xref: binary-data-type:MS\:1000521 "32-bit float"
+xref: binary-data-type:MS\:1000523 "64-bit float"
+is_a: MS:1000513 ! binary data array
+relationship: has_units MS:1000040 ! m/z
+
+[Term]
+id: MS:1000515
+name: intensity array
+def: "A data array of intensity values." [PSI:MS]
+subset: core
+xref: binary-data-type:MS\:1000521 "32-bit float"
+xref: binary-data-type:MS\:1000523 "64-bit float"
+is_a: MS:1000513 ! binary data array
+relationship: has_units MS:1000131 ! number of detector counts
+relationship: has_units MS:1000132 ! percent of base peak
+relationship: has_units MS:1000814 ! counts per second
+relationship: has_units MS:1000905 ! percent of base peak times 100
+relationship: has_units UO:0000269 ! absorbance unit
+
+[Term]
+id: MS:1000518
+name: binary data type
+def: "Encoding type of binary data specifying the binary representation and precision, e.g. 64-bit float." [PSI:MS]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
+relationship: part_of MS:1000625 ! chromatogram
+
+[Term]
+id: MS:1000523
+name: 64-bit float
+def: "64-bit precision little-endian floating point conforming to IEEE-754." [PSI:MS]
+subset: core
+is_a: MS:1000518 ! binary data type
+
+[Term]
+id: MS:1000524
+name: data file content
+def: "Describes the data content on the file." [PSI:MS]
+subset: core
+relationship: part_of MS:1000577 ! source data file
+
+[Term]
+id: MS:1000525
+name: spectrum representation
+def: "Way in which the spectrum is represented, either with regularly spaced data points or with a list of centroided peaks." [PSI:MS]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
+
+[Term]
+id: MS:1000526
+name: Waters raw format
+def: "Waters data file format found in a Waters RAW directory, generated from an MS acquisition." [PSI:MS]
+subset: core
+is_a: MS:1000560 ! mass spectrometer file format
+
+[Term]
+id: MS:1000530
+name: file format conversion
+def: "Conversion of one file format to another." [PSI:MS]
+subset: core
+is_a: MS:1000452 ! data transformation
+
+[Term]
+id: MS:1000531
+name: software
+def: "Software related to the recording or transformation of spectra." [PSI:MS]
+subset: core
+relationship: part_of MS:0000000 ! Proteomics Standards Initiative Mass Spectrometry Vocabularies
+
+[Term]
+id: MS:1000544
+name: Conversion to mzML
+def: "Conversion of a file format to Proteomics Standards Initiative mzML file format." [PSI:MS]
+subset: core
+is_a: MS:1000530 ! file format conversion
+
+[Term]
+id: MS:1000547
+name: object attribute
+def: "Object Attribute." [PSI:MS]
+subset: core
+relationship: part_of MS:1001458 ! spectrum generation information
+
+[Term]
+id: MS:1000559
+name: spectrum type
+def: "Spectrum type." [PSI:MS]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
+
+[Term]
+id: MS:1000560
+name: mass spectrometer file format
+def: "The format of the file being used. This could be a instrument or vendor specific proprietary file format or a converted open file format." [PSI:MS]
+subset: core
+is_a: MS:1001459 ! file format
+
+[Term]
+id: MS:1000563
+name: Thermo RAW format
+def: "Thermo Scientific RAW file format." [PSI:MS]
+subset: core
+is_a: MS:1000560 ! mass spectrometer file format
+
+[Term]
+id: MS:1000570
+name: spectra combination
+def: "Method used to combine the mass spectra." [PSI:MS]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
+
+[Term]
+id: MS:1000572
+name: binary data compression type
+def: "Compression Type." [PSI:MS]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
+relationship: part_of MS:1000625 ! chromatogram
+
+[Term]
+id: MS:1000574
+name: zlib compression
+def: "Zlib." [PSI:MS]
+subset: core
+is_a: MS:1000572 ! binary data compression type
+
+[Term]
+id: MS:1000576
+name: no compression
+def: "No Compression." [PSI:MS]
+subset: core
+is_a: MS:1000572 ! binary data compression type
+
+[Term]
+id: MS:1000577
+name: source data file
+def: "Data file from which an entity is sourced." [PSI:MS]
+subset: core
+synonym: "source file" EXACT []
+relationship: part_of MS:1001458 ! spectrum generation information
+is_a: MS:1000499 ! spectrum attribute
+
+[Term]
+id: MS:1000579
+name: MS1 spectrum
+def: "Mass spectrum created by a single-stage MS experiment or the first stage of a multi-stage experiment." [PSI:MS]
+subset: core
+synonym: "full spectrum" EXACT []
+synonym: "Q1 spectrum" EXACT []
+synonym: "Q3 spectrum" EXACT []
+synonym: "Single-Stage Mass Spectrometry" EXACT []
+is_a: MS:1000294 ! mass spectrum
+
+[Term]
+id: MS:1000580
+name: MSn spectrum
+def: "MSn refers to multi-stage MS2 experiments designed to record product ion spectra where n is the number of product ion stages (progeny ions). For ion traps, sequential MS/MS experiments can be undertaken where n > 2 whereas for a simple triple quadrupole system n=2. Use the term ms level (MS:1000511) for specifying n." [PSI:MS]
+subset: core
+synonym: "multiple-stage mass spectrometry spectrum" EXACT []
+synonym: "nth generation product ion spectrum" EXACT []
+synonym: "product ion spectrum" EXACT []
+is_a: MS:1000294 ! mass spectrum
+
+[Term]
+id: MS:1000595
+name: time array
+def: "A data array of relative time offset values from a reference time." [PSI:MS]
+subset: core
+xref: binary-data-type:MS\:1000521 "32-bit float"
+xref: binary-data-type:MS\:1000523 "64-bit float"
+is_a: MS:1000513 ! binary data array
+relationship: has_units UO:0000010 ! second
+relationship: has_units UO:0000031 ! minute
+
+[Term]
+id: MS:1000625
+name: chromatogram
+def: "Representation of a chromatographic separation attribute measurement versus time." [PSI:MS]
+subset: core
+relationship: part_of MS:1001458 ! spectrum generation information
+
+[Term]
+id: MS:1000626
+name: chromatogram type
+def: "Type of chromatogram measurement being represented." [PSI:MS]
+subset: core
+relationship: part_of MS:1000625 ! chromatogram
+
+[Term]
+id: MS:1000627
+name: selected ion current chromatogram
+def: "Representation of an array of the measurements of a specific single ion current versus time." [PSI:MS]
+subset: core
+synonym: "SIC chromatogram" EXACT []
+is_a: MS:1000810 ! ion current chromatogram
+
+[Term]
+id: MS:1000744
+name: selected ion m/z
+def: "Mass-to-charge ratio of an selected ion." [PSI:MS]
+subset: core
+is_a: MS:1000455 ! ion selection attribute
+relationship: has_units MS:1000040 ! m/z
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000767
+name: native spectrum identifier format
+def: "Describes how the native spectrum identifiers are formatted." [PSI:MS]
+subset: core
+synonym: "nativeID format" EXACT []
+relationship: part_of MS:1000577 ! source data file
+
+[Term]
+id: MS:1000776
+name: scan number only nativeID format
+def: "Native format defined by scan=xsd:nonNegativeInteger." [PSI:MS]
+subset: core
+comment: Used for conversion from mzXML, or DTA folder where native scan numbers can be derived.
+is_a: MS:1000767 ! native spectrum identifier format
+
+[Term]
+id: MS:1000792
+name: isolation window attribute
+def: "Isolation window parameter." [PSI:MS]
+subset: core
+is_a: MS:1000547 ! object attribute
+relationship: part_of MS:1000441 ! scan
+
+[Term]
+id: MS:1000795
+name: no combination
+def: "Use this term if only one scan was recorded or there is no information about scans available." [PSI:MS]
+subset: core
+is_a: MS:1000570 ! spectra combination
+
+[Term]
+id: MS:1000799
+name: custom unreleased software tool
+def: "A software tool that has not yet been released. The value should describe the software. Please do not use this term for publicly available software - contact the PSI-MS working group in order to have another CV term added." [PSI:MS]
+subset: core
+is_a: MS:1000531 ! software
+relationship: has_value_type xsd:string ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000808
+name: chromatogram attribute
+def: "Chromatogram properties that are associated with a value." [PSI:MS]
+subset: core
+is_a: MS:1000547 ! object attribute
+relationship: part_of MS:1000625 ! chromatogram
+
+[Term]
+id: MS:1000810
+name: ion current chromatogram
+def: "Representation of the current of ions versus time." [PSI:MS]
+subset: core
+is_a: MS:1000524 ! data file content
+is_a: MS:1000626 ! chromatogram type
+
+[Term]
+id: MS:1000811
+name: electromagnetic radiation chromatogram
+def: "Representation of electromagnetic properties versus time." [PSI:MS]
+subset: core
+synonym: "EMR radiation chromatogram" EXACT []
+is_a: MS:1000524 ! data file content
+is_a: MS:1000626 ! chromatogram type
+
+[Term]
+id: MS:1000812
+name: absorption chromatogram
+def: "Representation of light absorbed by the sample versus time." [PSI:MS]
+subset: core
+is_a: MS:1000811 ! electromagnetic radiation chromatogram
+
+[Term]
+id: MS:1000814
+name: counts per second
+def: "The number of counted events observed per second in one or a group of elements of a detector." [PSI:MS]
+subset: core
+is_a: MS:1000043 ! intensity unit
+
+[Term]
+id: MS:1000827
+name: isolation window target m/z
+def: "The primary or reference m/z about which the isolation window is defined." [PSI:MS]
+subset: core
+is_a: MS:1000792 ! isolation window attribute
+relationship: has_units MS:1000040 ! m/z
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000828
+name: isolation window lower offset
+def: "The extent of the isolation window in m/z below the isolation window target m/z. The lower and upper offsets may be asymmetric about the target m/z." [PSI:MS]
+subset: core
+is_a: MS:1000792 ! isolation window attribute
+relationship: has_units MS:1000040 ! m/z
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000829
+name: isolation window upper offset
+def: "The extent of the isolation window in m/z above the isolation window target m/z. The lower and upper offsets may be asymmetric about the target m/z." [PSI:MS]
+subset: core
+is_a: MS:1000792 ! isolation window attribute
+relationship: has_units MS:1000040 ! m/z
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000905
+name: percent of base peak times 100
+def: "The magnitude of a peak expressed in terms of the percentage of the magnitude of the base peak intensity multiplied by 100. The base peak is therefore 10000. This unit is common in normalized spectrum libraries." [PSI:MS]
+subset: core
+is_a: MS:1000043 ! intensity unit
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1001000
+name: spectrum interpretation
+def: "Collection of terms from the PSI Proteome Informatics standards describing the interpretation of spectra." [PSI:PI]
+subset: core
+relationship: part_of MS:0000000 ! Proteomics Standards Initiative Mass Spectrometry Vocabularies
+
+[Term]
+id: MS:1001405
+name: spectrum identification result details
+def: "This subsection describes terms which can describe details of spectrum identification results." [PSI:PI]
+subset: core
+relationship: part_of MS:1001000 ! spectrum interpretation
+
+[Term]
+id: MS:1001458
+name: spectrum generation information
+def: "Vocabularies describing the spectrum generation information." [PSI:PI]
+subset: core
+relationship: part_of MS:0000000 ! Proteomics Standards Initiative Mass Spectrometry Vocabularies
+
+[Term]
+id: MS:1001459
+name: file format
+def: "Format of data files." [PSI:MS]
+subset: core
+relationship: part_of MS:0000000 ! Proteomics Standards Initiative Mass Spectrometry Vocabularies
+
+[Term]
+id: MS:1001509
+name: Agilent MassHunter format
+def: "A data file format found in an Agilent MassHunter directory which contains raw data acquired by an Agilent mass spectrometer." [PSI:PI]
+subset: core
+is_a: MS:1000560 ! mass spectrometer file format
+
+[Term]
+id: MS:1002274
+name: SQ Detector 2
+def: "Waters quadrupole based SQ Detector 2." [PSI:MS]
+subset: core
+is_a: MS:1003950 ! quadrupole instrument
+is_a: MS:1000126 ! Waters instrument model
+
+[Term]
+id: MS:1002345
+name: PSM-level attribute
+def: "Attribute of a single peptide-spectrum match." [PSI:PI]
+subset: core
+is_a: MS:1002694 ! single identification result attribute
+relationship: part_of MS:1003301 ! peptide-spectrum match
+
+[Term]
+id: MS:1002687
+name: analysis attribute
+def: "Attribute of an item in the result of mass spectrometry proteomics data analysis." [PSI:PI]
+subset: core
+is_a: MS:1001405 ! spectrum identification result details
+
+[Term]
+id: MS:1002693
+name: identification attribute
+def: "Attribute of an identification item in the result of mass spectrometry proteomics data analysis." [PSI:PI]
+subset: core
+is_a: MS:1002687 ! analysis attribute
+
+[Term]
+id: MS:1002694
+name: single identification result attribute
+def: "Attribute of a single identification item (as opposed to a list) in the result of mass spectrometry proteomics data analysis." [PSI:PI]
+subset: core
+is_a: MS:1002693 ! identification attribute
+
+[Term]
+id: MS:1002786
+name: 6530A Q-TOF LC/MS
+def: "The 6530A Quadrupole Time-of-Flight LC/MS is a Agilent liquid chromatography instrument combined with a Agilent time of flight mass spectrometer." [PSI:MS]
+subset: core
+is_a: MS:1003763 ! quadrupole time-of-flight instrument
+is_a: MS:1000490 ! Agilent instrument model
+
+[Term]
+id: MS:1002787
+name: 6530B Q-TOF LC/MS
+def: "The 6530B Quadrupole Time-of-Flight LC/MS is a Agilent liquid chromatography instrument combined with a Agilent time of flight mass spectrometer." [PSI:MS]
+subset: core
+is_a: MS:1003763 ! quadrupole time-of-flight instrument
+is_a: MS:1000490 ! Agilent instrument model
+
+[Term]
+id: MS:1003300
+name: spectrum match
+def: "Result of a comparison of a spectrum to another spectrum, usually to assess the plausibility that the two spectra originate from the same analyte." [PSI:PI]
+subset: core
+relationship: part_of MS:1001000 ! spectrum interpretation
+
+[Term]
+id: MS:1003301
+name: peptide-spectrum match
+def: "Result of a comparison of an observed fragment ion spectrum to the theoretically predicted fragmentation pattern of a peptide sequence, to assess the plausibility that the observed spectrum originates from the putative peptide sequence." [PSI:PI]
+subset: core
+is_a: MS:1003300 ! spectrum match
+synonym: "PSM" EXACT []
+
+[Term]
+id: MS:1003505
+name: ACQUITY QDa
+def: "Waters ACQUITY QDa quadrupole mass spectrometer." [PSI:MS]
+subset: core
+is_a: MS:1003950 ! quadrupole instrument
+is_a: MS:1000126 ! Waters instrument model
+
+[Term]
+id: MS:1003533
+name: 6530 Q-TOF LC/MS
+def: "Agilent 6530 Q-TOF LC/MS quadrupole time-of-flight mass spectrometer." [PSI:MS]
+subset: core
+is_a: MS:1003763 ! quadrupole time-of-flight instrument
+is_a: MS:1000490 ! Agilent instrument model
+
+[Term]
+id: MS:1003761
+name: instrument class
+def: "Instruments classified based on their architecture with respect to mass analyzers." [PSI:MS]
+subset: core
+relationship: part_of MS:1000463 ! instrument
+
+[Term]
+id: MS:1003763
+name: quadrupole time-of-flight instrument
+def: "A hybrid instrument that combines a quadrupole mass filter for precursor ion selection with a time-of-flight mass analyzer for high-resolution, accurate-mass detection of product ions." [PSI:MS]
+subset: core
+synonym: "Q-TOF" EXACT []
+is_a: MS:1003761 ! instrument class
+
+[Term]
+id: MS:1003950
+name: quadrupole instrument
+def: "An instrument that uses a single quadrupole mass analyzer as its primary means of mass analysis." [PSI:MS]
+subset: core
+is_a: MS:1003761 ! instrument class
+
+[Term]
+id: MS:1004058
+name: detection wavelength
+def: "The wavelength at which an absorbance detector records the signal of a chromatogram, such as a single-wavelength UV/Vis trace or a trace extracted from photodiode array spectra." [PSI:MS]
+subset: core
+synonym: "signal wavelength" EXACT []
+is_a: MS:1000808 ! chromatogram attribute
+relationship: has_units UO:0000018 ! nanometer
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: UO:0000001
+name: length unit
+namespace: unit.ontology
+def: "A unit which is a standard measure of the distance between two points." [Wikipedia:Wikipedia]
+subset: UO
+subset: unit_group_slim
+is_a: UO:0000000
+created_by: george gkoutos
+
+[Term]
+id: UO:0000003
+name: time unit
+namespace: unit.ontology
+alt_id: UO:0000149
+def: "A unit which is a standard measure of the dimension in which events occur in sequence." [Wikipedia:Wikipedia]
+subset: UO
+subset: unit_group_slim
+synonym: "time derived unit" EXACT []
+is_a: UO:0000000
+created_by: george gkoutos
+
+[Term]
+id: UO:0000010
+name: second
+namespace: unit.ontology
+def: "A time unit which is equal to the duration of 9 192 631 770 periods of the radiation corresponding to the transition between the two hyperfine levels of the ground state of the caesium 133 atom." [BIPM:BIPM, NIST:NIST]
+subset: UO
+subset: unit_slim
+synonym: "s" EXACT []
+is_a: UO:0000003
+is_a: UO:0000045
+created_by: george gkoutos
+
+[Term]
+id: UO:0000018
+name: nanometer
+namespace: unit.ontology
+def: "A length unit which is equal to one thousandth of one millionth of a meter or 10^[-9] m." [NIST:NIST]
+subset: UO
+subset: unit_slim
+synonym: "nanometre" EXACT []
+synonym: "nm" EXACT []
+is_a: UO:0000001
+created_by: george gkoutos
+
+[Term]
+id: UO:0000031
+name: minute
+namespace: unit.ontology
+def: "A time unit which is equal to 60 seconds." [Wikipedia:Wikipedia]
+subset: UO
+subset: unit_slim
+synonym: "min" EXACT []
+is_a: UO:0000003
+created_by: george gkoutos
+
+[Term]
+id: UO:0000045
+name: base unit
+namespace: unit.ontology
+def: "A unit which is one of a particular measure to which all measures of that type can be related." [NIST:NIST]
+subset: UO
+subset: unit_group_slim
+is_a: UO:0000000
+created_by: george gkoutos
+
+[Term]
+id: UO:0000111
+name: energy unit
+namespace: unit.ontology
+def: "A unit which is a standard measure of the work done by a certain force (gravitational, electric, magnetic, force of inertia, etc)." [NIST:NIST]
+subset: UO
+subset: unit_group_slim
+is_a: UO:0000000
+created_by: george gkoutos
+
+[Term]
+id: UO:0000186
+name: dimensionless unit
+namespace: unit.ontology
+def: "A unit which is a standard measure of physical quantity consisting of only a numerical number without any units." [Wikipedia:Wikipedia]
+subset: UO
+subset: unit_group_slim
+is_a: UO:0000000
+created_by: george gkoutos
+
+[Term]
+id: UO:0000266
+name: electronvolt
+namespace: unit.ontology
+def: "A non-SI unit of energy (eV) defined as the energy acquired by a single unbound electron when it passes through an electrostatic potential difference of one volt. An electronvolt is equal to 1.602 176 53(14) x 10^-19 J." [Wikipedia:Wikipedia]
+subset: UO
+subset: unit_slim
+synonym: "electron volt" EXACT []
+synonym: "eV" EXACT []
+is_a: UO:0000111
+created_by: george gkoutos
+
+[Term]
+id: UO:0000269
+name: absorbance unit
+namespace: unit.ontology
+def: "A dimensionless logarithmic unit assigned to a measure of absorbance of light through a partially absorbing substance, defined as -log10(I/I_0) where I = transmitted light and I_0 = incident light." [Wikipedia:http\://en.wikipedia.org/wiki/Absorbance]
+subset: UO
+subset: unit_slim
+synonym: "AU" EXACT []
+is_a: UO:0000186
+created_by: george gkoutos
+creation_date: 2009-07-14T12:33:48Z

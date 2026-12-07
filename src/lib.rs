@@ -22,6 +22,7 @@ pub mod chromeleon;
 mod deflate;
 pub mod detect;
 pub mod error;
+pub mod export;
 mod html;
 pub mod masshunter;
 pub mod mnova;

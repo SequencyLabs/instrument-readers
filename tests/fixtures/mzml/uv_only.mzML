@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">
+<cvList count="2">
+<cv id="MS" fullName="Proteomics Standards Initiative Mass Spectrometry Ontology" URI="https://raw.githubusercontent.com/HUPO-PSI/psi-ms-CV/master/psi-ms.obo"/>
+<cv id="UO" fullName="Unit Ontology" URI="http://ontologies.berkeleybop.org/uo.obo"/>
+</cvList>
+<fileDescription>
+<fileContent>
+<cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram" value=""/>
+</fileContent>
+<sourceFileList count="1">
+<sourceFile id="source_1" name="source_1" location="file:///">
+<cvParam cvRef="MS" accession="MS:1000776" name="scan number only nativeID format" value=""/>
+</sourceFile>
+</sourceFileList>
+</fileDescription>
+<softwareList count="1">
+<software id="sequency_instruments" version="0.2.1">
+<cvParam cvRef="MS" accession="MS:1000799" name="custom unreleased software tool" value=""/>
+</software>
+</softwareList>
+<instrumentConfigurationList count="1">
+<instrumentConfiguration id="ic_1">
+<cvParam cvRef="MS" accession="MS:1000031" name="instrument model" value=""/>
+</instrumentConfiguration>
+</instrumentConfigurationList>
+<dataProcessingList count="1">
+<dataProcessing id="dp_1">
+<processingMethod order="1" softwareRef="sequency_instruments">
+<cvParam cvRef="MS" accession="MS:1000544" name="Conversion to mzML" value=""/>
+</processingMethod>
+</dataProcessing>
+</dataProcessingList>
+<run id="run_1" defaultInstrumentConfigurationRef="ic_1" defaultSourceFileRef="source_1">
+<spectrumList count="0" defaultDataProcessingRef="dp_1">
+</spectrumList>
+<chromatogramList count="1" defaultDataProcessingRef="dp_1">
+<chromatogram index="0" id="chromatogram=1" defaultArrayLength="3">
+<cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram" value=""/>
+<cvParam cvRef="MS" accession="MS:1004058" name="detection wavelength" value="210.5" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="24">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000595" name="time array" value="" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+<binary>eJxjYEAGF+wh9AN7AAxuAi8=</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="20">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000574" name="zlib compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>eJxjYEAGL+xhLAALXwEo</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</chromatogram>
+</chromatogramList>
+</run>
+</mzML>
