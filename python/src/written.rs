@@ -84,14 +84,14 @@ fn written_changed(py: Python<'_>, files: &Bound<'_, PyAny>) -> PyResult<Vec<Str
     py.detach(|| w::measure::changed(&shipped)).map_err(error)
 }
 /// Where each text field of a file sits that its reader locates and the cleaner keeps as written (`written::texts`),
-/// as byte offsets in `data`, the file in UTF-8.
+/// as `(start, end, escape_depth)` byte offsets in `data`, the file in UTF-8.
 #[pyfunction]
 fn written_texts(
     py: Python<'_>,
     format: &str,
     path: &str,
     data: &Bound<'_, PyAny>,
-) -> PyResult<Vec<(usize, usize)>> {
+) -> PyResult<Vec<(usize, usize, u8)>> {
     let data = buffer(py, data)?;
     py.detach(|| w::texts(format, path, data.as_slice()))
         .map_err(error)
@@ -436,7 +436,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("CLEAN_UNDECLARED", w::UNDECLARED),
         ("WRITTEN_DAMAGED", w::DAMAGED),
         ("WRITTEN_UNREADABLE", w::UNREADABLE),
-        ("WRITTEN_UNREAD_TAIL", w::UNREAD_TAIL),
         ("WRITTEN_UNMEASURED", w::measure::UNMEASURED),
         ("WRITTEN_MISTRANSLATED", w::measure::MISTRANSLATED),
         ("WRITTEN_NO_READER", w::NO_READER),

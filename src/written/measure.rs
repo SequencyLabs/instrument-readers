@@ -386,14 +386,24 @@ pub(super) fn masshunter_run(files: &Lookup<'_>, path: &str) -> Result<Measures,
     ))
 }
 
-/// Every primitive value of a MassHunter qualitative result, such as each point of a spectrum and each time, in
-/// order (`nrbf::walk`).
+/// Every numeric primitive and numeric array of a MassHunter qualitative result (`QualResult.bin`),
+/// together with its string count, parsed through `masshunter::parse_qual_result`.
 pub(super) fn masshunter_qual(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
-    let walked = super::nrbf::walk(data)?;
-    let mut m = Measures::new().put(&walked.strings.len());
-    for r in walked.primitives {
-        m.bytes(&data[r]);
+    let parsed = masshunter::parse_qual_result(data)?;
+    let string_count = parsed
+        .spans
+        .iter()
+        .filter(|s| matches!(s.kind, masshunter::FieldKind::String(..)))
+        .count();
+    let mut m = Measures::new().put(&string_count);
+    for s in parsed.spans {
+        if matches!(
+            s.kind,
+            masshunter::FieldKind::Number | masshunter::FieldKind::NumericArray
+        ) {
+            m.bytes(&data[s.start..s.end]);
+        }
     }
     Ok(m)
 }
@@ -586,7 +596,7 @@ fn untranslated(
             t.at.checked_add(t.was.len())
                 .ok_or(Error::Refused(MISTRANSLATED))?;
         if t.at < was_end
-            || !fields.iter().any(|&(a, b)| a <= t.at && end <= b)
+            || !fields.iter().any(|&(a, b, _)| a <= t.at && end <= b)
             || t.english.iter().any(|b| b"\r\n\t\0".contains(b))
         {
             return Err(Error::Refused(MISTRANSLATED));

@@ -171,12 +171,6 @@ fn is_all_masked_utf16_bytes(bytes: &[u8]) -> bool {
         && pairs.iter().any(|&[lo, _]| lo == b'X')
 }
 
-/// Whether `s` holds a character of the Unicode Han script. This crate is mirrored on its own, so it reads the
-/// script from Unicode rather than from sequency-chinese.
-fn contains_han(s: &str) -> bool {
-    crate::written::pattern!(regex::Regex, r"\p{Han}").is_match(s)
-}
-
 fn push_stream_spans(
     spans: &mut Vec<(usize, usize)>,
     extents: &[(usize, usize)],
@@ -1384,7 +1378,7 @@ pub fn parse_stg(data: &[u8]) -> Result<ParsedStg> {
 }
 
 fn should_mask_string(field: &StgStringField) -> bool {
-    if field.masked || contains_han(&field.text) {
+    if field.masked || super::types::contains_han(&field.text) {
         return true;
     }
     match field.role {

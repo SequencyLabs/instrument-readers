@@ -162,9 +162,9 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
                 ..Layout::default()
             }),
         format("masshunter", &["acqdata/sample_info.xml"], vec![
-            reads(pattern!(Regex, r"(^|/)acqdata/(contents|msts|acqmethod)\.xml$"), m::masshunter_run),
-            unread(pattern!(Regex, r"\.xml$")),
-            reads(pattern!(Regex, r"qualresult\.bin$"), m::masshunter_qual),
+            reads(pattern!(Regex, r"(^|/)acqdata/(contents|msts|acqmethod)\.xml$"), m::masshunter_run).byte_complete(),
+            unread(pattern!(Regex, r"\.xml$")).byte_complete(),
+            reads(pattern!(Regex, r"qualresult\.bin$"), m::masshunter_qual).byte_complete(),
             reads(pattern!(Regex, r"(^|/)\d+_\d+\.stg$"), m::masshunter_stg).byte_complete(),
             reads(pattern!(Regex, r"(^|/)[a-z]+\d*\.cd$"), m::masshunter_cd).byte_complete(),
         ])

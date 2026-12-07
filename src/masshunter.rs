@@ -14,13 +14,22 @@ use crate::xml::{elements, parse_xml, trimmed_text};
 
 mod binner;
 pub(crate) mod cd;
+mod qual_result;
+mod qual_tables;
 mod run;
 pub(crate) mod stg;
+pub mod types;
+mod xml_schema;
+mod xml_tables;
+mod xml_vocab;
 
 pub use binner::{MassHunterBinner, MassHunterTraces};
 pub use cd::{ParsedCd, parse_cd};
+pub use qual_result::parse_qual_result;
 pub use run::{MassHunterRun, MassHunterWorklistRow, read_run, read_worklist};
 pub use stg::{ParsedStg, parse_stg};
+pub use types::{ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole};
+pub use xml_schema::parse_xml_file;
 
 const MAX_SPECTRUM_BLOCKS: usize = 8;
 const MAX_RLE_POINTS: u32 = 0x00FF_FFFF;

@@ -708,7 +708,7 @@ fn uv_text_cleans_through_cleaner_and_routes_kept_chinese_headers_through_writte
     let sca_fields: Vec<&str> = written::texts("uv", "run.sca", sca_clean)
         .unwrap()
         .into_iter()
-        .map(|(a, b)| std::str::from_utf8(&sca_clean[a..b]).unwrap())
+        .map(|(a, b, _)| std::str::from_utf8(&sca_clean[a..b]).unwrap())
         .collect();
     assert_eq!(sca_fields, ["序 号", "点号", "数 值", "波 长", "峰谷类型"]);
 
@@ -719,7 +719,7 @@ fn uv_text_cleans_through_cleaner_and_routes_kept_chinese_headers_through_writte
     let xls_spans = written::texts("uv", "run.xls", xls_clean).unwrap();
     let xls_fields: Vec<&str> = xls_spans
         .iter()
-        .map(|&(a, b)| std::str::from_utf8(&xls_clean[a..b]).unwrap())
+        .map(|&(a, b, _)| std::str::from_utf8(&xls_clean[a..b]).unwrap())
         .collect();
     assert_eq!(
         xls_fields,
@@ -737,7 +737,7 @@ fn uv_text_cleans_through_cleaner_and_routes_kept_chinese_headers_through_writte
     let mut xls_translated_bytes = Vec::new();
     let mut xls_translated_meta = Vec::new();
     let mut prev = 0;
-    for (&(a, b), &(_, en)) in xls_spans.iter().zip(&eng_map) {
+    for (&(a, b, _), &(_, en)) in xls_spans.iter().zip(&eng_map) {
         xls_translated_bytes.extend_from_slice(&xls_clean[prev..a]);
         xls_translated_bytes.extend_from_slice(en.as_bytes());
         xls_translated_meta.push(Translated {

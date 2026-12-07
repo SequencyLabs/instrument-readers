@@ -7,7 +7,6 @@ pub use words::{ALONE, Pattern, RUN_MIN, RUN_MIN_UTF16, Words, runs};
 mod lcd;
 pub mod measure;
 pub mod mnova_document;
-pub mod nrbf;
 pub mod own_names;
 mod patterns;
 mod registry;
@@ -170,32 +169,34 @@ fn binary_paths(data: &[u8]) -> Vec<Value<'_>> {
     .collect()
 }
 
-/// A MassHunter qualitative result whose bytes run on past its last stream, which an earlier, longer save left and
-/// MassHunter never reads. No reader locates a field in them, so no field can be masked there, and the artifact is held.
-pub const UNREAD_TAIL: &str = "a file holds bytes after its last stream that no reader reads";
-
-/// What a person typed into a MassHunter qualitative result, by the member of the .NET object each string is the
-/// value of (`nrbf::walk`): the whole of a member that names a person, a processing history's `m_userName` in the lab's
-/// files, and each dataset path any other string holds. A file with bytes after its streams (`Nrbf::tail`) is refused
-/// (`UNREAD_TAIL`).
+/// What a person or the lab wrote into a MassHunter qualitative result (`QualResult.bin`), resolved
+/// byte-for-byte through the MS-NRBF object graph (`masshunter::parse_qual_result`). Any trailing
+/// stale bytes left after the last stream's `MessageEnd` are masked whole rather than held.
 fn qual_result(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
-    let personal = pattern!(Regex, r"(?i-u)^m_(user|operator|analyst|login)");
-    let walked = nrbf::walk(data)?;
-    if walked.tail.is_some() {
-        return Err(Error::Refused(UNREAD_TAIL));
-    }
-    let mut out = Vec::new();
-    for s in walked.strings {
-        if personal.is_match(s.member.as_bytes()) {
-            out.push(Value::placed(data, s.text.start, s.text.end, true));
-        } else {
-            out.extend(binary_paths(&data[s.text.clone()]).into_iter().map(|v| {
-                let at = s.text.start + v.at.unwrap_or(0);
-                Value::placed_encoded(data, at, at + v.value.len(), false, v.encoding)
-            }));
-        }
-    }
-    Ok(out)
+    let parsed = crate::masshunter::parse_qual_result(data)?;
+    Ok(parsed
+        .mask_spans
+        .into_iter()
+        .map(|m| Value::placed(data, m.start, m.end, m.personal))
+        .collect())
+}
+
+/// What a person or the lab wrote into a MassHunter XML file, typed byte-for-byte against the
+/// closed MassHunter XML schemas (`masshunter::parse_xml_file`).
+fn masshunter_xml(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
+    let parsed = crate::masshunter::parse_xml_file(data)?;
+    Ok(parsed
+        .mask_spans
+        .into_iter()
+        .map(|m| Value::placed(data, m.start, m.end, m.personal))
+        .collect())
+}
+
+/// Kept localized vendor text fields in a MassHunter XML file (both outer elements and escaped
+/// embedded XML such as `AcqMethod.xml`'s `RCDevicesXml`), returned as `(start, end, xml_depth)`
+/// UTF-8 byte spans for translation via `written::texts`.
+fn masshunter_xml_texts(data: &[u8]) -> Result<Vec<(usize, usize, u8)>, Error> {
+    Ok(crate::masshunter::parse_xml_file(data)?.text_spans)
 }
 
 fn andi(data: &[u8]) -> Vec<Value<'_>> {
@@ -449,13 +450,10 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
         "waters" => out = waters_written(&name, data)?,
         "masshunter" => {
             if name.ends_with(".xml") {
-                out = matches(pattern!(Regex, XML_PATH), data, &[1]);
-                out.extend(matches(pattern!(Regex, XML_PERSON), data, &[1]));
-            }
-            if name.ends_with("qualresult.bin") {
+                out = masshunter_xml(data)?;
+            } else if name.ends_with("qualresult.bin") {
                 out = qual_result(data)?;
-            }
-            if name.ends_with(".stg") {
+            } else if name.ends_with(".stg") {
                 let doc = crate::masshunter::parse_stg(data)?;
                 out = crate::masshunter::stg::select_fields_to_mask(data, &doc)
                     .into_iter()
@@ -463,34 +461,12 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
                         Value::placed_encoded(data, start, end, false, MaskEncoding::Utf16Le)
                     })
                     .collect();
-            }
-            if name.ends_with(".cd") {
+            } else if name.ends_with(".cd") {
                 let doc = crate::masshunter::parse_cd(data)?;
                 out = crate::masshunter::cd::select_fields_to_mask(&doc)
                     .into_iter()
                     .map(|(start, end)| Value::placed(data, start, end, false))
                     .collect();
-            }
-            if name.ends_with("sample_info.xml") {
-                let personal = personal_re();
-                let mut previous = 0;
-                let mut field = None;
-                for m in pattern!(Regex, MASSHUNTER).captures_iter(data) {
-                    let at = m.get(0).map_or(0, |s| s.start());
-                    if let Some(i) = memchr::memmem::rfind(&data[previous..at], b"<Name>") {
-                        field = Some(previous + i);
-                    }
-                    let personal = field.is_some_and(|i| personal.is_match(&data[i..at]));
-                    out.push(Value {
-                        before: b"<Value>",
-                        value: m.get(2).map_or(&[], |s| s.as_bytes()),
-                        after: b"</Value>",
-                        personal,
-                        at: None,
-                        encoding: MaskEncoding::Bytes,
-                    });
-                    previous = at;
-                }
             }
         }
         "chromeleon" if name.ends_with("header.xml") => {
@@ -528,18 +504,27 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
 }
 
 /// Where each text field of a file sits that the cleaner keeps as the lab's software wrote it, such as a column's
-/// header or a module's name, as byte offsets in `data`, the file as the cleaner writes it: in UTF-8, decoded from the
-/// encoding its format declares (`as_utf8`). Chinese in one is translated (sequency_engine.masking), and Chinese
-/// anywhere else holds the artifact. A format whose reader locates no such field gives none.
-pub fn texts(format: &str, path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
+/// header or a module's name, as `(start, end, escape_depth)` byte offsets in `data`, the file as the cleaner writes
+/// it: in UTF-8, decoded from the encoding its format declares (`as_utf8`). `escape_depth` is `0` for plain text
+/// (such as UV `.sca`), `1` for outer XML text/attributes, and `2` for embedded escaped XML (such as MassHunter
+/// `RCDevicesXml`). Chinese in one is translated (sequency_engine.masking), and Chinese anywhere else holds the
+/// artifact. A format whose reader locates no such field gives none.
+pub fn texts(format: &str, path: &str, data: &[u8]) -> Result<Vec<(usize, usize, u8)>, Error> {
     let name = path.to_lowercase();
     match format {
         "uv" if name.ends_with(".sca") => {
-            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Sca, data)?)
+            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Sca, data)?
+                .into_iter()
+                .map(|(a, b)| (a, b, 0))
+                .collect())
         }
         "uv" if name.ends_with(".xls") => {
-            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Xls, data)?)
+            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Xls, data)?
+                .into_iter()
+                .map(|(a, b)| (a, b, 0))
+                .collect())
         }
+        "masshunter" if name.ends_with(".xml") => masshunter_xml_texts(data),
         "openlab"
             if !name.ends_with(".chk")
                 && !name.ends_with(".ch")
@@ -550,11 +535,12 @@ pub fn texts(format: &str, path: &str, data: &[u8]) -> Result<Vec<(usize, usize)
                 && openlab_xml(data) =>
         {
             let fields = openlab::kept_fields(&name, data)?;
-            Ok(if name.ends_with(".rdl") {
+            let spans = if name.ends_with(".rdl") {
                 openlab::report::texts(data, fields)
             } else {
                 fields
-            })
+            };
+            Ok(spans.into_iter().map(|(a, b)| (a, b, 1)).collect())
         }
         _ => Ok(Vec::new()),
     }

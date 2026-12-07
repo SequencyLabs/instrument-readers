@@ -16,10 +16,10 @@ fn lab() -> Vec<u8> {
     encoding_rs::GBK.encode(SCA).0.into_owned()
 }
 
-fn fields<'a>(data: &'a [u8], spans: &[(usize, usize)]) -> Vec<&'a str> {
+fn fields<'a>(data: &'a [u8], spans: &[(usize, usize, u8)]) -> Vec<&'a str> {
     spans
         .iter()
-        .map(|&(a, b)| std::str::from_utf8(&data[a..b]).unwrap())
+        .map(|&(a, b, _)| std::str::from_utf8(&data[a..b]).unwrap())
         .collect()
 }
 

@@ -873,11 +873,11 @@ proptest! {
         let mut stream = vec![0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 0, 0, 0, 0];
         stream.extend(&data);
         for d in [&data, &stream] {
-            if let Ok(found) = written::nrbf::walk(d) {
-                for s in &found.strings {
-                    prop_assert!(s.text.end <= d.len());
-                }
-                prop_assert!(found.tail.as_ref().is_none_or(|t| t.end <= d.len()));
+            if let Ok(parsed) = masshunter::parse_qual_result(d) {
+                prop_assert_eq!(parsed.len, d.len());
+                prop_assert!(parsed.spans.iter().all(|s| s.start <= s.end && s.end <= d.len()));
+                prop_assert!(parsed.mask_spans.iter().all(|s| s.start <= s.end && s.end <= d.len()));
+                prop_assert!(parsed.text_spans.iter().all(|&(a, b, _)| a <= b && b <= d.len()));
             }
         }
         if let Ok(found) = written::spe::read(&data) {
@@ -1208,7 +1208,9 @@ proptest! {
             (
                 "masshunter",
                 "AcqData/sample_info.xml",
-                format!("<Field><Name>Operator Name</Name><Value>{owner}</Value></Field>")
+                format!(
+                    "<SampleInfo><Field><Name>OperatorName</Name><Value>{owner}</Value></Field></SampleInfo>"
+                )
                     .into_bytes(),
                 owner.as_bytes().to_vec(),
             ),

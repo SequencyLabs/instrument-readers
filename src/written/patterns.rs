@@ -29,10 +29,6 @@ pub(super) const AUDIT_ENTRY: &str =
 /// a `#` line that opens a table.
 pub(super) const STAMP: &str = r#"(?m-u)^((?:\$\$|#) \d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)? [+-]\d{4}[ \t]+)(\S[^\r\n]*?)[ \t]*\r?$"#;
 pub(super) const TOPSPIN_FIELD: &str = r#"(?m-u)((?:^|[ \t,])(?:NAME|USER|DU)[ \t]*=[ \t]*)([^,\t\r\n]*?)([ \t]*(?:[,\t]|\r?$))|^((?:NAME|USER|DU)[ \t]+)(\S[^\r\n]*?)([ \t]*\r?$)"#;
-pub(super) const MASSHUNTER: &str = r#"(?-u)(<Value>)([^<]*)(</Value>)"#;
-/// An element that names who made, changed or ran something, such as MassHunter's `<ConfiguredBy>`.
-pub(super) const XML_PERSON: &str = r#"(?-u)(<[A-Za-z]*(?:By|User|UserName|Operator|Owner|Creator|Login|Analyst|Submitter|Signer)>)([^<]*)(</)"#;
-pub(super) const XML_PATH: &str = r#"(?-u)(>|=")([A-Za-z]:\\[^<"\r\n]*)(<|")"#;
 pub(super) const CHROMELEON: &str = r#"(?-u)((?:Name|Url|Filename|<UserName value)=")([^"]*)(")"#;
 /// A `header.xml`'s values: those of a `.cmd` but its Filename and RawDataFilename, which name the
 /// export's files, and which the cleaner writes as the names a release gives them before it masks

@@ -161,12 +161,6 @@ fn is_all_masked(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b == b'X')
 }
 
-/// Whether `s` holds a character of the Unicode Han script. This crate is mirrored on its own, so it reads the
-/// script from Unicode rather than from sequency-chinese.
-fn contains_han(s: &str) -> bool {
-    crate::written::pattern!(regex::Regex, r"\p{Han}").is_match(s)
-}
-
 fn is_known_signal_id(s: &str) -> bool {
     if is_all_masked(s) {
         return true;
@@ -440,7 +434,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
 #[must_use]
 pub(crate) fn select_fields_to_mask(doc: &ParsedCd) -> Vec<(usize, usize)> {
     doc.strings()
-        .filter(|s| contains_han(&s.text) || s.masked)
+        .filter(|s| super::types::contains_han(&s.text) || s.masked)
         .map(|s| (s.start, s.end))
         .collect()
 }

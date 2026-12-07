@@ -522,8 +522,8 @@ fn registry_classifies_masshunter_binary_files_and_marks_cd_and_stg_byte_complet
     assert_eq!(fmt.kind("r.d/acqdata/mspeak.bin"), Some(SIGNAL));
     assert!(fmt.byte_complete("r.d/acqdata/test.m/191_1.stg"));
     assert!(fmt.byte_complete("r.d/acqdata/vwd1.cd"));
-    assert!(!fmt.byte_complete("r.d/acqdata/sample_info.xml"));
-    assert!(!fmt.byte_complete("r.d/results/qual/qualresult.bin"));
+    assert!(fmt.byte_complete("r.d/acqdata/sample_info.xml"));
+    assert!(fmt.byte_complete("r.d/results/qual/qualresult.bin"));
 }
 
 #[test]
@@ -747,9 +747,9 @@ fn cleaner_masks_stg_and_cd_without_name_scan_and_passes_measure_changed() {
     let xml_with_name = b"<SampleInfo><Extra>TOFMassCalibration</Extra></SampleInfo>";
     let Err(err) = cleaner.files(&[("r.d/AcqData/sample_info.xml", xml_with_name.as_slice())])
     else {
-        panic!("expected UNLOCATED error for XML");
+        panic!("expected UNREADABLE error for unknown XML element");
     };
-    assert!(matches!(err, written::Error::Refused(written::UNLOCATED)));
+    assert!(matches!(err, written::Error::Refused(written::UNREADABLE)));
 }
 
 /// Verifies that `Cleaner` fails closed on every OLE2 smuggling probe in `*.stg` files.
