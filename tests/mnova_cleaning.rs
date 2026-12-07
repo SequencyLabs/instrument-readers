@@ -179,3 +179,34 @@ fn a_mestrenova_6_row_reads_its_label_key_and_formula() {
         ]
     );
 }
+
+/// Every path a document holds is masked whole, wherever its record sits, whatever its path names.
+#[test]
+fn every_path_a_document_holds_is_masked() {
+    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_be_bytes).collect() };
+    let head = [&b"Mestrelab Research S.L."[..], &[0; 64]].concat();
+    let records = [
+        (
+            qt("C:/Users/\u{6837}\u{54c1}/T.mnova"),
+            "C:/Users/\u{6837}\u{54c1}/T.mnova",
+        ),
+        (
+            qt("D:/nmr_data/zhangsan/T.mnova"),
+            "D:/nmr_data/zhangsan/T.mnova",
+        ),
+    ];
+    for (record, text) in records {
+        let doc = [&head[..], &record].concat();
+        let needle = wide(text);
+        let at = doc.windows(needle.len()).position(|w| w == needle).unwrap();
+        let values = written::read("mnova", "d.mnova", &doc).unwrap();
+        assert!(
+            values
+                .iter()
+                .any(|v| v.at == Some(at) && v.value.len() == needle.len()),
+            "{text}"
+        );
+    }
+    let kept = [&head[..], &row("Solvent", "DMSO", "$SOLVENT", "", 1001, 14)].concat();
+    assert!(written::read("mnova", "d.mnova", &kept).unwrap().is_empty());
+}

@@ -8,19 +8,23 @@ pub const TOO_TIGHT: &str = "a masked file no longer fits its stream in a MestRe
 pub fn is_mnova(path: &str, data: &[u8]) -> bool {
     data.starts_with(b"Mestrelab Research S.L.") && path.to_lowercase().ends_with(".mnova")
 }
-pub fn kept(path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
+/// The compressed streams of a MestReNova document, each from its qCompress frame: the scan for names reads the file
+/// each holds (`unpack`) in its stead.
+pub fn compressed(path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
     if !is_mnova(path, data) {
         return Ok(vec![]);
     }
-    let mut kept = mnova::parse_measurements(data);
-    for e in mnova::parse_embedded(data)? {
-        let frame = e
-            .start
-            .checked_sub(8)
-            .ok_or_else(|| Error::Invalid(format!("no qCompress frame before byte {}", e.start)))?;
-        kept.push((frame, e.end));
-    }
-    Ok(kept)
+    mnova::parse_embedded(data)?
+        .into_iter()
+        .map(|e| {
+            e.start
+                .checked_sub(8)
+                .map(|frame| (frame, e.end))
+                .ok_or_else(|| {
+                    Error::Invalid(format!("no qCompress frame before byte {}", e.start))
+                })
+        })
+        .collect()
 }
 pub type Files<'a> = Vec<(&'a str, &'a [u8])>;
 pub type Packed<'a> = Vec<(&'a str, Cow<'a, [u8]>)>;

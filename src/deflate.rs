@@ -18,9 +18,20 @@ const FINAL_BLOCKS: [&[u8]; 5] = [
 ];
 
 /// `text` as a zlib stream of exactly `size` bytes: as zlib-rs compresses it when one level gives that size, else
-/// compressed as tightly as it can and padded with empty deflate blocks before the end, which takes 7 bytes or more.
-/// `None` when it does not fit.
+/// compressed as tightly as it can and padded with empty deflate blocks before the end, which takes 7 bytes or more,
+/// else a zlib header and adler32 around raw deflate of the size between them (`raw`), which pads before the data, to
+/// the bit. `None` when it does not fit.
 pub(crate) fn zlib(text: &[u8], size: usize) -> Option<Vec<u8>> {
+    sync_padded(text, size).or_else(|| {
+        let body = raw(text, size.checked_sub(ZLIB_HEADER.len() + 4)?)?;
+        Some([&ZLIB_HEADER[..], &body, &adler32(1, text).to_be_bytes()].concat())
+    })
+}
+
+/// The zlib header of a stream compressed at the best level with a 32 KiB window, which every inflater reads.
+const ZLIB_HEADER: [u8; 2] = [0x78, 0xda];
+
+fn sync_padded(text: &[u8], size: usize) -> Option<Vec<u8>> {
     if let Some(exact) = (1..=9)
         .rev()
         .filter_map(|level| compressed(DeflateConfig::new(level), &[(text, DeflateFlush::Finish)]))
@@ -124,13 +135,13 @@ mod tests {
     }
 
     /// As zlib-rs compresses it when a level gives that size, 41 to 44 bytes here, else padded with empty deflate
-    /// blocks, which takes 7 bytes or more, from 48. A size between fits neither.
+    /// blocks, which takes 7 bytes or more, from 48, and 45 to 47 by padding before the data.
     #[test]
     fn an_embedded_file_deflates_into_exactly_its_stream() {
         let text = b"##OWNER= XXXXXXXX\n##$NUC1= <1H>\n".repeat(20);
         for size in 30..60 {
             let stream = zlib(&text, size);
-            if size < 41 || (45..48).contains(&size) {
+            if size < 41 {
                 assert!(stream.is_none(), "{size}");
             } else {
                 let stream = stream.unwrap();

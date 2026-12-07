@@ -619,10 +619,7 @@ fn decode_1r_samples(data: &[u8], byte_order: ByteOrder, data_type: PdataType) -
 
 fn parse_comment_stamp(comment: &str) -> Option<String> {
     let trimmed = comment.trim_start();
-    if trimmed.len() < 19 {
-        return None;
-    }
-    let dt = &trimmed[..19];
+    let dt = trimmed.get(..19)?;
     let bytes = dt.as_bytes();
     let valid_dt = bytes[4] == b'-'
         && bytes[7] == b'-'

@@ -240,6 +240,39 @@ pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     })
 }
 
+/// The size of one scan record of `MSScan.bin`, as `MSScan.xsd` lays it out.
+pub fn scan_record_size(msscan_xsd: &[u8]) -> Result<usize> {
+    Ok(resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?.full_rec)
+}
+
+/// Where each profile scan `MSScan.bin` lists sits in `MSProfile.bin`, of every MS level, by its offset and byte count:
+/// the scan index, read with `MSScan.xsd` and, when there is one, `MSTS.xml`, with no calibration.
+pub fn profile_spans(
+    msscan_bin: &[u8],
+    msscan_xsd: &[u8],
+    msts_xml: Option<&[u8]>,
+) -> Result<Vec<(usize, usize)>> {
+    let layout = resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?;
+    let mut spans = Vec::new();
+    for rec_pos in scan_record_offsets(msscan_bin, &layout, msts_xml.and_then(count_scans_msts))? {
+        let field = |slot: &FieldSlot| slot.ty.read_i64(msscan_bin, rec_pos + slot.offset);
+        if field(&layout.spectrum_format_id)? != PROFILE_FORMAT_ID {
+            continue;
+        }
+        let offset = usize::try_from(field(&layout.spectrum_offset)?)
+            .map_err(|_| invalid("invalid SpectrumOffset"))?;
+        let length = usize::try_from(field(&layout.byte_count)?)
+            .map_err(|_| invalid("invalid ByteCount"))?;
+        spans.push((
+            offset,
+            offset
+                .checked_add(length)
+                .ok_or_else(|| invalid("profile scan offset overflow"))?,
+        ));
+    }
+    Ok(spans)
+}
+
 /// Parses `MSScan.bin` (with `MSScan.xsd`, optional `MSTS.xml`, `MSMassCal.bin`, and
 /// `DefaultMassCal.xml`) into ordered MS1 profile scans with per-scan calibration.
 pub fn parse_profile_scans(
@@ -348,6 +381,67 @@ pub fn parse_profile_scans(
     }
 
     Ok(scans)
+}
+
+/// The bytes before `MSProfile.bin`'s first scan.
+pub const PROFILE_HEADER: usize = 68;
+
+/// Where each scan of `MSProfile.bin` sits, walking the file from its header (`PROFILE_HEADER`): each scan is its
+/// flight-time axis, its point count, then a run-length stream, which ends where the next scan starts, at the same
+/// flight-time step and run-length marker, or where the file does. A stream leaves its last zeros out, so it can end
+/// before it has given every point. Where the first scan starts that is not run-length encoded, or whose stream is
+/// malformed, when one is.
+pub fn profile_blocks(data: &[u8]) -> std::result::Result<Vec<(usize, usize)>, usize> {
+    let mut at = PROFILE_HEADER;
+    let mut out = Vec::new();
+    while at < data.len() {
+        let end = profile_block_end(data, at).ok_or(at)?;
+        out.push((at, end));
+        at = end;
+    }
+    Ok(out)
+}
+
+/// Whether a scan of flight-time step `step` and point count `points` starts at `at`.
+fn starts_scan(data: &[u8], at: usize, step: &[u8], points: u32) -> bool {
+    data.get(at + 8..at + 16) == Some(step)
+        && read_u32_le(data, at + 16) == Some(points | (RUN_LENGTH_MARKER << 24))
+}
+
+/// Where the run-length-encoded scan that starts at `start` ends, as `decode_profile_spectrum` reads it.
+fn profile_block_end(data: &[u8], start: usize) -> Option<usize> {
+    let step = data.get(start.checked_add(8)?..start + 16)?;
+    let word = read_u32_le(data, start + 16)?;
+    if word >> 24 != RUN_LENGTH_MARKER {
+        return None;
+    }
+    let points = (word & MAX_RLE_POINTS) as usize;
+    let mut index = usize::try_from(-i64::from(read_i32_le(data, start + 20)?)).ok()?;
+    let (mut offset, mut width) = (start + 24, 4u8);
+    while offset < data.len() && !starts_scan(data, offset, step, word & MAX_RLE_POINTS) {
+        let value = match width {
+            1 => i64::from(*data.get(offset)? as i8),
+            2 => i64::from(read_i16_le(data, offset)?),
+            _ => i64::from(read_i32_le(data, offset)?),
+        };
+        offset += usize::from(width);
+        if value >= 0 {
+            if index >= points {
+                return None;
+            }
+            index += 1;
+        } else {
+            let run = value.unsigned_abs();
+            width = match run % 4 {
+                1 => 1,
+                2 => 2,
+                3 => 4,
+                _ => return None,
+            };
+            index = index.checked_add(usize::try_from(run / 4).ok()?)?;
+        }
+    }
+    (offset <= data.len()).then_some(offset)
 }
 
 /// Decompresses a single run-length-encoded `MSProfile.bin` segment and calibrates its nonzero

@@ -45,6 +45,8 @@ pub struct MnovaRow {
     pub key: Option<String>,
     pub formula: Option<String>,
     pub value: (usize, usize),
+    /// Where the row's other strings sit: its source, its key or formula, and its label.
+    pub strings: Vec<(usize, usize)>,
 }
 
 /// One 1D NMR axis record in a MestReNova document.
@@ -210,6 +212,7 @@ pub fn parse_rows(content: &[u8]) -> Result<Vec<MnovaRow>> {
                 key: key.map(|(a, b)| decode_utf16be(&content[a..b])),
                 formula: formula.map(|(a, b)| decode_utf16be(&content[a..b])),
                 value,
+                strings: vec![source, key.or(formula).unwrap_or(source), label],
             });
             i = label.1;
         } else {
@@ -537,7 +540,8 @@ fn parse_nucleus_utf16be(bytes: &[u8]) -> Option<String> {
     valid_symbol.then_some(s)
 }
 
-fn decode_utf16be(bytes: &[u8]) -> String {
+/// UTF-16 big-endian, as a parameter row writes each string, each unpaired surrogate as U+FFFD.
+pub fn decode_utf16be(bytes: &[u8]) -> String {
     let (cow, _) = encoding_rs::UTF_16BE.decode_without_bom_handling(bytes);
     cow.into_owned()
 }

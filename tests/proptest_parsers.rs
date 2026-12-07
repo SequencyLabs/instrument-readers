@@ -821,8 +821,7 @@ proptest! {
                     }
                 }
             }
-            let _ = written::kept(path, &data);
-            let _ = written::names_pass(path, &data);
+            let _ = written::compressed(path, &data);
             let _ = written::encodings(path, &data);
             let _ = written::place(path);
         }
@@ -830,6 +829,44 @@ proptest! {
         let _ = written::format_of(&[("doc.mnova", Some(&data)), ("run.dx", Some(&data))]);
         let _ = written::unpack(&[("doc.mnova", &data), ("run.dx", &data)]);
         let _ = written::pack(&[("doc.mnova", &data), ("run.dx", &data), ("seq.mfx", &data)]);
+        let mut stream = vec![0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 0, 0, 0, 0];
+        stream.extend(&data);
+        for d in [&data, &stream] {
+            if let Ok(found) = written::nrbf::walk(d) {
+                for s in &found.strings {
+                    prop_assert!(s.text.end <= d.len());
+                }
+                prop_assert!(found.tail.as_ref().is_none_or(|t| t.end <= d.len()));
+            }
+        }
+        if let Ok(found) = written::spe::read(&data) {
+            prop_assert!(found.operators.iter().chain(&found.samples).all(|r| r.end <= data.len()));
+            prop_assert!(written::spe::measured(&data).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_uv_spe_measure_ignores_only_its_operators_and_sample_names(
+        records in prop::collection::vec(prop::collection::vec(any::<u8>(), 525), 0..4),
+        header in prop::collection::vec(any::<u8>(), 1050),
+        flip in any::<prop::sample::Index>(),
+    ) {
+        let data = [header, records.concat()].concat();
+        let Ok(found) = written::spe::read(&data) else { return Ok(()); };
+        let typed: Vec<_> = found.operators.iter().chain(&found.samples).cloned().collect();
+        let mut masked = data.clone();
+        for r in &typed {
+            masked[r.clone()].fill(b'X');
+        }
+        prop_assert_eq!(written::spe::measured(&masked).unwrap(), written::spe::measured(&data).unwrap());
+        let i = flip.index(data.len());
+        if !typed.iter().any(|r| r.contains(&i)) {
+            let mut moved = data.clone();
+            moved[i] ^= 1;
+            if let Ok(m) = written::spe::measured(&moved) {
+                prop_assert_ne!(m, written::spe::measured(&data).unwrap());
+            }
+        }
     }
 
     #[test]
@@ -901,7 +938,7 @@ proptest! {
         let _ = mnova::parse_spectra(&mutated_mnova);
         let _ = mnova::document(&mutated_mnova);
         let _ = written::read("mnova", "doc.mnova", &mutated_mnova);
-        let _ = written::kept("doc.mnova", &mutated_mnova);
+        let _ = written::compressed("doc.mnova", &mutated_mnova);
         let _ = written::unpack(&[("doc.mnova", &mutated_mnova)]);
         let _ = written::pack(&[("doc.mnova", &mutated_mnova)]);
 

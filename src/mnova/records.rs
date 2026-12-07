@@ -13,6 +13,8 @@ use crate::written::pattern;
 
 const HISTORY: &[u8] = b"\0\0\0\x0aMestReNova";
 const SETTING: &[u8] = b"\0\0\0\x1c\0\0\0\x0c\0\0\0\0\0\0\0\0\xff\xff\xff\xff\0\0\0\x06";
+const SHIFT: &[u8] = b"\x01\x08\0\0\0\x01\x02\x08\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04";
+const SETTING_BYTES: &[u8] = b"\0\0\0\x0c\0\0\0\0\0\0\0\0\xff\xff\xff\xff\0\0\0\x0c";
 const FILENAME: &[u8] = b"\0\0\0\x10\0F\0i\0l\0e\0n\0a\0m\0e\0\0\0\x0a";
 const RICH_WIDE: &[u8] = b"\0<\0!\0D\0O\0C\0T\0Y\0P\0E";
 const RICH_NARROW: &[u8] = b"<!DOCTYPE";
@@ -20,7 +22,7 @@ const FIRST_DAY: u32 = 2_415_021;
 const LAST_DAY: u32 = 2_488_070;
 const TIME_SPECS: [u8; 5] = [0, 1, 2, 3, 0xFF];
 const LEAST: f64 = 1e-12;
-const MOST: f64 = 1e12;
+const MOST: f64 = 1e15;
 const LONGEST_PATH: usize = 2048;
 
 /// Where a string sits that a record holds, what the record calls it, its text, and for a table's cell the text of
@@ -50,6 +52,8 @@ pub struct MnovaDocument {
 /// - each history record's header: MestReNova's name, its build and version, the computer's system and name
 ///   (`host`), then per record its length and name, a UUID, the login that made it, and the time as a Julian day,
 ///   milliseconds and a time spec. MestReNova 6 writes the header once, at the document's start
+/// - a double after a header of 25 bytes the reader knows no more of (`SHIFT`), a chemical shift in ppm on every
+///   document seen, such as 76.9
 /// - a property's key and a QVariant double, and a processing setting's double, whose bytes can read as 8-bit text
 /// - a `Filename` property, as a string key and a QVariant string
 /// - a path string, and the rich text of a note or a table, whose text between tags MestReNova shows: UTF-16, or
@@ -81,13 +85,20 @@ pub fn document(content: &[u8]) -> Result<MnovaDocument> {
         .into_iter()
         .chain(memmem::find_iter(content, SETTING).map(|at| at + SETTING.len()))
         .collect();
+    for at in memmem::find_iter(content, SHIFT) {
+        let value = at + SHIFT.len();
+        if read_f64_be(content, value).is_some_and(number) {
+            placed.push((at, value + 8));
+        }
+    }
     for at in doubles {
         let value =
             read_f64_be(content, at).ok_or_else(|| invalid(format!("no double at byte {at}")))?;
-        if value == 0.0 || (LEAST < value.abs() && value.abs() < MOST) {
+        if number(value) {
             placed.push((at - 4, at + 8));
         }
     }
+    placed.extend(numbers(content));
     for at in memmem::find_iter(content, FILENAME) {
         let value = qt_string(content, at + FILENAME.len(), true)?;
         fields.push(field(
@@ -268,8 +279,14 @@ fn history(content: &[u8]) -> Result<Vec<HistoryRecord>> {
     Ok(found)
 }
 
-/// Where each property's QVariant double starts: its key, a length and as many bytes of 8-bit letters each after a
-/// zero, then the QVariant type 6. Like a regular expression's matches, one does not start inside another.
+/// Whether `value` is a double MestReNova writes: zero, or of a size from `LEAST` to `MOST`. Read as such a double,
+/// UTF-16 Han is far larger, so a string after a header that ends like a length, as `SHIFT`'s does, is not placed.
+fn number(value: f64) -> bool {
+    value == 0.0 || (LEAST < value.abs() && value.abs() < MOST)
+}
+
+/// Where each property's QVariant double starts: its key, a length and as many bytes of 8-bit letters or digits
+/// each after a zero, such as `Maximum`, `f1` or `1`, then the QVariant type 6. Like a regular expression's matches, one does not start inside another.
 fn doubles(content: &[u8]) -> Vec<usize> {
     let mut found = Vec::new();
     let mut consumed = 0;
@@ -277,7 +294,7 @@ fn doubles(content: &[u8]) -> Vec<usize> {
         let mut key = end;
         while key >= consumed + 6 && end - key < 128 {
             let [zero, letter] = [content[key - 2], content[key - 1]];
-            if zero != 0 || !(letter.is_ascii_alphabetic() || letter == b' ') {
+            if zero != 0 || !(letter.is_ascii_alphanumeric() || letter == b' ') {
                 break;
             }
             key -= 2;
@@ -289,6 +306,43 @@ fn doubles(content: &[u8]) -> Vec<usize> {
                 consumed = end + 4;
                 break;
             }
+        }
+    }
+    found
+}
+
+/// Where each record that holds a number as 8-bit text sits: a processing setting whose QVariant is a byte array
+/// (type 12) rather than a double, and a property of a key of 8-bit letters and digits, both after their lengths,
+/// whose length is the record's own after its first four bytes. Read as UTF-16, two digits are a character of Han
+/// Extension A, so such a record is placed rather than left to read as Chinese.
+fn numbers(content: &[u8]) -> Vec<(usize, usize)> {
+    let value = |at: usize| {
+        let size = read_u32_be(content, at)? as usize;
+        let text = content.get(at + 4..(at + 4).checked_add(size)?)?;
+        (text.iter().any(u8::is_ascii_digit)
+            && text.iter().all(|b| b"0123456789+-.,eE[] ".contains(b)))
+        .then_some(at + 4 + size)
+    };
+    let mut found: Vec<(usize, usize)> = memmem::find_iter(content, SETTING_BYTES)
+        .filter_map(|at| value(at + SETTING_BYTES.len()).map(|end| (at, end)))
+        .collect();
+    for at in memchr::memchr_iter(0, content) {
+        let (Some(total), Some(key)) = (read_u32_be(content, at), read_u32_be(content, at + 4))
+        else {
+            continue;
+        };
+        let key = key as usize;
+        if !(1..=64).contains(&key)
+            || !content
+                .get(at + 8..at + 8 + key)
+                .is_some_and(|k| k.iter().all(u8::is_ascii_alphanumeric))
+        {
+            continue;
+        }
+        if let Some(end) = value(at + 8 + key)
+            && end == at + 4 + total as usize
+        {
+            found.push((at, end));
         }
     }
     found
@@ -405,6 +459,66 @@ fn utf_16(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every Han character is text, Extension A's among them, since text is the only Chinese check a document's
+    /// strings get: a number read as UTF-16 that looks like Han holds its document rather than let Han through.
+    #[test]
+    fn every_han_character_is_text() {
+        for typed in ["\u{6837}\u{54c1}\u{3683}", "\u{738b}\u{4dae}"] {
+            let units: Vec<u8> = typed.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            assert_eq!(utf_16_text(&units).as_deref(), Some(typed));
+        }
+    }
+
+    /// Numbers MestReNova writes as 8-bit text, after a key or as a byte-array setting, and doubles after a key of
+    /// letters and digits or after the 25-byte header of a shift, sit inside records, so none reads as UTF-16 Han,
+    /// while a property of the same shape whose value is words is still unplaced. A key that is a word, such as
+    /// `Maximum`, is left to the vocabulary of keys (`mnova_document`).
+    #[test]
+    fn numbers_in_8_bit_text_and_doubles_are_placed_rather_than_read_as_han() {
+        let property = |key: &[u8], value: &[u8]| {
+            [
+                &((8 + key.len() + value.len()) as u32).to_be_bytes()[..],
+                &qt_bytes(key),
+                &qt_bytes(value),
+            ]
+            .concat()
+        };
+        let double = |key: &str, value: f64| {
+            [qt(key), vec![0, 0, 0, 6], value.to_be_bytes().to_vec()].concat()
+        };
+        let records = [
+            property(b"x", b"5241"),
+            property(b"Scale", b"[-40599, 446739]"),
+            [SETTING_BYTES, &qt_bytes(b"[-509.997, 5557.4]")].concat(),
+            double("f1", 76.9),
+            double("Maximum", 5.8e12),
+            [SHIFT, &76.9f64.to_be_bytes()].concat(),
+        ];
+        for record in records {
+            let doc = [&[0xAA; 8][..], &record, &[0xAA; 8]].concat();
+            let d = document(&doc).unwrap();
+            let found = unplaced(&doc, &d.placed);
+            assert!(
+                found.iter().all(|(_, _, text)| text == "Maximum"),
+                "{found:?}"
+            );
+        }
+        let name: Vec<u8> = "\u{738b}\u{4f1f}"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let after_shift = [&[0xAA; 8][..], SHIFT, &name, &[0; 4], &[0xAA; 8]].concat();
+        let d = document(&after_shift).unwrap();
+        assert_eq!(unplaced(&after_shift, &d.placed).len(), 1);
+        let words = [&[0xAA; 8][..], &property(b"Note", b"zhangsan typed this")].concat();
+        let d = document(&words).unwrap();
+        assert!(
+            unplaced(&words, &d.placed)
+                .iter()
+                .any(|(_, _, text)| text == "zhangsan typed this")
+        );
+    }
 
     fn qt(text: &str) -> Vec<u8> {
         let units: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();

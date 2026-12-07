@@ -3,17 +3,24 @@ mod archive;
 mod clean;
 mod words;
 pub use clean::*;
-pub use words::{Pattern, Words};
+pub use words::{ALONE, Pattern, RUN_MIN, RUN_MIN_UTF16, Words, runs};
 mod lcd;
+pub mod measure;
 pub mod mnova_document;
+pub mod nrbf;
+pub mod own_names;
 mod patterns;
 mod registry;
+pub mod signal;
+pub mod spe;
+mod text;
 
 use crate::{ole, openlab, thermo};
 pub use archive::*;
 use patterns::*;
 use regex::bytes::Regex;
 pub use registry::*;
+pub use text::*;
 
 /// The regex `$pat` compiles to, compiled once. Every pattern is a constant, so one that does not compile is a bug
 /// any test that reaches it finds.
@@ -65,6 +72,23 @@ impl<'a> Value<'a> {
             ..Self::default()
         }
     }
+
+    /// Where the value starts in `data`, the file it was read from: at its offset, or at each place its bytes and
+    /// those around it occur, as the cleaner masks it and as a clean copy is checked (`measure::spans`).
+    pub(super) fn starts(&self, data: &[u8]) -> Vec<usize> {
+        if let Some(at) = self.at {
+            return vec![at];
+        }
+        let needle = [self.before, self.value, self.after].concat();
+        let finder = memchr::memmem::Finder::new(&needle);
+        let mut out = Vec::new();
+        let mut pos = 0;
+        while let Some(at) = finder.find(&data[pos..]) {
+            out.push(pos + at + self.before.len());
+            pos += at + 1;
+        }
+        out
+    }
 }
 
 fn matches<'a>(re: &Regex, data: &'a [u8], groups: &[usize]) -> Vec<Value<'a>> {
@@ -97,6 +121,34 @@ fn binary_paths(data: &[u8]) -> Vec<Value<'_>> {
     .collect()
 }
 
+/// A MassHunter qualitative result whose bytes run on past its last stream, which an earlier, longer save left and
+/// MassHunter never reads. No reader locates a field in them, so no field can be masked there, and the artifact is held.
+pub const UNREAD_TAIL: &str = "a file holds bytes after its last stream that no reader reads";
+
+/// What a person typed into a MassHunter qualitative result, by the member of the .NET object each string is the
+/// value of (`nrbf::walk`): the whole of a member that names a person, a processing history's `m_userName` in the lab's
+/// files, and each dataset path any other string holds. A file with bytes after its streams (`Nrbf::tail`) is refused
+/// (`UNREAD_TAIL`).
+fn qual_result(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
+    let personal = pattern!(Regex, r"(?i-u)^m_(user|operator|analyst|login)");
+    let walked = nrbf::walk(data)?;
+    if walked.tail.is_some() {
+        return Err(Error::Refused(UNREAD_TAIL));
+    }
+    let mut out = Vec::new();
+    for s in walked.strings {
+        if personal.is_match(s.member.as_bytes()) {
+            out.push(Value::placed(data, s.text.start, s.text.end, true));
+        } else {
+            out.extend(binary_paths(&data[s.text.clone()]).into_iter().map(|v| {
+                let at = s.text.start + v.at.unwrap_or(0);
+                Value::placed(data, at, at + v.value.len(), false)
+            }));
+        }
+    }
+    Ok(out)
+}
+
 fn andi(data: &[u8]) -> Vec<Value<'_>> {
     let mut out = Vec::new();
     for &name in ANDI {
@@ -121,6 +173,25 @@ fn andi(data: &[u8]) -> Vec<Value<'_>> {
         }
     }
     out
+}
+
+/// The pattern of the dataset paths a Bruker text file gives, by the file TopSpin writes: an audit trail, a portfolio,
+/// a projection or a table. No other file's path is a field, so a name in one holds the file.
+fn bruker_paths(path: &str, data: &[u8]) -> Option<&'static Regex> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if matches!(name, "audita.txt" | "auditp.txt") {
+        Some(pattern!(Regex, BRUKER_AUDIT_PATH))
+    } else if name.starts_with("portf") || name.ends_with(".por") {
+        Some(pattern!(Regex, BRUKER_PORTFOLIO_PATH))
+    } else if pattern!(regex::Regex, r"\Af\dproj[np]\z").is_match(name) {
+        Some(pattern!(Regex, BRUKER_PROJECTION_PATH))
+    } else if name.ends_with(".txt")
+        && pattern!(regex::bytes::Regex, r"(?-u)\A(?:#[^\r\n]*\r?\n)?# TOPSPIN").is_match(data)
+    {
+        Some(pattern!(Regex, BRUKER_TABLE_PATH))
+    } else {
+        None
+    }
 }
 
 fn bruker<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
@@ -152,8 +223,16 @@ fn bruker<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
         return Ok(lines);
     }
     let mut out = matches(pattern!(Regex, BRUKER), data, &[1, 3]);
+    out.extend(matches(
+        pattern!(Regex, BRUKER_USER_PARAMETER),
+        data,
+        &[1, 4],
+    ));
     if path.ends_with(".xml") {
         out.extend(matches(pattern!(Regex, BRUKER_XML), data, &[1]));
+    }
+    if let Some(paths) = bruker_paths(path, data) {
+        out.extend(matches(paths, data, &[1, 4]));
     }
     for mut value in matches(pattern!(Regex, AUDIT_ENTRY), data, &[1, 3]) {
         value.personal = value.after == b">,<";
@@ -209,6 +288,8 @@ fn thermo<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     Ok(out)
 }
 
+/// What a person typed into a UV file: a text export's fields, or a quantitation file's operators and sample names,
+/// as its reader lays them out (`spe::read`).
 fn uv<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     if path.ends_with(".txt") {
         return Ok(matches(pattern!(Regex, UV_TXT), data, &[1]));
@@ -216,30 +297,29 @@ fn uv<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     if path.ends_with(".xls") {
         return Ok(matches(pattern!(Regex, UV_XLS), data, &[1]));
     }
-    let mut out = Vec::new();
-    if format_named("uv")?.ends.iter().any(|s| path.ends_with(s)) {
-        for at in (1071..data.len().saturating_sub(21)).step_by(525) {
-            let field = &data[at..at + 21];
-            let len = usize::from(field[0]);
-            if !(1..21).contains(&len)
-                || field[1..=len].contains(&0)
-                || field[len + 1..].iter().any(|&b| b != 0)
-            {
-                return Err(Error::Invalid(format!("no sample name field at byte {at}")));
-            }
-            out.push(Value {
-                before: &field[..1],
-                value: &field[1..=len],
-                after: &field[len + 1..],
-                ..Value::default()
-            });
-        }
+    if !format_named("uv")?.ends.iter().any(|s| path.ends_with(s)) {
+        return Ok(Vec::new());
     }
-    Ok(out)
+    let found = spe::read(data)?;
+    Ok(found
+        .operators
+        .into_iter()
+        .map(|r| Value::placed(data, r.start, r.end, true))
+        .chain(
+            found
+                .samples
+                .into_iter()
+                .map(|r| Value::placed(data, r.start, r.end, false)),
+        )
+        .collect())
 }
 
 fn openlab<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    if name.ends_with(".chk") || pattern!(regex::Regex, ZIPS).is_match(name) {
+    if name.ends_with(".chk")
+        || format_named("openlab")?
+            .zipped()
+            .is_some_and(|z| z.is_match(name))
+    {
         return Ok(vec![]);
     }
     if name.ends_with(".ch") {
@@ -296,9 +376,10 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
         "masshunter" => {
             if name.ends_with(".xml") {
                 out = matches(pattern!(Regex, XML_PATH), data, &[1]);
+                out.extend(matches(pattern!(Regex, XML_PERSON), data, &[1]));
             }
             if name.ends_with("qualresult.bin") {
-                out = binary_paths(data);
+                out = qual_result(data)?;
             }
             if name.ends_with("sample_info.xml") {
                 let personal = personal_re();
@@ -321,7 +402,10 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
                 }
             }
         }
-        "chromeleon" if name.ends_with(".cmd") || name.ends_with("header.xml") => {
+        "chromeleon" if name.ends_with("header.xml") => {
+            out = matches(pattern!(Regex, CHROMELEON_HEADER), data, &[1])
+        }
+        "chromeleon" if name.ends_with(".cmd") => {
             out = matches(pattern!(Regex, CHROMELEON), data, &[1])
         }
         "chromeleon" | "thermo" if data.starts_with(thermo::MAGIC) => out = thermo(&name, data)?,

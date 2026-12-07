@@ -166,6 +166,20 @@ pub fn pair_has_complete_scan(idx_bytes: &[u8], dat_len: usize) -> bool {
     parse_idx(idx_bytes, dat_len).is_some()
 }
 
+/// Where each scan with points that `idx_bytes`, a `_FUNC*.IDX`, lists sits in its `.DAT` of `dat_len` bytes: its first
+/// byte and the byte after its last, in index order. None when the index does not read (`parse_idx`).
+#[must_use]
+pub fn scan_spans(idx_bytes: &[u8], dat_len: usize) -> Option<Vec<(usize, usize)>> {
+    let (scans, fmt) = parse_idx(idx_bytes, dat_len)?;
+    Some(
+        scans
+            .iter()
+            .filter(|s| s.pair_count > 0)
+            .map(|s| (s.offset, s.offset + s.pair_count * fmt.record_len()))
+            .collect(),
+    )
+}
+
 /// Parses a Waters MassLynx `.raw` bundle into a lossless [`WatersAcquisition`] containing every
 /// declared function's detector type, polarity, calibration, repeated parameters, and scan status
 /// without silently dropping incomplete functions.

@@ -9,63 +9,159 @@ pub struct Words {
     empty: Option<usize>,
     classes: [usize; 256],
     width: usize,
-    prefixes: Option<Prefixes>,
     next: Vec<u32>,
     outputs: Vec<Vec<usize>>,
 }
 
-/// Each triple identifies the offsets where a binary-eligible word can start before it.
-/// Testing the last triple of a group checks every possible start in that group with one lookup.
-struct Prefixes {
-    offsets: Vec<u8>,
-    stride: usize,
-    longest: usize,
+/// The fewest characters a run of text in a binary file needs, in UTF-8, for a name in it to count: a binary file's
+/// numbers spell a few letters and separators often, as UTF-8, and a short name with them. In UTF-16 a run needs
+/// `RUN_MIN_UTF16`, since its every other byte is a NUL, which numbers spell far less often. A name of `ALONE` letters
+/// or more counts in any run, since numbers spell one about once in 10^11 bytes.
+pub const RUN_MIN: usize = 8;
+pub const RUN_MIN_UTF16: usize = 4;
+pub const ALONE: usize = 5;
+
+/// A run of text in a binary file (`runs`): its bytes, and how many characters it holds.
+pub struct Run {
+    pub start: usize,
+    pub end: usize,
+    pub chars: usize,
 }
 
-fn prefix(a: u8, b: u8, c: u8) -> usize {
-    ((usize::from(a) * 251) ^ (usize::from(b) * 31) ^ usize::from(c)) & 65535
+/// Whether ASCII byte `b` is text a name can sit in: a letter, a digit, a space, or a separator of a path or a field.
+fn text(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b" _-.,:/\\()@'".contains(&b)
 }
 
-fn byte_cases(b: u8, ascii: bool) -> [u8; 2] {
-    if ascii {
-        [b.to_ascii_lowercase(), b.to_ascii_uppercase()]
-    } else {
-        [b, b]
-    }
-}
-
-impl Prefixes {
-    fn binary(patterns: &[Pattern]) -> Option<Self> {
-        let eligible = || {
-            patterns.iter().filter(|(word, ascii)| {
-                !word.is_empty() && (!ascii || word.len() >= super::BINARY_MIN)
-            })
-        };
-        let shortest = eligible().map(|(w, _)| w.len()).min().unwrap_or(3);
-        let stride = shortest.checked_sub(2)?.min(8);
-        if stride == 0 {
-            return None;
-        }
-        let mut offsets = vec![0u8; 65536];
-        let mut longest = 0;
-        for (word, ascii) in eligible() {
-            longest = longest.max(word.len());
-            for (shift, triple) in word.windows(3).take(stride).enumerate() {
-                for x in byte_cases(triple[0], *ascii) {
-                    for y in byte_cases(triple[1], *ascii) {
-                        for z in byte_cases(triple[2], *ascii) {
-                            offsets[prefix(x, y, z)] |= 1 << shift;
-                        }
-                    }
-                }
+/// Whether each word of `ascii`, its ASCII letters and digits between other characters, is shaped as a word a person
+/// or a program writes: in lowercase, capitalized or in uppercase, with digits after it, or a number with up to three
+/// letters after it. A binary file's numbers spell words of mixed case, such as `VukhZT`.
+fn shaped(ascii: &[u8]) -> bool {
+    ascii
+        .split(|b| !b.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .all(|w| {
+            let digits = w.iter().position(u8::is_ascii_digit).unwrap_or(w.len());
+            let (letters, tail) = w.split_at(digits);
+            let lower = |s: &[u8]| s.iter().all(u8::is_ascii_lowercase);
+            let upper = |s: &[u8]| s.iter().all(u8::is_ascii_uppercase);
+            if letters.is_empty() {
+                let n = tail.iter().take_while(|b| b.is_ascii_digit()).count();
+                return tail[n..].len() <= 3 && tail[n..].iter().all(u8::is_ascii_alphabetic);
             }
-        }
-        Some(Self {
-            offsets,
-            stride,
-            longest,
+            tail.iter().all(u8::is_ascii_digit)
+                && (lower(letters)
+                    || upper(letters)
+                    || upper(&letters[..1]) && lower(&letters[1..]))
         })
+}
+
+/// Each stretch of `chars`, a run of text's characters with where each starts and ends in its file, between the
+/// words not shaped as a word (`shaped`), as a run of its own, and each such word as a run of its own. A binary file's
+/// numbers spell such a word, so it does not lengthen the run around it for a short name, but it may still be a name
+/// written in camel case, such as `ZhangSan`, or sit beside one, as `MassHunter` sits in a path.
+fn stretches(chars: &[(u8, usize, usize)], out: &mut Vec<Run>) {
+    let mut push = |part: &[(u8, usize, usize)]| {
+        if let ([first, ..], [.., last]) = (part, part)
+            && part.len() >= 2
+        {
+            out.push(Run {
+                start: first.1,
+                end: last.2,
+                chars: part.len(),
+            });
+        }
+    };
+    let (mut from, mut at) = (0, 0);
+    while at < chars.len() {
+        if !chars[at].0.is_ascii_alphanumeric() {
+            at += 1;
+            continue;
+        }
+        let end = chars[at..]
+            .iter()
+            .position(|c| !c.0.is_ascii_alphanumeric())
+            .map_or(chars.len(), |n| at + n);
+        if !shaped(&chars[at..end].iter().map(|c| c.0).collect::<Vec<_>>()) {
+            push(&chars[from..at]);
+            push(&chars[at..end]);
+            from = end;
+        }
+        at = end;
     }
+    push(&chars[from..]);
+}
+
+/// Each run of text of `data`, a binary file, as `encoding` writes it: the stretches of letters of any script, digits,
+/// spaces and separators (`text`) between words not shaped as a word (`stretches`), by byte range. A UTF-16 run may
+/// start at either byte.
+#[must_use]
+pub fn runs(data: &[u8], encoding: &str) -> Vec<Run> {
+    let mut out = Vec::new();
+    let mut push = |chars: &mut Vec<(u8, usize, usize)>| {
+        stretches(chars, &mut out);
+        chars.clear();
+    };
+    let letter = |c: u32| c >= 0x80 && char::from_u32(c).is_some_and(char::is_alphabetic);
+    let mut chars = Vec::new();
+    if let "utf-16-le" | "utf-16-be" = encoding {
+        for align in 0..2 {
+            let mut at = align;
+            while at + 1 < data.len() {
+                let pair = [data[at], data[at + 1]];
+                let unit = u32::from(if encoding == "utf-16-le" {
+                    u16::from_le_bytes(pair)
+                } else {
+                    u16::from_be_bytes(pair)
+                });
+                if unit < 0x80 && text(unit as u8) || letter(unit) {
+                    chars.push((if unit < 0x80 { unit as u8 } else { b' ' }, at, at + 2));
+                } else {
+                    push(&mut chars);
+                }
+                at += 2;
+            }
+            push(&mut chars);
+        }
+        return out;
+    }
+    let mut at = 0;
+    while at < data.len() {
+        let b = data[at];
+        let width = if b < 0x80 {
+            usize::from(text(b))
+        } else if encoding == "gbk" {
+            let trail = data
+                .get(at + 1)
+                .is_some_and(|t| (0x40..=0xfe).contains(t) && *t != 0x7f);
+            if (0x81..=0xfe).contains(&b) && trail {
+                2
+            } else {
+                0
+            }
+        } else {
+            let n = match b {
+                0xc2..=0xdf => 2,
+                0xe0..=0xef => 3,
+                0xf0..=0xf4 => 4,
+                _ => 0,
+            };
+            data.get(at..at + n)
+                .and_then(|s| std::str::from_utf8(s).ok())
+                .and_then(|s| s.chars().next())
+                .filter(|&c| letter(u32::from(c)))
+                .map_or(0, |_| n)
+        };
+        if width == 0 {
+            push(&mut chars);
+            at += 1;
+        } else {
+            chars.push((if width == 1 { b } else { b' ' }, at, at + width));
+            at += width;
+        }
+    }
+    push(&mut chars);
+    out
 }
 
 impl Words {
@@ -128,7 +224,6 @@ impl Words {
         }
         Self {
             empty: patterns.iter().position(|(w, _)| w.is_empty()),
-            prefixes: Prefixes::binary(&patterns),
             patterns,
             classes,
             width,
@@ -137,8 +232,9 @@ impl Words {
         }
     }
 
-    /// Match the original regex's leftmost, longest eligible alternative, on the bytes before this pass.
-    /// Searching backwards puts all alternatives at the same start in one state. The forward pass skips overlaps.
+    /// Each word of `data`, the bytes of a file after a pass that masked it, matched on the bytes before that pass
+    /// (`original`): of a text file, anywhere, as a whole word; of a binary file, as a whole word inside a run of text
+    /// (`runs`), so no word is too short to look for and none is looked for in a binary file's numbers.
     pub(super) fn ranges(
         &self,
         data: &[u8],
@@ -146,24 +242,57 @@ impl Words {
         encoding: &str,
         binary: bool,
     ) -> Vec<(usize, usize)> {
+        if !binary {
+            return self.text_ranges(data, original, encoding, self.empty.is_some());
+        }
+        let (width, least) = if encoding.starts_with("utf-16") {
+            (2, RUN_MIN_UTF16)
+        } else {
+            (1, RUN_MIN)
+        };
+        runs(data, encoding)
+            .into_iter()
+            .flat_map(|r| {
+                self.text_ranges(
+                    &data[r.start..r.end],
+                    &original[r.start..r.end],
+                    encoding,
+                    false,
+                )
+                .into_iter()
+                .filter(move |&(s, e)| {
+                    s % width == 0 && (r.chars >= least || (e - s) / width >= ALONE)
+                })
+                .map(move |(s, e)| (r.start + s, r.start + e))
+            })
+            .collect()
+    }
+
+    /// Match the original regex's leftmost, longest eligible alternative, on the bytes before this pass.
+    /// Searching backwards puts all alternatives at the same start in one state. The forward pass skips overlaps.
+    fn text_ranges(
+        &self,
+        data: &[u8],
+        original: &[u8],
+        encoding: &str,
+        empty: bool,
+    ) -> Vec<(usize, usize)> {
         if self.patterns.is_empty() {
             return Vec::new();
         }
         let mut state = 0;
         let mut matches = Vec::new();
         let held = OnceCell::new();
-        let empty = !binary && self.empty.is_some();
         if empty && boundary(data, data.len(), data.len(), encoding) {
             matches.push((data.len(), data.len()));
         }
-        let mut visit = |start: usize, state: usize| {
+        for (start, &byte) in data.iter().enumerate().rev() {
+            state = self.advance(state, byte);
             let best = self.outputs[state].iter().find_map(|&id| {
                 let (word, ascii) = &self.patterns[id];
                 let end = start + word.len();
                 if *ascii {
-                    if binary && word.len() < super::BINARY_MIN
-                        || !boundary(data, start, end, encoding)
-                    {
+                    if !boundary(data, start, end, encoding) {
                         return None;
                     }
                 } else if data[start..end] != **word {
@@ -181,40 +310,6 @@ impl Words {
                 matches.push((start, end));
             } else if empty && boundary(data, start, start, encoding) {
                 matches.push((start, start));
-            }
-        };
-        if let Some(prefixes) = self
-            .prefixes
-            .as_ref()
-            .filter(|_| binary && data.len() >= 128)
-        {
-            let mut cursor = data.len();
-            let mut end = data.len() - 2;
-            while end > 0 {
-                let at = end - 1;
-                let mut possible = prefixes.offsets[prefix(data[at], data[at + 1], data[at + 2])];
-                while possible != 0 {
-                    let shift = possible.trailing_zeros() as usize;
-                    let Some(start) = at.checked_sub(shift) else {
-                        break;
-                    };
-                    if cursor - start > prefixes.longest {
-                        cursor = start + prefixes.longest;
-                        state = 0;
-                    }
-                    for &b in data[start..cursor].iter().rev() {
-                        state = self.advance(state, b);
-                    }
-                    cursor = start;
-                    visit(start, state);
-                    possible &= possible - 1;
-                }
-                end = end.saturating_sub(prefixes.stride);
-            }
-        } else {
-            for (start, &byte) in data.iter().enumerate().rev() {
-                state = self.advance(state, byte);
-                visit(start, state);
             }
         }
         matches.reverse();
@@ -266,53 +361,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prefix_filter_agrees_with_the_full_scan_across_gaps_and_overlaps() {
-        let mut words = Words::new(vec![
-            (b"bravo alpha".to_vec(), true),
-            (b"bravo!".to_vec(), true),
-            (b"alpha!".to_vec(), true),
-            (b"xab".to_vec(), false),
-            (b"".to_vec(), true),
-        ]);
-        let mut data = [0; 512];
-        for (at, text) in [
-            (0, &b"BRAVO ALPHA"[..]),
-            (73, b"xab"),
-            (77, b"xAb"),
-            (173, b"bravo!!!"),
-            (250, b"bravo alpha!"),
-            (509, b"xab"),
-        ] {
-            data[at..at + text.len()].copy_from_slice(text);
-        }
-        let result = words.ranges(&data, &data, "utf-8", true);
-        words.prefixes = None;
-        assert!(!result.is_empty());
-        assert_eq!(result, words.ranges(&data, &data, "utf-8", true));
+    fn a_binary_file_is_searched_for_every_word_inside_its_runs_of_text_alone() {
+        let words = Words::new(vec![(b"Li".to_vec(), true), (b"Wang".to_vec(), true)]);
+        let mut data = vec![0u8; 64];
+        data[4..6].copy_from_slice(b"Li");
+        data[10..21].copy_from_slice(b"D:\\Li\\data1");
+        data[30..33].copy_from_slice(b"Wa ");
+        assert_eq!(words.ranges(&data, &data, "utf-8", true), [(13, 15)]);
     }
 
     #[test]
-    fn grouped_prefixes_find_words_at_every_alignment_and_at_the_edges() {
-        for length in 3..=12 {
-            let word: Vec<u8> = (0..length).map(|i| b'a' + i).collect();
-            let patterns = vec![
-                (word.clone(), false),
-                (b"alpha BRAVO charlie".to_vec(), true),
-            ];
-            let grouped = Words::new(patterns.clone());
-            let mut full = Words::new(patterns);
-            full.prefixes = None;
-            for offset in 0..16 {
-                let mut data = vec![0; 128 + offset];
-                data[..word.len()].copy_from_slice(&word);
-                data[32 + offset..32 + offset + word.len()].copy_from_slice(&word);
-                data.extend(&word);
-                data.extend(b" Alpha bravo Charlie ");
-                assert_eq!(
-                    grouped.ranges(&data, &data, "utf-8", true),
-                    full.ranges(&data, &data, "utf-8", true)
-                );
-            }
+    fn a_utf_16_run_is_found_at_either_byte() {
+        let words = Words::new(vec![(
+            "Wang".encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            true,
+        )]);
+        for at in [7, 8] {
+            let mut data = vec![0xffu8; 64];
+            let text: Vec<u8> = "C:\\Wang\\x"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            data[at..at + text.len()].copy_from_slice(&text);
+            assert_eq!(
+                words.ranges(&data, &data, "utf-16-le", true),
+                [(at + 6, at + 14)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_short_name_counts_only_in_a_long_run_of_shaped_words_and_a_long_one_anywhere() {
+        let words = Words::new(vec![(b"Li".to_vec(), true), (b"Zhang".to_vec(), true)]);
+        let found = |text: &[u8]| {
+            let data = [&b"\0\x01"[..], text, b"\0\x01"].concat();
+            words
+                .ranges(&data, &data, "utf-8", true)
+                .into_iter()
+                .map(|(a, b)| (a - 2, b - 2))
+                .collect::<Vec<_>>()
+        };
+        assert!(found(b"x Li").is_empty());
+        assert_eq!(found(b"D:\\Data\\Li"), [(8, 10)]);
+        assert!(found(b"VukhZT\\Li\\Dat").is_empty());
+        assert_eq!(found(b"VukhZT\\LI\\Data"), [(7, 9)]);
+        assert_eq!(found(b"Zhang"), [(0, 5)]);
+    }
+
+    /// A word not shaped as one, such as a vendor's `MassHunter` or `MeOH`, ends a run where it sits, so a name
+    /// beside it is still found, and is a run of its own, so a name written in camel case is found too.
+    #[test]
+    fn a_word_of_mixed_case_breaks_a_run_rather_than_dropping_it() {
+        let words = Words::new(vec![(b"Zhangsan".to_vec(), true)]);
+        for (text, at) in [
+            (&b"C:\\MassHunter\\Data\\Zhangsan\\x.d"[..], 19),
+            (b"Sample in MeOH by Zhangsan", 18),
+            (b"C:\\Users\\ZhangSan\\x.d", 9),
+            (b"C:\\Users\\zhangSan\\x.d", 9),
+            (b"ZhangSan", 0),
+        ] {
+            let data = [&b"\0"[..], text, b"\0"].concat();
+            assert_eq!(
+                words.ranges(&data, &data, "utf-8", true),
+                [(at + 1, at + 9)]
+            );
         }
     }
 
@@ -334,6 +446,6 @@ mod tests {
     fn non_ascii_words_match_exact_bytes_and_ignore_latin_boundaries() {
         let names = Words::new(vec![(b" NoN".to_vec(), false)]);
         let data = b" NON  NoN1";
-        assert_eq!(names.ranges(data, data, "utf-16-le", true), [(5, 9)]);
+        assert_eq!(names.ranges(data, data, "utf-16-le", false), [(5, 9)]);
     }
 }

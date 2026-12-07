@@ -36,6 +36,7 @@ include = ["sequency_instruments.pyi"]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
+    { file = "build.rs" },
     { file = "src/**/*.rs" },
     { file = "sequency_instruments.pyi" },
     { file = "../Cargo.toml" },
