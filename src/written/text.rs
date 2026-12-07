@@ -27,7 +27,7 @@ impl Decoded {
 /// `data`, the file at `path` of a `format` artifact, as UTF-8, or None when it is binary, or already UTF-8. Refused
 /// when it is not valid in its declared encoding (`UNDECODED`), or its format declares none for it (`UNDECLARED`).
 pub fn as_utf8(format: &Format, path: &str, data: &[u8]) -> Result<Option<Decoded>, Error> {
-    if binary(data) {
+    if binary(data) || format.content(&path.to_lowercase()) == Some(super::BINARY) {
         return Ok(None);
     }
     let encoding = format

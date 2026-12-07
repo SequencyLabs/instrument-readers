@@ -176,14 +176,14 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
                 ..Layout::default()
             }),
         format("bruker", &["acqus"], vec![
-            reads(pattern!(Regex, m::BRUKER_ACQUS), m::bruker_acqus),
-            reads(pattern!(Regex, m::BRUKER_PROCS), m::bruker_procs),
+            reads(pattern!(Regex, m::BRUKER_ACQUS), m::bruker_acqus).byte_complete(),
+            reads(pattern!(Regex, m::BRUKER_PROCS), m::bruker_procs).byte_complete(),
             unread(pattern!(Regex, r".")),
         ])
             .signal(pattern!(Regex, r"/(fid|ser|\d+[ri]+|peaks)$"))
-            .binary(pattern!(Regex, r"/(fid|ser|\d+[ri]+|peaks)$"))
+            .binary(pattern!(Regex, r"/(fid|ser|\d+[ri]+|peaks|t1peaks|t1ints|t1elim|t1_disp|int|intgap)$"))
             .layout(Layout {
-                kept: Some(pattern!(Regex, r"(?i)^(?:pdata|lists|au|src|pp|cpd|gp|wave|form|f\d|vd|vc|vp|ds|scl|mac|py|acqu\d*s?|proc\d*s?|fid|ser|\d+[ri]+|title|outd|uxnmr\.(par|info)|specpar|audit[apc]\.txt|format\.(temp|ased)|scon\d*|pulseprogram(\.precomp)?|shimvalues|vtc_pid_settings|prosol_History|adcInfo_\w+\.xml|topshimreport|intrng|peaks|peakrng|peaklist\.xml|integrals\.txt|thumb\.png|clevels|curdat\d*|cmcq|used_from|portf|assocs|f\dproj[np]|priority|baslpnts|difflist|nuslist|vclist|vdlist)$")),
+                kept: Some(pattern!(Regex, r"(?i)^(?:pdata|lists|au|src|pp|cpd|gp|wave|form|f\d|vd|vc|vp|ds|scl|mac|py|acqu\d*s?|proc\d*s?|fid|ser|\d+[ri]+|title|outd|uxnmr\.(par|info)|specpar|audit[apc]\.txt|format\.(temp|ased)|scon\d*|pulseprogram(\.precomp)?|shimvalues|vtc_pid_settings|prosol_History|adcInfo_\w+\.xml|topshimreport|intrng|peaks|peakrng|peaklist\.xml|integrals\.txt|thumb\.png|clevels|curdat\d*|cmcq|used_from|portf|assocs|f\dproj[np]|priority|baslpnts|difflist|nuslist|vclist|vdlist|t1peaks|t1ints|t1elim|t1_disp|int|intgap)$")),
                 suffixes: &[".incl", ".form", ".txt", ".par", ".dx", ".stc", ".reg", ".f1list", ".xml", ".por", ".prop",
                     ".output", ".p31", ".p61", ".1", ".2", ".3", ".4", ".10", ".100", ".1000"],
                 numbered_in: Some(pattern!(Regex, r"(?i)^(?:pdata)$")),
@@ -365,10 +365,12 @@ impl Format {
     /// fallback name scan (`UNLOCATED`) does not run on it.
     #[must_use]
     pub fn byte_complete(&self, path: &str) -> bool {
-        self.parsed
-            .iter()
-            .find(|p| p.path.is_match(path))
-            .is_some_and(|p| p.byte_complete)
+        self.kind(path) == Some(PARSED)
+            && self
+                .parsed
+                .iter()
+                .find(|p| p.path.is_match(path))
+                .is_some_and(|p| p.byte_complete)
     }
 }
 

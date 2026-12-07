@@ -429,7 +429,7 @@ fn jcamp(data: &[u8]) -> Measures {
     let kept = |k: &String| {
         !super::pattern!(
             regex::Regex,
-            r"(?i)^\$?(owner|user\w*|datpath\d*|multdisp\d*)$"
+            r"(?i)^\$?(title|owner|user\w*|datpath\d*|du\d*|name\d*|multdisp\d*|ti|sampleid|compound|mol|nmr|rack_id|impurities|custom_impurities|shape_user_def|details|chemstr|fq\d+list|spnam|subnam|gpnam|cpdprg|wavemaker|suppfreq_file|masrlst|location|custregisterno|serviceno|curplot|curexp|curprin|autopos|orderno|uuid|datetimecreated|exp|description|probedescription|probhd|instrum|solvent|pulprog|layout|aunm|aunmp|vclist|vdlist|valist|vplist|vtlist|nuslist|pynm|pynmp|sreglst|xlist|zgoptns|grdprog|dfilt|phlist|bacsopt|funcmod|tube_type|panel_col|panel_row|shape_expand|shape_parameter|tcubeseqdevice|fcubeseqdevice|gcubeseqdevice|funcmodfrange|shl_expand|shl_gco|shl_man|shl_offs|shl_sf|epumacaddress|consolepnsn|cryoproaccpnsn|magncoilpnsn|magndewarpnsn|shimsysmatid|shimsysangle|shimsysoffset|.*(?:eth\d*|port|fw|pn|sn|partno|serno))$"
         )
         .is_match(k)
     };

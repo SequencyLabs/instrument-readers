@@ -1338,9 +1338,6 @@ fn masshunter_parsed_entries_are_byte_complete_per_file() {
     assert!(mh.byte_complete("run.d/acqdata/sample_info.xml"));
     assert!(mh.byte_complete("run.d/acqdata/acqmethod.xml"));
     assert!(mh.byte_complete("run.d/results/qual/version2/qualresult.bin"));
-
-    let bruker = written::format_named("bruker").unwrap();
-    assert!(!bruker.byte_complete("run/acqus"));
 }
 
 fn contains_han(s: &str) -> bool {

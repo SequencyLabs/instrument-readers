@@ -225,90 +225,67 @@ fn andi(data: &[u8]) -> Vec<Value<'_>> {
     out
 }
 
-/// The pattern of the dataset paths a Bruker text file gives, by the file TopSpin writes: an audit trail, a portfolio,
-/// a projection or a table. No other file's path is a field, so a name in one holds the file.
-fn bruker_paths(path: &str, data: &[u8]) -> Option<&'static Regex> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if matches!(name, "audita.txt" | "auditp.txt") {
-        Some(pattern!(Regex, BRUKER_AUDIT_PATH))
-    } else if name.starts_with("portf") || name.ends_with(".por") {
-        Some(pattern!(Regex, BRUKER_PORTFOLIO_PATH))
-    } else if pattern!(regex::Regex, r"\Af\dproj[np]\z").is_match(name) {
-        Some(pattern!(Regex, BRUKER_PROJECTION_PATH))
-    } else if name.ends_with(".txt")
-        && pattern!(regex::bytes::Regex, r"(?-u)\A(?:#[^\r\n]*\r?\n)?# TOPSPIN").is_match(data)
-    {
-        Some(pattern!(Regex, BRUKER_TABLE_PATH))
+/// The fields the Bruker reader masks in `data`, the file at `path`. The cleaner skips its name scan on a
+/// byte-complete path, so the file there must be the JCAMP parameter file the path names, not another format the
+/// reader recognizes by its content.
+pub(crate) fn bruker_byte_complete<'a>(
+    path: &str,
+    data: &'a [u8],
+) -> Result<Vec<Value<'a>>, Error> {
+    let check_path = if place(path).0 == path {
+        path
     } else {
-        None
+        path.split_once('!')
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .map_or(path, |(_, inner)| inner)
+    };
+    let bruker = format_named("bruker")?;
+    let lower = check_path.to_lowercase();
+    if matches!(bruker.kind(&lower), Some(SIGNAL | REPORT)) {
+        return Ok(vec![]);
     }
-}
-
-fn bruker<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    if binary(data) {
-        if matches!(format_named("bruker")?.kind(path), Some(SIGNAL | REPORT)) {
-            return Ok(vec![]);
+    let parsed = crate::bruker::parse_file(path, data)?;
+    if bruker.byte_complete(&lower)
+        && !matches!(
+            parsed.kind,
+            crate::bruker::BrukerFileKind::Jcamp | crate::bruker::BrukerFileKind::Empty
+        )
+    {
+        return Err(Error::Invalid(
+            "a Bruker parameter file that is not a JCAMP parameter file".to_owned(),
+        ));
+    }
+    let fields = crate::bruker::select_fields_to_mask(&parsed);
+    let mut out = Vec::with_capacity(fields.len());
+    for (idx, f) in fields.iter().enumerate() {
+        let prev_end = if idx > 0 { fields[idx - 1].end } else { 0 };
+        let next_start = if idx + 1 < fields.len() {
+            fields[idx + 1].start
+        } else {
+            data.len()
+        };
+        let mut before_start = f.start;
+        while before_start > prev_end && !matches!(data[before_start - 1], b'\n' | b'\r') {
+            before_start -= 1;
         }
-        return Err(Error::Invalid(format!(
-            "{path} is binary, which only a Bruker signal or report may be"
-        )));
-    }
-    if path.rsplit('/').next() == Some("title") {
-        let mut lines = Vec::new();
-        let mut rest = data;
-        while !rest.is_empty() {
-            let end = rest
-                .iter()
-                .position(|b| matches!(b, b'\r' | b'\n'))
-                .unwrap_or(rest.len());
-            lines.push(Value {
-                value: &rest[..end],
-                ..Value::default()
-            });
-            rest = rest[end..]
-                .strip_prefix(b"\r\n")
-                .or_else(|| rest.get(end + 1..))
-                .unwrap_or_default();
+        let mut after_end = f.end;
+        while after_end < next_start && !matches!(data[after_end], b'\n' | b'\r') {
+            after_end += 1;
         }
-        return Ok(lines);
-    }
-    let mut out = matches(pattern!(Regex, BRUKER), data, &[1, 3]);
-    out.extend(matches(
-        pattern!(Regex, BRUKER_USER_PARAMETER),
-        data,
-        &[1, 4],
-    ));
-    if path.ends_with(".xml") {
-        out.extend(matches(pattern!(Regex, BRUKER_XML), data, &[1]));
-    }
-    if let Some(paths) = bruker_paths(path, data) {
-        out.extend(matches(paths, data, &[1, 4]));
-    }
-    for mut value in matches(pattern!(Regex, AUDIT_ENTRY), data, &[1, 3]) {
-        value.personal = value.after == b">,<";
-        out.push(value);
-    }
-    for mut value in matches(pattern!(Regex, STAMP), data, &[1]) {
-        value.personal = true;
-        out.push(value);
-    }
-    for re in [
-        pattern!(Regex, ICON_NMR_USER),
-        pattern!(Regex, BY_USER),
-        pattern!(Regex, ON_HOST),
-    ] {
-        out.extend(matches(re, data, &[1]));
-    }
-    if path.ends_with(".txt") {
-        for mut value in matches(pattern!(Regex, TOPSPIN_FIELD), data, &[1, 4]) {
-            let start = value
-                .before
-                .iter()
-                .position(|b| !b" \t,=".contains(b))
-                .unwrap_or(value.before.len());
-            value.personal = value.before[start..].starts_with(b"USER");
-            out.push(value);
+        if after_end < next_start && data[after_end] == b'\r' {
+            after_end += 1;
         }
+        if after_end < next_start && data[after_end] == b'\n' {
+            after_end += 1;
+        }
+        out.push(Value {
+            before: &data[before_start..f.start],
+            value: &data[f.start..f.end],
+            after: &data[f.end..after_end],
+            at: Some(f.start),
+            personal: f.personal,
+            encoding: MaskEncoding::Bytes,
+        });
     }
     Ok(out)
 }
@@ -446,7 +423,7 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
     match format {
         "andi" if name.ends_with(".cdf") => out = andi(data),
         "shimadzu" if name.ends_with(".lcd") => out = lcd::read(data)?,
-        "bruker" => out = bruker(&name, data)?,
+        "bruker" => out = bruker_byte_complete(&name, data)?,
         "waters" => out = waters_written(&name, data)?,
         "masshunter" => {
             if name.ends_with(".xml") {
@@ -491,7 +468,7 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
         }
         "uv" => out = uv(&name, data)?,
         "openlab" => out = openlab(&name, data)?,
-        "mnova" if place(path).0 != path => out = bruker(&name, data)?,
+        "mnova" if place(path).0 != path => out = bruker_byte_complete(&name, data)?,
         "mnova" if name.ends_with(".mnova") => out = mnova_document::read(data)?,
         _ => {}
     }
