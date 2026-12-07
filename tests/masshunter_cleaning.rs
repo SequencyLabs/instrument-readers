@@ -1344,7 +1344,7 @@ fn masshunter_parsed_entries_are_byte_complete_per_file() {
 }
 
 fn contains_han(s: &str) -> bool {
-    regex::Regex::new(r"\p{Han}").is_ok_and(|re| re.is_match(s))
+    sequency_instruments::document::contains_han(s)
 }
 
 fn qual_result_with_member_type(binary: u8, type_name: &str) -> Vec<u8> {

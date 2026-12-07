@@ -1,5 +1,6 @@
 //! Typed records and byte-accounting structures for Bruker TopSpin non-signal files.
 
+use crate::document::contains_han;
 use crate::error::{InstrumentError, Result};
 use crate::written::{Encoding, Kept, Kind};
 
@@ -189,13 +190,6 @@ impl ParsedBrukerFile {
             })
             .collect()
     }
-}
-
-/// Whether `text` holds a character of the Unicode Han script. This crate is mirrored on its own, so it reads the
-/// script from Unicode rather than from sequency-chinese.
-#[must_use]
-pub fn contains_han(text: &str) -> bool {
-    crate::written::pattern!(regex::Regex, r"\p{Han}").is_match(text)
 }
 
 /// Contiguous byte-span builder that guarantees every byte from `0..data.len()` is accounted for

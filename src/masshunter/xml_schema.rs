@@ -778,7 +778,7 @@ fn apply_value_rule(
             FieldKind::Number
         }
         ValueRule::Vendor => {
-            if super::types::contains_han(decoded)
+            if crate::document::contains_han(decoded)
                 || contains_windows_path(decoded)
                 || !is_valid_vendor_value(decoded, root_tag, where_at, context_key)
             {
@@ -800,7 +800,7 @@ fn apply_value_rule(
                 )));
             }
             let trimmed = decoded.trim();
-            let valid = if super::types::contains_han(trimmed) {
+            let valid = if crate::document::contains_han(trimmed) {
                 is_valid_localized_zh(trimmed, root_tag, where_at, context_key)
             } else {
                 is_valid_localized_ascii(trimmed, root_tag, where_at, context_key)
@@ -1309,7 +1309,7 @@ fn build_verified_spans(data: &[u8], mut value_spans: Vec<ByteSpan>) -> Result<V
         };
         let text = std::str::from_utf8(body)
             .map_err(|_| invalid(format!("non-UTF-8 markup gap at byte {start}")))?;
-        if super::types::contains_han(text) || contains_windows_path(text) {
+        if crate::document::contains_han(text) || contains_windows_path(text) {
             return Err(invalid(format!(
                 "unexpected text inside XML markup gap at byte {start}"
             )));

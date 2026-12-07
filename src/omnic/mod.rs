@@ -6,6 +6,7 @@
 //! the title at offset 30, y-axis unit code, and acquisition timestamp at offset 296 (seconds
 //! since 1899-12-31T00:00:00Z).
 
+pub mod document;
 pub mod mask;
 pub mod parser;
 pub mod types;
@@ -13,7 +14,8 @@ pub mod types;
 pub use mask::{MaskedField, select_fields_to_mask};
 pub use parser::parse_document;
 pub use types::{
-    ByteSpan, FieldKind, ParsedSpa, SpaBlock, StringEncoding, StringField, StringRole,
+    ByteSpan, FieldKind, Number, NumberRole, NumberType, ParsedSpa, SpaBlock, StringEncoding,
+    StringField, StringRole, XUnit,
 };
 
 use crate::binary::format_unix_timestamp;
@@ -61,6 +63,11 @@ pub fn parse_header(data: &[u8]) -> Result<OmnicHeader> {
 
 /// Parses an OMNIC `.spa` buffer into an [`OmnicSpectrum`] via [`parse_document`].
 pub fn parse_spa(data: &[u8]) -> Result<OmnicSpectrum> {
+    spectrum(data).map(|(spectrum, _)| spectrum)
+}
+
+/// The spectrum of an OMNIC `.spa` buffer, and the unit of its x axis.
+fn spectrum(data: &[u8]) -> Result<(OmnicSpectrum, XUnit)> {
     let doc = parse_document(data)?;
     let pts_blk =
         doc.blocks.iter().find(|b| b.key == 3).ok_or_else(|| {
@@ -90,18 +97,21 @@ pub fn parse_spa(data: &[u8]) -> Result<OmnicSpectrum> {
         intensities.push(val);
     }
 
-    Ok(OmnicSpectrum {
-        wavenumbers,
-        intensities,
-        title: doc.title,
-        y_unit: doc.y_unit,
-        acquired_epoch_secs: doc.acquired_epoch_secs,
-    })
+    Ok((
+        OmnicSpectrum {
+            wavenumbers,
+            intensities,
+            title: doc.title,
+            y_unit: doc.y_unit,
+            acquired_epoch_secs: doc.acquired_epoch_secs,
+        },
+        doc.x_unit,
+    ))
 }
 
 /// Parses an OMNIC `.spa` buffer into a unified [`InstrumentReading`].
 pub fn read_spa(data: &[u8]) -> Result<InstrumentReading> {
-    let spec = parse_spa(data)?;
+    let (spec, x_unit) = spectrum(data)?;
     let acquired_at = format_unix_timestamp(
         OMNIC_EPOCH_UNIX_SECS + i64::from(spec.acquired_epoch_secs),
         0,
@@ -122,7 +132,7 @@ pub fn read_spa(data: &[u8]) -> Result<InstrumentReading> {
         sample_name,
         traces: vec![Trace {
             label: "IR".to_owned(),
-            x_unit: "cm-1".to_owned(),
+            x_unit: x_unit.label().to_owned(),
             y_unit,
             points,
         }],

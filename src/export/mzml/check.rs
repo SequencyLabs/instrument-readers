@@ -8,13 +8,12 @@
 //! - any element outside its place in the writer's tree, any element in another namespace, and any namespace
 //!   declaration but the default mzML one;
 //! - any attribute the writer does not write on that element, and any attribute value that is not, by position, a
-//!   fixed literal, an ASCII count or index, the caller's `run_N` or `source_N`, `scan=N` or `chromatogram=N` from its
-//!   position, or, on a `cvParam`, an accession and name pair from the writer's table with a number or empty value;
+//!   fixed literal, an ASCII count or index, the run's [`ExportId`], `scan=N` or `chromatogram=N` from its position, or, on a `cvParam`, an accession and name pair from the writer's table with a number or empty value;
 //! - any text but whitespace between elements, and in `<binary>`, anything but canonical base64 whose length is the
 //!   array's `encodedLength` and that decodes (and inflates) to exactly the parent's `defaultArrayLength` 64-bit
 //!   floats, with no bytes after a zlib stream;
 //! - any list whose `count` differs from its children, and any spectrum or chromatogram whose arrays are not exactly
-//!   the pair the writer writes.
+//!   a pair the writer writes: m/z or wavelength and intensity for a spectrum, time and intensity for a chromatogram.
 //!
 //! It checks what each value may be, not which terms sit where: any term from the table may appear in any `cvParam`
 //! slot, any number of times. So it proves no string but the writer's can be in the document, and that each array
@@ -26,9 +25,10 @@ use roxmltree::{Document, Node, NodeType, ParsingOptions};
 
 use super::cv::{self, Value};
 use super::{
-    CV_MS, CV_UO, DATA_PROCESSING_ID, DECLARATION, INSTRUMENT_CONFIGURATION_ID, Ids, NAMESPACE,
-    SOFTWARE_ID, SOFTWARE_VERSION, SOURCE_LOCATION, Withheld, base64,
+    CV_MS, CV_UO, DATA_PROCESSING_ID, DECLARATION, INSTRUMENT_CONFIGURATION_ID, NAMESPACE,
+    SOFTWARE_ID, SOFTWARE_VERSION, SOURCE_FILE_ID, SOURCE_LOCATION, Withheld, base64,
 };
+use crate::export::id::ExportId;
 
 /// The largest document the check reads: `roxmltree` keeps byte positions as `u32`.
 pub const MAX_DOCUMENT_BYTES: usize = u32::MAX as usize;
@@ -44,9 +44,8 @@ fn fail<T>(at: usize, why: &'static str) -> Result<T, Withheld> {
     Err(Withheld::SelfCheck { at, why })
 }
 
-/// Checks that `xml` is an mzML document the writer could have written for `ids`, and returns its array lengths.
-pub fn check(xml: &[u8], ids: Ids<'_>) -> Result<Checked, Withheld> {
-    ids.validate()?;
+/// Checks that `xml` is an mzML document the writer could have written for `id`, and returns its array lengths.
+pub fn check(xml: &[u8], id: &ExportId) -> Result<Checked, Withheld> {
     if xml.len() > MAX_DOCUMENT_BYTES {
         return Err(Withheld::TooLarge);
     }
@@ -84,7 +83,7 @@ pub fn check(xml: &[u8], ids: Ids<'_>) -> Result<Checked, Withheld> {
         return fail(0, "not well-formed XML");
     };
     let mut ctx = Context {
-        ids,
+        run_id: id.as_str(),
         out: Checked::default(),
         array_len: 0,
         arrays: Vec::new(),
@@ -253,7 +252,7 @@ fn decimal(text: &str) -> bool {
 }
 
 struct Context<'a> {
-    ids: Ids<'a>,
+    run_id: &'a str,
     out: Checked,
     /// The `defaultArrayLength` of the spectrum or chromatogram being checked.
     array_len: usize,
@@ -330,12 +329,18 @@ impl Context<'_> {
         for child in node.children() {
             self.node(child, name)?;
         }
-        let pair: &[&str] = match name {
-            "spectrum" => &[cv::MZ_ARRAY.accession, cv::INTENSITY_ARRAY.accession],
-            "chromatogram" => &[cv::TIME_ARRAY.accession, cv::INTENSITY_ARRAY.accession],
+        let pairs: &[&[&str]] = match name {
+            "spectrum" => &[
+                &[cv::MZ_ARRAY.accession, cv::INTENSITY_ARRAY.accession],
+                &[
+                    cv::WAVELENGTH_ARRAY.accession,
+                    cv::INTENSITY_ARRAY.accession,
+                ],
+            ],
+            "chromatogram" => &[&[cv::TIME_ARRAY.accession, cv::INTENSITY_ARRAY.accession]],
             _ => return Ok(()),
         };
-        if self.arrays != pair {
+        if !pairs.contains(&self.arrays.as_slice()) {
             return fail(at, "a spectrum or chromatogram lacks its pair of arrays");
         }
         if name == "spectrum" {
@@ -365,8 +370,8 @@ impl Context<'_> {
                     };
                     unsigned(value) == Some(next)
                 }
-                Rule::Run => value == self.ids.run,
-                Rule::Source => value == self.ids.source,
+                Rule::Run => value == self.run_id,
+                Rule::Source => value == SOURCE_FILE_ID,
                 Rule::SpectrumId => {
                     value.strip_prefix("scan=").and_then(unsigned)
                         == Some(self.out.spectra.len() + 1)
@@ -448,7 +453,12 @@ impl Context<'_> {
         let (Some(_), Some(compression), Some(kind)) = (
             one_of(&[cv::FLOAT_64]),
             one_of(&[cv::NO_COMPRESSION, cv::ZLIB_COMPRESSION]),
-            one_of(&[cv::MZ_ARRAY, cv::INTENSITY_ARRAY, cv::TIME_ARRAY]),
+            one_of(&[
+                cv::MZ_ARRAY,
+                cv::WAVELENGTH_ARRAY,
+                cv::INTENSITY_ARRAY,
+                cv::TIME_ARRAY,
+            ]),
         ) else {
             return fail(
                 at,

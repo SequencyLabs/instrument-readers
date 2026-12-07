@@ -13,15 +13,17 @@ use regex::Regex;
 
 use crate::error::{InstrumentError, Result};
 use crate::ole::{self, OleFile};
-use crate::thermo::cursor::{Cursor, ParseState, decode_strict_utf16le};
+use crate::thermo::cursor::{Cursor, ParseState, decode_strict_utf16le, reserved_zeros};
 use crate::thermo::schema::{
     SII_XML_ATTRS, SII_XML_PROPERTIES, SII_XML_TAGS, TSQ8_XML_ENUMS, TSQ8_XML_TAGS,
 };
 use crate::thermo::types::{
-    FILE_HEADER_LEN, FILE_TYPE_METHOD, FILE_TYPE_RAW, FILE_TYPE_SLD, FieldKind, MAGIC,
-    PEAK_RECORD_LEN, ParsedController, ParsedInjectionData, ParsedMethodFile, ParsedOleStream,
-    ParsedSeqRow, ParsedThermo, RUN_HEADER_LEN, SCAN_ENTRY_LEN, StringEncoding, StringField,
-    StringRole, ThermoKind, VERSION,
+    FILE_HEADER_LEN, FILE_TYPE_METHOD, FILE_TYPE_RAW, FILE_TYPE_SLD, FieldKind, GenericField,
+    GenericValue, IndexEntry, MAGIC, PEAK_RECORD_LEN, PacketHeader, ParsedController,
+    ParsedInjectionData, ParsedMethodFile, ParsedOleStream, ParsedReaction, ParsedScan,
+    ParsedScanEvent, ParsedSeqRow, ParsedThermo, RUN_HEADER_LEN, RUN_HEADER_SCAN_POINTERS,
+    SCAN_ENTRY_LEN, SampleInfo, ScanBounds, ScanPointers, StringEncoding, StringField, StringRole,
+    ThermoKind, VERSION, domain, peak_pairs, scan_count,
 };
 use crate::written::pattern;
 
@@ -51,23 +53,6 @@ fn check_filetime(ticks: u64, at: usize, what: &str) -> Result<()> {
     if ticks != 0 && !(FILETIME_1990..=FILETIME_2100).contains(&ticks) {
         return Err(InstrumentError::InvalidThermo(format!(
             "byte {at}: out-of-range {what} FILETIME {ticks}"
-        )));
-    }
-    Ok(())
-}
-
-fn check_f64_range(
-    v: f64,
-    lo: f64,
-    hi: f64,
-    allow_zero: bool,
-    at: usize,
-    what: &str,
-) -> Result<()> {
-    let ok = v.is_finite() && ((allow_zero && v == 0.0) || (lo..=hi).contains(&v));
-    if !ok {
-        return Err(InstrumentError::InvalidThermo(format!(
-            "byte {at}: out-of-range {what} value {v}"
         )));
     }
     Ok(())
@@ -116,7 +101,7 @@ pub fn parse_raw_document(data: &[u8]) -> Result<ParsedThermo> {
 
     let header = parse_file_header(&mut cur, FILE_TYPE_RAW)?;
     let row = parse_seq_row(&mut cur)?;
-    let _as_text = parse_autosampler_info(&mut cur)?;
+    let autosampler_text = parse_autosampler_info(&mut cur)?;
     let rfi = parse_raw_file_info(&mut cur)?;
 
     let method_file = if rfi.method_file_present == 1 {
@@ -150,6 +135,8 @@ pub fn parse_raw_document(data: &[u8]) -> Result<ParsedThermo> {
         audit_second_ticks: header.second_ticks,
         audit_logins: header.logins,
         raw_file_info_host: Some(rfi.host),
+        autosampler_text: Some(autosampler_text),
+        creation_time: Some(rfi.creation_time),
         sld_version: None,
         user_label_headings: rfi.user_label_headings,
         rows: vec![row],
@@ -260,6 +247,8 @@ pub fn parse_sld_document(data: &[u8]) -> Result<ParsedThermo> {
         audit_second_ticks: header.second_ticks,
         audit_logins: header.logins,
         raw_file_info_host: None,
+        autosampler_text: None,
+        creation_time: None,
         sld_version: Some(sld_version),
         user_label_headings,
         rows,
@@ -394,50 +383,19 @@ fn parse_seq_row(cur: &mut Cursor<'_, '_>) -> Result<ParsedSeqRow> {
     }
     let inj_vial = cur.fixed_utf16_slot(12, StringRole::SeqRowVial, "InjectionData.vial")?;
     let injection_volume = cur.f64("InjectionData.injection_volume")?;
-    check_f64_range(
+    domain::INJECTION.check(
         injection_volume,
-        1e-9,
-        1e9,
-        true,
         base + 24,
         "InjectionData.injection_volume",
     )?;
     let sample_weight = cur.f64("InjectionData.sample_weight")?;
-    check_f64_range(
-        sample_weight,
-        1e-9,
-        1e9,
-        true,
-        base + 32,
-        "InjectionData.sample_weight",
-    )?;
+    domain::INJECTION.check(sample_weight, base + 32, "InjectionData.sample_weight")?;
     let sample_volume = cur.f64("InjectionData.sample_volume")?;
-    check_f64_range(
-        sample_volume,
-        1e-9,
-        1e9,
-        true,
-        base + 40,
-        "InjectionData.sample_volume",
-    )?;
+    domain::INJECTION.check(sample_volume, base + 40, "InjectionData.sample_volume")?;
     let istd_amount = cur.f64("InjectionData.istd_amount")?;
-    check_f64_range(
-        istd_amount,
-        1e-9,
-        1e9,
-        true,
-        base + 48,
-        "InjectionData.istd_amount",
-    )?;
+    domain::INJECTION.check(istd_amount, base + 48, "InjectionData.istd_amount")?;
     let dilution_factor = cur.f64("InjectionData.dilution_factor")?;
-    check_f64_range(
-        dilution_factor,
-        1e-9,
-        1e9,
-        true,
-        base + 56,
-        "InjectionData.dilution_factor",
-    )?;
+    domain::INJECTION.check(dilution_factor, base + 56, "InjectionData.dilution_factor")?;
 
     let injection = ParsedInjectionData {
         unknown1,
@@ -453,9 +411,10 @@ fn parse_seq_row(cur: &mut Cursor<'_, '_>) -> Result<ParsedSeqRow> {
 
     let mut strs = Vec::with_capacity(31);
     let mut mid_u32 = 0u32;
+    let mut mid_at = 0;
     for i in 0..31 {
         if i == 16 {
-            let mid_at = cur.pos;
+            mid_at = cur.pos;
             mid_u32 = cur.u32_fixed("SeqRow.mid_u32")?;
             if mid_u32 != 0 {
                 return Err(cur.err(
@@ -495,6 +454,8 @@ fn parse_seq_row(cur: &mut Cursor<'_, '_>) -> Result<ParsedSeqRow> {
     extra_strings.extend(it);
 
     Ok(ParsedSeqRow {
+        start: base,
+        mid_at,
         injection,
         sample_name,
         sample_id,
@@ -537,6 +498,7 @@ fn parse_autosampler_info(cur: &mut Cursor<'_, '_>) -> Result<String> {
 
 struct ParsedRawFileInfo {
     method_file_present: u32,
+    creation_time: [u16; 8],
     data_addr: usize,
     controllers: Vec<(u32, u32, usize)>,
     user_label_headings: [String; 5],
@@ -633,6 +595,7 @@ fn parse_raw_file_info(cur: &mut Cursor<'_, '_>) -> Result<ParsedRawFileInfo> {
 
     Ok(ParsedRawFileInfo {
         method_file_present,
+        creation_time: [year, month, dow, day, hour, minute, second, ms],
         data_addr,
         controllers,
         user_label_headings: [h0, h1, h2, h3, h4],
@@ -2072,31 +2035,35 @@ fn parse_controller(
 
     let mut cur = Cursor::new(data, rh_off, rh_end, state);
 
-    let si_unk0 = cur.u32_fixed("RunHeader.SampleInfo.unknown0")?;
-    let si_unk1 = cur.u32_fixed("RunHeader.SampleInfo.unknown1")?;
+    let info = SampleInfo::read(&mut cur)?;
+    let (si_unk0, si_unk1) = (info.version, info.flag);
     if si_unk0 > 10 || si_unk1 != 0 {
         return Err(cur.err(
             rh_off,
             format!("unexpected RunHeader SampleInfo version/flag ({si_unk0}, {si_unk1})"),
         ));
     }
-    let first_scan = cur.u32("RunHeader.SampleInfo.first_scan")?;
-    let last_scan = cur.u32("RunHeader.SampleInfo.last_scan")?;
-    let inst_log_count = cur.u32("RunHeader.SampleInfo.inst_log_length")?;
-    let error_log_count = cur.u32("RunHeader.SampleInfo.error_log_length")?;
-    cur.fixed_zeros(16, "RunHeader.SampleInfo.reserved_18")?;
-    let unk_28 = cur.f64("RunHeader.SampleInfo.unknown_28")?;
+    let ScanBounds {
+        first: first_scan,
+        last: last_scan,
+    } = info.bounds;
+    let inst_log_count = info.inst_log_len;
+    let error_log_count = info.error_log_len;
+    if info.reserved_18 != [0; 16] {
+        return Err(cur.err(rh_off + 0x18, "non-zero RunHeader.SampleInfo.reserved_18"));
+    }
+    let unk_28 = info.unknown_28;
     if unk_28 != 0.0 {
         return Err(cur.err(
             rh_off + 0x28,
             format!("unexpected non-zero RunHeader.SampleInfo.unknown_28 {unk_28}"),
         ));
     }
-    let max_ion_current = cur.f64("RunHeader.SampleInfo.max_ion_current")?;
-    let low_mz = cur.f64("RunHeader.SampleInfo.low_mz")?;
-    let high_mz = cur.f64("RunHeader.SampleInfo.high_mz")?;
-    let start_time = cur.f64("RunHeader.SampleInfo.start_time")?;
-    let end_time = cur.f64("RunHeader.SampleInfo.end_time")?;
+    let max_ion_current = info.max_ion_current;
+    let low_mz = info.low_mz;
+    let high_mz = info.high_mz;
+    let start_time = info.start_time;
+    let end_time = info.end_time;
     if kind == 5 {
         let aux_ok = max_ion_current == 0.0
             && (low_mz == 0.0 || low_mz == f64::MAX)
@@ -2110,32 +2077,11 @@ fn parse_controller(
             ));
         }
     } else {
-        check_f64_range(
-            max_ion_current,
-            1e-6,
-            1e15,
-            true,
-            rh_off + 0x30,
-            "RunHeader.max_ion_current",
-        )?;
-        check_f64_range(low_mz, 1e-6, 1e5, true, rh_off + 0x38, "RunHeader.low_mz")?;
-        check_f64_range(high_mz, 1e-6, 1e5, true, rh_off + 0x40, "RunHeader.high_mz")?;
-        check_f64_range(
-            start_time,
-            1e-6,
-            1e5,
-            true,
-            rh_off + 0x48,
-            "RunHeader.start_time",
-        )?;
-        check_f64_range(
-            end_time,
-            1e-6,
-            1e5,
-            true,
-            rh_off + 0x50,
-            "RunHeader.end_time",
-        )?;
+        domain::ION_CURRENT.check(max_ion_current, rh_off + 0x30, "RunHeader.max_ion_current")?;
+        domain::MZ.check(low_mz, rh_off + 0x38, "RunHeader.low_mz")?;
+        domain::MZ.check(high_mz, rh_off + 0x40, "RunHeader.high_mz")?;
+        domain::MINUTES.check(start_time, rh_off + 0x48, "RunHeader.start_time")?;
+        domain::MINUTES.check(end_time, rh_off + 0x50, "RunHeader.end_time")?;
         if low_mz > high_mz || start_time > end_time {
             return Err(cur.err(
                 rh_off + 0x38,
@@ -2145,7 +2091,7 @@ fn parse_controller(
     }
 
     cur.fixed_zeros(0xD4 - 0x58, "RunHeader.reserved_58")?;
-    let _channel_tag = cur.fixed_utf16_slot(
+    let channel_tag = cur.fixed_utf16_slot(
         0x248 - 0xD4,
         StringRole::RunHeaderChannelTag,
         "RunHeader.channel_tag",
@@ -2159,39 +2105,26 @@ fn parse_controller(
     }
     cur.fixed_zeros(4, "RunHeader.reserved_24c")?;
 
+    let mut paths = Vec::with_capacity(13);
     for _ in 0..6 {
-        let _path = cur.fixed_utf16_slot(
+        paths.push(cur.fixed_utf16_slot(
             RUN_HEADER_PATH_SLOT_BYTES,
             StringRole::RunHeaderPath,
             "RunHeader.path_slot",
-        )?;
+        )?);
     }
 
     let param_e80 = cur.f64("RunHeader.param_e80")?;
     let param_e88 = cur.f64("RunHeader.param_e88")?;
-    check_f64_range(
-        param_e80,
-        1e-6,
-        1e5,
-        true,
-        rh_off + 0xE80,
-        "RunHeader.param_e80",
-    )?;
-    check_f64_range(
-        param_e88,
-        1e-6,
-        1e5,
-        true,
-        rh_off + 0xE88,
-        "RunHeader.param_e88",
-    )?;
+    domain::RUN_HEADER_PARAMETER.check(param_e80, rh_off + 0xE80, "RunHeader.param_e80")?;
+    domain::RUN_HEADER_PARAMETER.check(param_e88, rh_off + 0xE88, "RunHeader.param_e88")?;
 
     for _ in 0..7 {
-        let _path = cur.fixed_utf16_slot(
+        paths.push(cur.fixed_utf16_slot(
             RUN_HEADER_PATH_SLOT_BYTES,
             StringRole::RunHeaderPath,
             "RunHeader.path_slot_2",
-        )?;
+        )?);
     }
 
     cur.fixed_zeros(12, "RunHeader.reserved_1cc8")?;
@@ -2219,8 +2152,12 @@ fn parse_controller(
             format!("unexpected RunHeader pointer table flags ({unk_1ce8}, {unk_1cec})"),
         ));
     }
-    let scan_index_addr = to_usize(cur.u64_fixed("RunHeader.scan_index_addr")?, rh_off + 0x1CF0)?;
-    let data_addr = to_usize(cur.u64_fixed("RunHeader.data_addr")?, rh_off + 0x1CF8)?;
+    if cur.pos != rh_off + RUN_HEADER_SCAN_POINTERS {
+        return Err(cur.err(cur.pos, "RunHeader scan pointers are not at their offset"));
+    }
+    let pointers = ScanPointers::read(&mut cur)?;
+    let scan_index_addr = to_usize(pointers.index_addr, rh_off + RUN_HEADER_SCAN_POINTERS)?;
+    let data_addr = to_usize(pointers.data_addr, rh_off + RUN_HEADER_SCAN_POINTERS + 8)?;
     let inst_log_addr = to_usize(cur.u64_fixed("RunHeader.inst_log_addr")?, rh_off + 0x1D00)?;
     let error_log_addr = to_usize(cur.u64_fixed("RunHeader.error_log_addr")?, rh_off + 0x1D08)?;
     let tune_unused = cur.u64_fixed("RunHeader.tune_addr_unused")?;
@@ -2265,14 +2202,16 @@ fn parse_controller(
             format!("unexpected InstID header ({inst_unk}, {inst_kind}, {inst_flags})"),
         ));
     }
-    let inst_name = cur.pascal_utf16(StringRole::InstIdName, "InstID.name")?;
-    let inst_model = cur.pascal_utf16(StringRole::InstIdVendor, "InstID.model")?;
-    let _serial = cur.pascal_utf16(StringRole::InstIdVendor, "InstID.serial")?;
-    let _sw_ver = cur.pascal_utf16(StringRole::InstIdVendor, "InstID.sw_version")?;
-    let _hw_ver = cur.pascal_utf16(StringRole::InstIdVendor, "InstID.hw_version")?;
-    let _units1 = cur.pascal_utf16(StringRole::InstIdVendor, "InstID.units1")?;
-    let _units2 = cur.pascal_utf16(StringRole::InstIdVendor, "InstID.units2")?;
-    let _y_axis = cur.pascal_utf16(StringRole::InstIdVendor, "InstID.y_axis_label")?;
+    let inst_id = [
+        cur.pascal_utf16(StringRole::InstIdName, "InstID.name")?,
+        cur.pascal_utf16(StringRole::InstIdVendor, "InstID.model")?,
+        cur.pascal_utf16(StringRole::InstIdVendor, "InstID.serial")?,
+        cur.pascal_utf16(StringRole::InstIdVendor, "InstID.sw_version")?,
+        cur.pascal_utf16(StringRole::InstIdVendor, "InstID.hw_version")?,
+        cur.pascal_utf16(StringRole::InstIdVendor, "InstID.units1")?,
+        cur.pascal_utf16(StringRole::InstIdVendor, "InstID.units2")?,
+        cur.pascal_utf16(StringRole::InstIdVendor, "InstID.y_axis_label")?,
+    ];
 
     if kind != 0 {
         let pre_gdh = parse_generic_data_header(&mut cur, "Aux.PreStatusGDH")?;
@@ -2303,11 +2242,12 @@ fn parse_controller(
         )));
     }
     let mut cur = Cursor::new(data, inst_log_addr, error_log_addr, state);
+    let mut status_log = Vec::with_capacity(inst_log_count.min(1 << 16) as usize);
     for _ in 0..inst_log_count {
         let rt_at = cur.pos;
         let rt = cur.f32("InstLog.rt")?;
-        check_f32_range(rt, 1e-6, 1e5, true, rt_at, "InstLog.rt")?;
-        parse_generic_record(&mut cur, &status_gdh, true)?;
+        domain::MINUTES.check(f64::from(rt), rt_at, "InstLog.rt")?;
+        status_log.push((rt, parse_generic_record(&mut cur, &status_gdh, true)?));
     }
     if cur.pos != error_log_addr {
         return Err(cur.err(
@@ -2332,18 +2272,18 @@ fn parse_controller(
             format!("unexpected non-zero ErrorLog header {err_hdr}"),
         ));
     }
+    let mut error_log = Vec::with_capacity(error_log_count.min(1 << 16) as usize);
     for _ in 0..error_log_count {
         let rt_at = cur.pos;
         let rt = cur.f32("ErrorLog.rt")?;
-        check_f32_range(rt, 1e-6, 1e5, true, rt_at, "ErrorLog.rt")?;
-        let _msg = cur.pascal_utf16(StringRole::ErrorLogMessage, "ErrorLog.message")?;
+        domain::MINUTES.check(f64::from(rt), rt_at, "ErrorLog.rt")?;
+        error_log.push((
+            rt,
+            cur.pascal_utf16(StringRole::ErrorLogMessage, "ErrorLog.message")?,
+        ));
     }
 
-    let scan_count = if last_scan != 0 && last_scan >= first_scan {
-        last_scan - first_scan + 1
-    } else {
-        0
-    };
+    let scan_count = scan_count(first_scan, last_scan);
 
     if kind == 5 {
         if scan_count != 0 {
@@ -2387,11 +2327,23 @@ fn parse_controller(
             low_mz,
             high_mz,
             max_ion_current,
-            inst_name,
-            inst_model,
             scan_index_offset: scan_index_addr,
             data_offset: data_addr,
             scans: Vec::new(),
+            channel_tag,
+            run_header_paths: paths,
+            timing: (param_e80, param_e88),
+            inst_id_words: [inst_unk, inst_kind, inst_flags],
+            inst_id,
+            status_fields: status_gdh,
+            status_log,
+            error_log,
+            events: Vec::new(),
+            trailer_fields: Vec::new(),
+            tune_fields: Vec::new(),
+            tune_records: Vec::new(),
+            scan_records: Vec::new(),
+            scan_params: Vec::new(),
         });
     }
 
@@ -2403,7 +2355,8 @@ fn parse_controller(
         ));
     }
     let mut total_scan_events: u32 = 0;
-    for _ in 0..n_segments {
+    let mut events = Vec::new();
+    for segment in 0..n_segments {
         let n_events = cur.u32_fixed("ScanEvents.event_count")? as usize;
         if n_events > 1024 {
             return Err(cur.err(cur.pos - 4, format!("unreasonable event_count {n_events}")));
@@ -2431,6 +2384,7 @@ fn parse_controller(
                     format!("unexpected byte 0x{byte:02x} in ScanEvent preamble"),
                 ));
             }
+            let preamble = preamble.to_vec();
             let n_reactions = cur.u32_fixed("ScanEvent.reaction_count")? as usize;
             if n_reactions > 16 {
                 return Err(cur.err(
@@ -2438,33 +2392,21 @@ fn parse_controller(
                     format!("unreasonable ScanEvent.reaction_count {n_reactions}"),
                 ));
             }
+            let mut reactions = Vec::with_capacity(n_reactions);
             for _ in 0..n_reactions {
                 let r_at = cur.pos;
                 let precursor_mass = cur.f64("ScanEvent.Reaction.precursor_mass")?;
                 let isolation_width = cur.f64("ScanEvent.Reaction.isolation_width")?;
                 let collision_energy = cur.f64("ScanEvent.Reaction.collision_energy")?;
                 let ce_valid = cur.u32_fixed("ScanEvent.Reaction.collision_energy_valid")?;
-                check_f64_range(
-                    precursor_mass,
-                    1e-6,
-                    1e5,
-                    true,
-                    r_at,
-                    "ScanEvent.Reaction.precursor_mass",
-                )?;
-                check_f64_range(
+                domain::MZ.check(precursor_mass, r_at, "ScanEvent.Reaction.precursor_mass")?;
+                domain::ISOLATION_WIDTH.check(
                     isolation_width,
-                    1e-6,
-                    1e4,
-                    true,
                     r_at + 8,
                     "ScanEvent.Reaction.isolation_width",
                 )?;
-                check_f64_range(
+                domain::COLLISION_ENERGY.check(
                     collision_energy,
-                    1e-6,
-                    1e4,
-                    true,
                     r_at + 16,
                     "ScanEvent.Reaction.collision_energy",
                 )?;
@@ -2475,6 +2417,12 @@ fn parse_controller(
                     ));
                 }
                 cur.fixed_zeros(28, "ScanEvent.Reaction.reserved")?;
+                reactions.push(ParsedReaction {
+                    precursor_mz: precursor_mass,
+                    isolation_width,
+                    collision_energy,
+                    collision_energy_valid: ce_valid == 1,
+                });
             }
             let n_mass_ranges = cur.u32_fixed("ScanEvent.mass_range_count")? as usize;
             if n_mass_ranges > 1024 {
@@ -2483,24 +2431,35 @@ fn parse_controller(
                     format!("unreasonable mass_range_count {n_mass_ranges}"),
                 ));
             }
+            let mut mass_ranges = Vec::with_capacity(n_mass_ranges);
             for _ in 0..n_mass_ranges {
                 let lo_at = cur.pos;
                 let lo = cur.f64("ScanEvent.mass_range.low")?;
                 let hi = cur.f64("ScanEvent.mass_range.high")?;
-                check_f64_range(lo, 1e-6, 1e5, true, lo_at, "ScanEvent.mass_range.low")?;
-                check_f64_range(hi, 1e-6, 1e5, true, lo_at + 8, "ScanEvent.mass_range.high")?;
+                domain::MZ.check(lo, lo_at, "ScanEvent.mass_range.low")?;
+                domain::MZ.check(hi, lo_at + 8, "ScanEvent.mass_range.high")?;
                 if lo > hi {
                     return Err(cur.err(lo_at, "inverted ScanEvent mass range"));
                 }
+                mass_ranges.push((lo, hi));
             }
             cur.fixed_zeros(12, "ScanEvent.post_mass_ranges_reserved")?;
-            let _ev_name = cur.pascal_utf16(StringRole::ScanEventName, "ScanEvent.name")?;
+            let name = cur.pascal_utf16(StringRole::ScanEventName, "ScanEvent.name")?;
+            events.push(ParsedScanEvent {
+                segment: segment as u32,
+                preamble_at: pre_at,
+                preamble,
+                reactions,
+                mass_ranges,
+                name,
+            });
         }
     }
 
     let trailer_gdh = parse_generic_data_header(&mut cur, "TrailerGDH")?;
     let tune_gdh = parse_generic_data_header(&mut cur, "TuneGDH")?;
     let tune_row_size = generic_row_size(&tune_gdh)?;
+    let mut tune_records = Vec::new();
     if tune_row_size == 0 {
         if cur.pos != scan_index_addr {
             return Err(cur.err(
@@ -2521,7 +2480,7 @@ fn parse_controller(
         }
         let n_tune = rem / tune_row_size;
         for _ in 0..n_tune {
-            parse_generic_record(&mut cur, &tune_gdh, false)?;
+            tune_records.push(parse_generic_record(&mut cur, &tune_gdh, false)?);
         }
     }
     debug_assert_eq!(cur.pos, scan_index_addr);
@@ -2551,12 +2510,15 @@ fn parse_controller(
     let mut scan_entries = Vec::with_capacity(scan_count_usize);
     for scan_idx in 0..scan_count_usize {
         let entry_at = cur.pos;
-        let off32 = cur.u32_fixed("ScanIndex.offset_32")?;
-        let idx = cur.u32("ScanIndex.index")?;
-        let ev = cur.u32("ScanIndex.scan_event")?;
-        let scan_num = cur.u32("ScanIndex.scan_number")?;
-        let pkt_sz = cur.u32("ScanIndex.packet_size")?;
-        let unk = cur.u32("ScanIndex.unknown")?;
+        let entry = IndexEntry::read(&mut cur)?;
+        let (off32, idx, ev, scan_num, pkt_sz, unk) = (
+            entry.offset_32,
+            entry.index,
+            entry.scan_type,
+            entry.scan_number,
+            entry.packet_type,
+            entry.packet_count,
+        );
         let expected_scan_num =
             first_scan.saturating_add(u32::try_from(scan_idx).unwrap_or(u32::MAX));
         if off32 != 0
@@ -2571,63 +2533,42 @@ fn parse_controller(
                 format!("unexpected ScanIndex header fields ({off32}, {idx}, {ev}, {scan_num}, {pkt_sz}, {unk})"),
             ));
         }
-        let rt_min = cur.f64("ScanIndex.start_time_min")?;
-        let tic = cur.f64("ScanIndex.total_ion_current")?;
-        let base_int = cur.f64("ScanIndex.base_peak_intensity")?;
-        let base_mz = cur.f64("ScanIndex.base_peak_mz")?;
-        let s_low = cur.f64("ScanIndex.low_mz")?;
-        let s_high = cur.f64("ScanIndex.high_mz")?;
-        check_f64_range(
-            rt_min,
-            1e-6,
-            1e5,
-            true,
-            entry_at + 24,
-            "ScanIndex.start_time_min",
-        )?;
-        check_f64_range(
-            tic.abs(),
-            1e-6,
-            1e15,
-            true,
-            entry_at + 32,
-            "ScanIndex.total_ion_current",
-        )?;
-        check_f64_range(
-            base_int.abs(),
-            1e-6,
-            1e15,
-            true,
+        let (rt_min, tic, base_int, base_mz, s_low, s_high) = (
+            entry.start_time_min,
+            entry.total_ion_current,
+            entry.base_peak_intensity,
+            entry.base_peak_mz,
+            entry.low_mz,
+            entry.high_mz,
+        );
+        domain::MINUTES.check(rt_min, entry_at + 24, "ScanIndex.start_time_min")?;
+        domain::SIGNED_ION_CURRENT.check(tic, entry_at + 32, "ScanIndex.total_ion_current")?;
+        domain::SIGNED_ION_CURRENT.check(
+            base_int,
             entry_at + 40,
             "ScanIndex.base_peak_intensity",
         )?;
-        check_f64_range(
-            base_mz,
-            1e-6,
-            1e5,
-            true,
-            entry_at + 48,
-            "ScanIndex.base_peak_mz",
-        )?;
-        check_f64_range(s_low, 1e-6, 1e5, true, entry_at + 56, "ScanIndex.low_mz")?;
-        check_f64_range(s_high, 1e-6, 1e5, true, entry_at + 64, "ScanIndex.high_mz")?;
+        domain::MZ.check(base_mz, entry_at + 48, "ScanIndex.base_peak_mz")?;
+        domain::MZ.check(s_low, entry_at + 56, "ScanIndex.low_mz")?;
+        domain::MZ.check(s_high, entry_at + 64, "ScanIndex.high_mz")?;
         if s_low > s_high {
             return Err(cur.err(entry_at + 56, "inverted ScanIndex m/z range"));
         }
-        let pkt_off = to_usize(cur.u64_fixed("ScanIndex.packet_offset")?, cur.pos - 8)?;
-        let tail = cur.u64_fixed("ScanIndex.tail")?;
+        let pkt_off = to_usize(entry.packet_offset, entry_at + 72)?;
+        let tail = entry.tail;
         if tail != 0 {
             return Err(cur.err(
                 entry_at + 80,
                 format!("unexpected non-zero ScanIndex.tail 0x{tail:x}"),
             ));
         }
-        scan_entries.push((rt_min, tic, pkt_off));
+        scan_entries.push((pkt_off, entry));
     }
     debug_assert_eq!(cur.pos, index_end);
 
     let mut scans = Vec::with_capacity(scan_count_usize);
-    for (rt_min, tic, pkt_off) in scan_entries {
+    let mut scan_records = Vec::with_capacity(scan_count_usize);
+    for (pkt_off, entry) in scan_entries {
         let rec_abs = data_addr.checked_add(pkt_off).ok_or_else(|| {
             InstrumentError::InvalidThermo("scan packet offset overflow".to_owned())
         })?;
@@ -2642,47 +2583,33 @@ fn parse_controller(
             })?;
 
         let mut rcur = Cursor::new(data, rec_abs, rec_end, state);
-        let profile_sz = rcur.u32("PacketHeader.profile_size")?;
+        let header = PacketHeader::read(&mut rcur)?;
+        let profile_sz = header.profile_size;
         if profile_sz != 0 {
             return Err(rcur.err(
                 rec_abs,
                 format!("unsupported non-zero profile_size {profile_sz} in scan PacketHeader"),
             ));
         }
-        let p_low_mz = rcur.f32("PacketHeader.low_mz")?;
-        let p_high_mz = rcur.f32("PacketHeader.high_mz")?;
-        let p_unk_f64 = rcur.f64("PacketHeader.unknown_0c")?;
-        check_f32_range(
-            p_low_mz,
-            1e-6,
-            1e5,
-            true,
-            rec_abs + 4,
-            "PacketHeader.low_mz",
-        )?;
-        check_f32_range(
-            p_high_mz,
-            1e-6,
-            1e5,
-            true,
-            rec_abs + 8,
-            "PacketHeader.high_mz",
-        )?;
+        let (p_low_mz, p_high_mz, p_unk_f64) = (header.low_mz, header.high_mz, header.value_0c);
+        domain::MZ.check(f64::from(p_low_mz), rec_abs + 4, "PacketHeader.low_mz")?;
+        domain::MZ.check(f64::from(p_high_mz), rec_abs + 8, "PacketHeader.high_mz")?;
         if p_low_mz > p_high_mz {
             return Err(rcur.err(rec_abs + 4, "inverted PacketHeader m/z range"));
         }
-        check_f64_range(
-            p_unk_f64,
-            1e-6,
-            1e4,
-            true,
-            rec_abs + 12,
-            "PacketHeader.unknown_0c",
+        domain::PACKET_VALUE.check(p_unk_f64, rec_abs + 12, "PacketHeader.unknown_0c")?;
+        reserved_zeros(
+            &header.reserved_18,
+            rec_abs + 24,
+            "PacketHeader.reserved_18",
         )?;
-        let peaks_rel = rcur.u32_fixed("PacketHeader.peaks_start")? as usize;
-        rcur.fixed_zeros(24, "PacketHeader.reserved_18")?;
-        let peaks_bytes = rcur.u32("PacketHeader.peaks_bytes")? as usize;
-        rcur.fixed_zeros(4, "PacketHeader.reserved_34")?;
+        let peaks_rel = header.peaks_start as usize;
+        let peaks_bytes = header.peaks_bytes as usize;
+        reserved_zeros(
+            &header.reserved_34,
+            rec_abs + 52,
+            "PacketHeader.reserved_34",
+        )?;
 
         if !peaks_bytes.is_multiple_of(8) {
             return Err(InstrumentError::InvalidThermo(format!(
@@ -2702,12 +2629,14 @@ fn parse_controller(
                 "byte {peaks_abs}: scan peaks ({peaks_bytes}B) + flags ({n_peaks}B) end at 0x{expected_rec:x}, expected PacketHeader at 0x{rec_abs:x}"
             )));
         }
+        let (mut mz, mut intensity) = (Vec::new(), Vec::new());
         if peaks_bytes > 0 {
             let mut pcur = Cursor::new(data, peaks_abs, rec_abs, state);
             let peaks_raw = pcur.numeric_array(peaks_bytes, "ScanData.peaks")?;
-            for (k, chunk) in peaks_raw.as_chunks::<8>().0.iter().enumerate() {
-                let mz = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                let inten = f32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+            (mz, intensity) = peak_pairs(peaks_raw).ok_or_else(|| {
+                InstrumentError::InvalidThermo(format!("byte {peaks_abs}: ragged peak pairs"))
+            })?;
+            for (k, (&mz, &inten)) in mz.iter().zip(&intensity).enumerate() {
                 check_f32_range(
                     mz.abs(),
                     0.1,
@@ -2733,7 +2662,29 @@ fn parse_controller(
                 )));
             }
         }
-        scans.push((rt_min, tic, peaks_abs, peaks_bytes));
+        scans.push((
+            entry.start_time_min,
+            entry.total_ion_current,
+            peaks_abs,
+            peaks_bytes,
+        ));
+        scan_records.push(ParsedScan {
+            scan_type: entry.scan_type,
+            scan_number: entry.scan_number,
+            packet_type: entry.packet_type,
+            packet_count: entry.packet_count,
+            start_time_min: entry.start_time_min,
+            total_ion_current: entry.total_ion_current,
+            base_peak_intensity: entry.base_peak_intensity,
+            base_peak_mz: entry.base_peak_mz,
+            low_mz: entry.low_mz,
+            high_mz: entry.high_mz,
+            packet_low_mz: p_low_mz,
+            packet_high_mz: p_high_mz,
+            packet_value_0c: p_unk_f64,
+            mz,
+            intensity,
+        });
     }
 
     if scan_params_addr < trailer_addr || scan_params_addr > data.len() {
@@ -2773,8 +2724,9 @@ fn parse_controller(
         })?;
     let mut scur = Cursor::new(data, scan_params_addr, scan_params_end, state);
     scur.fixed_zeros(4, "ScanParams.header")?;
+    let mut scan_params = Vec::with_capacity(scan_count_usize);
     for _ in 0..scan_count_usize {
-        parse_generic_record(&mut scur, &trailer_gdh, false)?;
+        scan_params.push(parse_generic_record(&mut scur, &trailer_gdh, false)?);
     }
 
     Ok(ParsedController {
@@ -2790,24 +2742,27 @@ fn parse_controller(
         low_mz,
         high_mz,
         max_ion_current,
-        inst_name,
-        inst_model,
         scan_index_offset: scan_index_addr,
         data_offset: data_addr,
         scans,
+        channel_tag,
+        run_header_paths: paths,
+        timing: (param_e80, param_e88),
+        inst_id_words: [inst_unk, inst_kind, inst_flags],
+        inst_id,
+        status_fields: status_gdh,
+        status_log,
+        error_log,
+        events,
+        trailer_fields: trailer_gdh,
+        tune_fields: tune_gdh,
+        tune_records,
+        scan_records,
+        scan_params,
     })
 }
 
-struct GenericFieldDesc {
-    dtype: u32,
-    length: usize,
-    label: String,
-}
-
-fn parse_generic_data_header(
-    cur: &mut Cursor<'_, '_>,
-    what: &str,
-) -> Result<Vec<GenericFieldDesc>> {
+fn parse_generic_data_header(cur: &mut Cursor<'_, '_>, what: &str) -> Result<Vec<GenericField>> {
     let count = cur.u32_fixed(what)? as usize;
     if count > 4096 {
         return Err(cur.err(
@@ -2845,7 +2800,7 @@ fn parse_generic_data_header(
             StringRole::GenericHeaderLabel,
             "GenericDataDescriptor.label",
         )?;
-        descs.push(GenericFieldDesc {
+        descs.push(GenericField {
             dtype,
             length,
             label,
@@ -2854,7 +2809,7 @@ fn parse_generic_data_header(
     Ok(descs)
 }
 
-fn generic_row_size(descs: &[GenericFieldDesc]) -> Result<usize> {
+fn generic_row_size(descs: &[GenericField]) -> Result<usize> {
     let mut total = 0usize;
     for d in descs {
         let add = match d.dtype {
@@ -2882,45 +2837,42 @@ fn generic_row_size(descs: &[GenericFieldDesc]) -> Result<usize> {
 
 fn parse_generic_record(
     cur: &mut Cursor<'_, '_>,
-    descs: &[GenericFieldDesc],
+    descs: &[GenericField],
     is_status_log: bool,
-) -> Result<()> {
+) -> Result<Vec<GenericValue>> {
     let mut property_name = String::new();
+    let mut values = Vec::with_capacity(descs.len());
     for d in descs {
-        match d.dtype {
-            0 => {}
+        let value = match d.dtype {
+            0 => GenericValue::Heading,
             1..=3 => {
                 let at = cur.pos;
                 let b = cur.u8_fixed("GenericRecord.flag")?;
                 if b > 1 {
                     return Err(cur.err(at, format!("invalid GenericRecord boolean flag {b}")));
                 }
+                GenericValue::Flag(b == 1)
             }
-            4 | 5 => {
-                let _b = cur.u8("GenericRecord.byte")?;
-            }
-            6 => {
-                let _v = cur.i16("GenericRecord.i16")?;
-            }
+            4 => GenericValue::Integer(i64::from(cur.u8("GenericRecord.byte")?.cast_signed())),
+            5 => GenericValue::Integer(i64::from(cur.u8("GenericRecord.byte")?)),
+            6 => GenericValue::Integer(i64::from(cur.i16("GenericRecord.i16")?)),
             7 => {
                 let at = cur.pos;
                 let v = cur.u16("GenericRecord.u16")?;
                 if v > 4096 {
                     return Err(cur.err(at, format!("out-of-range GenericRecord u16 {v}")));
                 }
+                GenericValue::Integer(i64::from(v))
             }
-            8 => {
-                let _v = cur.i32("GenericRecord.i32")?;
-            }
-            9 => {
-                let _v = cur.u32("GenericRecord.u32")?;
-            }
+            8 => GenericValue::Integer(i64::from(cur.i32("GenericRecord.i32")?)),
+            9 => GenericValue::Integer(i64::from(cur.u32("GenericRecord.u32")?)),
             10 => {
                 let at = cur.pos;
                 let v = cur.f32("GenericRecord.f32")?;
                 if v != 0.0 && (!v.is_finite() || v.abs() < 1e-8 || v.abs() > 1e9) {
                     return Err(cur.err(at, format!("out-of-range GenericRecord f32 {v}")));
                 }
+                GenericValue::Float(f64::from(v))
             }
             11 => {
                 let at = cur.pos;
@@ -2928,13 +2880,15 @@ fn parse_generic_record(
                 if v != 0.0 && (!v.is_finite() || v.abs() < 1e-12 || v.abs() > 1e12) {
                     return Err(cur.err(at, format!("out-of-range GenericRecord f64 {v}")));
                 }
+                GenericValue::Float(v)
             }
             12 => {
                 let role = generic_string_role(&d.label, &property_name, is_status_log);
                 let val = cur.fixed_ascii_slot(d.length, role, "GenericRecord.ascii")?;
                 if is_status_log && d.label == "Property name" {
-                    property_name = val;
+                    property_name.clone_from(&val);
                 }
+                GenericValue::Text(role, val)
             }
             13 => {
                 let byte_len = d
@@ -2944,8 +2898,9 @@ fn parse_generic_record(
                 let role = generic_string_role(&d.label, &property_name, is_status_log);
                 let val = cur.fixed_utf16_slot(byte_len, role, "GenericRecord.utf16")?;
                 if is_status_log && d.label == "Property name" {
-                    property_name = val;
+                    property_name.clone_from(&val);
                 }
+                GenericValue::Text(role, val)
             }
             other => {
                 return Err(cur.err(
@@ -2953,9 +2908,10 @@ fn parse_generic_record(
                     format!("unsupported GenericDataDescriptor type {other}"),
                 ));
             }
-        }
+        };
+        values.push(value);
     }
-    Ok(())
+    Ok(values)
 }
 
 fn generic_string_role(label: &str, property_name: &str, is_status_log: bool) -> StringRole {
@@ -3018,48 +2974,19 @@ pub(crate) fn parse_run_prefix(data: &[u8]) -> Result<RunPrefix> {
     let mut inst_model = None;
 
     if let Some(rh_off) = ms_off {
-        if let Some(min_end) = rh_off.checked_add(0x58)
-            && min_end <= data.len()
+        if rh_off
+            .checked_add(0x58)
+            .is_some_and(|end| end <= data.len())
         {
-            let first = u32::from_le_bytes([
-                data[rh_off + 8],
-                data[rh_off + 9],
-                data[rh_off + 10],
-                data[rh_off + 11],
-            ]);
-            let last = u32::from_le_bytes([
-                data[rh_off + 12],
-                data[rh_off + 13],
-                data[rh_off + 14],
-                data[rh_off + 15],
-            ]);
-            let count_u64 = if last != 0 && last >= first {
-                u64::from(last) - u64::from(first) + 1
-            } else {
-                0
-            };
-            scans = u32::try_from(count_u64).unwrap_or(u32::MAX);
-            let t0 = f64::from_le_bytes([
-                data[rh_off + 0x48],
-                data[rh_off + 0x49],
-                data[rh_off + 0x4A],
-                data[rh_off + 0x4B],
-                data[rh_off + 0x4C],
-                data[rh_off + 0x4D],
-                data[rh_off + 0x4E],
-                data[rh_off + 0x4F],
-            ]);
-            let t1 = f64::from_le_bytes([
-                data[rh_off + 0x50],
-                data[rh_off + 0x51],
-                data[rh_off + 0x52],
-                data[rh_off + 0x53],
-                data[rh_off + 0x54],
-                data[rh_off + 0x55],
-                data[rh_off + 0x56],
-                data[rh_off + 0x57],
-            ]);
-            minutes = Some((t0, t1));
+            let mut info_state = ParseState::default();
+            let info = SampleInfo::read(&mut Cursor::new(
+                data,
+                rh_off,
+                rh_off + 0x58,
+                &mut info_state,
+            ))?;
+            scans = info.bounds.count();
+            minutes = Some((info.start_time, info.end_time));
         }
         if let Some(inst_start) = rh_off.checked_add(RUN_HEADER_LEN + 12)
             && inst_start < data.len()

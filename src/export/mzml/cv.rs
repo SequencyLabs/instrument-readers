@@ -49,6 +49,11 @@ const fn number(accession: &'static str, name: &'static str) -> Term {
 
 pub(crate) const MS1_SPECTRUM: Term = flag("MS:1000579", "MS1 spectrum");
 pub(crate) const MSN_SPECTRUM: Term = flag("MS:1000580", "MSn spectrum");
+pub(crate) const EMR_SPECTRUM: Term = flag("MS:1000804", "electromagnetic radiation spectrum");
+pub(crate) const LOWEST_OBSERVED_WAVELENGTH: Term =
+    number("MS:1000619", "lowest observed wavelength");
+pub(crate) const HIGHEST_OBSERVED_WAVELENGTH: Term =
+    number("MS:1000618", "highest observed wavelength");
 pub(crate) const MS_LEVEL: Term = number("MS:1000511", "ms level");
 pub(crate) const POSITIVE_SCAN: Term = flag("MS:1000130", "positive scan");
 pub(crate) const NEGATIVE_SCAN: Term = flag("MS:1000129", "negative scan");
@@ -74,6 +79,7 @@ pub(crate) const DETECTION_WAVELENGTH: Term = number("MS:1004058", "detection wa
 pub(crate) const MZ_ARRAY: Term = flag("MS:1000514", "m/z array");
 pub(crate) const INTENSITY_ARRAY: Term = flag("MS:1000515", "intensity array");
 pub(crate) const TIME_ARRAY: Term = flag("MS:1000595", "time array");
+pub(crate) const WAVELENGTH_ARRAY: Term = flag("MS:1000617", "wavelength array");
 pub(crate) const FLOAT_64: Term = flag("MS:1000523", "64-bit float");
 pub(crate) const NO_COMPRESSION: Term = flag("MS:1000576", "no compression");
 pub(crate) const ZLIB_COMPRESSION: Term = flag("MS:1000574", "zlib compression");
@@ -108,6 +114,9 @@ pub(crate) const ELECTRONVOLT: Term = flag("UO:0000266", "electronvolt");
 pub(crate) const TERMS: &[Term] = &[
     MS1_SPECTRUM,
     MSN_SPECTRUM,
+    EMR_SPECTRUM,
+    LOWEST_OBSERVED_WAVELENGTH,
+    HIGHEST_OBSERVED_WAVELENGTH,
     MS_LEVEL,
     POSITIVE_SCAN,
     NEGATIVE_SCAN,
@@ -128,6 +137,7 @@ pub(crate) const TERMS: &[Term] = &[
     MZ_ARRAY,
     INTENSITY_ARRAY,
     TIME_ARRAY,
+    WAVELENGTH_ARRAY,
     FLOAT_64,
     NO_COMPRESSION,
     ZLIB_COMPRESSION,

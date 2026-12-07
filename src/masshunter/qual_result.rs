@@ -376,7 +376,7 @@ impl<'a> Parser<'a> {
 
     fn meta_text(&mut self, role: StringRole) -> Result<Rc<str>> {
         let (r, _, s) = self.lps(role)?;
-        if super::types::contains_han(s) || contains_windows_path(s) {
+        if crate::document::contains_han(s) || contains_windows_path(s) {
             return Err(invalid(
                 r.start,
                 format!("unexpected localized or path text in metadata string {s:?}"),
@@ -1044,7 +1044,7 @@ impl<'a> Parser<'a> {
                 .map_err(|e| invalid(s.text.start, format!("invalid UTF-8 string: {e}")))?;
             match role {
                 StringRole::VendorCode => {
-                    if super::types::contains_han(text) || contains_windows_path(text) {
+                    if crate::document::contains_han(text) || contains_windows_path(text) {
                         return Err(invalid(
                             s.text.start,
                             "unexpected localized or path text in vendor QualResult.bin string",

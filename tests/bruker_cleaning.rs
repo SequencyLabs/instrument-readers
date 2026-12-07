@@ -4,7 +4,8 @@
 
 #![allow(clippy::unwrap_used)]
 
-use sequency_instruments::bruker::{BrukerFileKind, FieldKind, contains_han, parse_file};
+use sequency_instruments::bruker::{BrukerFileKind, FieldKind, parse_file};
+use sequency_instruments::document::contains_han;
 use sequency_instruments::written::measure::{Shipped, changed};
 use sequency_instruments::written::{self, Cleaner, Words};
 use std::collections::HashMap;

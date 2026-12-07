@@ -16,7 +16,6 @@ use sequency_instruments::chromeleon;
 use sequency_instruments::detect;
 use sequency_instruments::masshunter::{self, MassHunterBinner, MassHunterScan};
 use sequency_instruments::mnova;
-use sequency_instruments::netcdf::NetCdfFile;
 use sequency_instruments::newstyle;
 use sequency_instruments::ole::{self, OleFile};
 use sequency_instruments::omnic;
@@ -293,6 +292,7 @@ fn build_minimal_omnic(title: &str) -> Vec<u8> {
     buf[322..326].copy_from_slice(&(pts_off as u32).to_le_bytes());
     buf[326..330].copy_from_slice(&(pts_len as u32).to_le_bytes());
     buf[hdr_off + 4..hdr_off + 8].copy_from_slice(&4i32.to_le_bytes());
+    buf[hdr_off + 8] = 1;
     buf[hdr_off + 12] = 17;
     buf[hdr_off + 16..hdr_off + 20].copy_from_slice(&4000.0f32.to_le_bytes());
     buf[hdr_off + 20..hdr_off + 24].copy_from_slice(&400.0f32.to_le_bytes());
@@ -469,7 +469,7 @@ fn seeds_parse() {
     OleFile::parse(&ole_seed).unwrap();
 
     let cdf_seed = build_minimal_cdf("SAMP01");
-    NetCdfFile::parse(&cdf_seed).unwrap();
+    andi::document::read_document(&cdf_seed).unwrap();
     andi::read_cdf(&cdf_seed).unwrap();
 
     chemstation::read_ch(&build_minimal_ch()).unwrap();
@@ -600,17 +600,8 @@ proptest! {
     fn arbitrary_bytes_never_panic_netcdf_and_andi(
         data in prop::collection::vec(any::<u8>(), 0..2048),
     ) {
-        if let Ok(nc) = NetCdfFile::parse(&data) {
-            let _ = nc.dimensions();
-            let _ = nc.global_attrs();
-            for var in nc.variables().iter().take(16) {
-                let _ = nc.read_var_f64(&var.name);
-                let _ = nc.read_var_scalar_f64(&var.name);
-                let _ = nc.read_var_string(&var.name);
-                let _ = nc.read_var_strings(&var.name);
-            }
-        }
         let _ = andi::parse_cdf(&data);
+        let _ = andi::document::read_document(&data);
         let _ = andi::read_cdf(&data);
     }
 
@@ -927,7 +918,7 @@ proptest! {
 
         let cdf_seed = build_minimal_cdf("SAMP01");
         let mutated_cdf = apply_mutations(&cdf_seed, &mutations);
-        let _ = NetCdfFile::parse(&mutated_cdf);
+        let _ = andi::document::read_document(&mutated_cdf);
         let _ = andi::parse_cdf(&mutated_cdf);
         let _ = andi::read_cdf(&mutated_cdf);
         let _ = written::read("andi", "run.cdf", &mutated_cdf);

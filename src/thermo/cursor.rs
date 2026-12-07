@@ -88,16 +88,14 @@ impl<'a, 's> Cursor<'a, 's> {
     pub(crate) fn fixed_zeros(&mut self, n: usize, what: &str) -> Result<()> {
         let start = self.pos;
         let bytes = self.take(n, what, FieldKind::Fixed)?;
-        if let Some(rel) = bytes.iter().position(|&b| b != 0) {
-            return Err(self.err(
-                start + rel,
-                format!(
-                    "unexpected non-zero byte 0x{:02x} in reserved {what}",
-                    bytes[rel]
-                ),
-            ));
-        }
-        Ok(())
+        reserved_zeros(bytes, start, what)
+    }
+
+    /// Reads `N` fixed bytes as an array.
+    pub(crate) fn array<const N: usize>(&mut self, what: &str) -> Result<[u8; N]> {
+        let mut out = [0u8; N];
+        out.copy_from_slice(self.take(N, what, FieldKind::Fixed)?);
+        Ok(out)
     }
 
     pub(crate) fn numeric_array(&mut self, n: usize, what: &str) -> Result<&'a [u8]> {
@@ -310,6 +308,18 @@ impl<'a, 's> Cursor<'a, 's> {
 }
 
 /// Strictly decodes an even-length UTF-16LE byte slice into a Rust `String`.
+/// Refuses reserved bytes read at outer-file offset `start` unless every one is zero.
+pub(crate) fn reserved_zeros(bytes: &[u8], start: usize, what: &str) -> Result<()> {
+    match bytes.iter().position(|&b| b != 0) {
+        Some(rel) => Err(InstrumentError::InvalidThermo(format!(
+            "byte {}: unexpected non-zero byte 0x{:02x} in reserved {what}",
+            start + rel,
+            bytes[rel]
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn decode_strict_utf16le(bytes: &[u8]) -> std::result::Result<String, &'static str> {
     if !bytes.len().is_multiple_of(2) {
         return Err("odd byte count");

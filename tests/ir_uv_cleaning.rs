@@ -84,6 +84,7 @@ fn build_omnic_key_130_00ab(kind: u16, table_name: &[u8], body: &[u8]) -> Vec<u8
 fn build_rich_omnic_spa() -> Vec<u8> {
     let mut key2 = vec![0u8; 140];
     key2[4..8].copy_from_slice(&4i32.to_le_bytes());
+    key2[8] = 1;
     key2[12] = 16;
     key2[16..20].copy_from_slice(&4000.0f32.to_le_bytes());
     key2[20..24].copy_from_slice(&400.0f32.to_le_bytes());

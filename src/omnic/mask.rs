@@ -159,7 +159,6 @@ pub fn select_fields_to_mask(data: &[u8], doc: &ParsedSpa) -> Vec<MaskedField> {
                     &mut |a, z| push(a, z, false),
                 );
             }
-            StringRole::TableName => {}
         }
     }
 

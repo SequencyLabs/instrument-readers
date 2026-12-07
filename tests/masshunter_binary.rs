@@ -53,7 +53,7 @@ const SYNTHETIC_XSD: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
 </xs:schema>"#;
 
 fn contains_han(s: &str) -> bool {
-    regex::Regex::new(r"\p{Han}").is_ok_and(|re| re.is_match(s))
+    sequency_instruments::document::contains_han(s)
 }
 
 fn cleaner_with(words: &[&str]) -> Cleaner {

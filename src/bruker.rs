@@ -19,7 +19,7 @@ mod types;
 pub use mask::{MaskedField, parse_file, select_fields_to_mask};
 pub use types::{
     BrukerFileKind, ByteSpan, FieldKind, ParsedBrukerFile, StringEncoding, StringField, StringRole,
-    contains_han, verify_byte_coverage,
+    verify_byte_coverage,
 };
 
 /// Endianness of a Bruker binary `1r` processed spectrum (`BYTORDP`).

@@ -1,14 +1,28 @@
-//! Pure-Rust ANDI Chromatography (ASTM E1947) reader built on [`crate::netcdf`].
+//! Pure-Rust ANDI Chromatography (ASTM E1947) reader.
 //!
 //! Extracts chromatography metadata, detector traces, and integrated peak tables from classic
-//! (`CDF\x01`) and 64-bit offset (`CDF\x02`) netCDF-3 files.
+//! (`CDF\x01`) and 64-bit offset (`CDF\x02`) netCDF-3 files. Every value comes from the file's typed
+//! document ([`document::read_document`]), so a file the document refuses is refused here too. Every number is read
+//! through [`document::Variable::values`], which applies the scaling, fill and range attributes. Each text the dataset
+//! gives is a text slot's value in the review store the reader returns beside the document. The document's
+//! `ALLOWED_DROPPED`, on its `crate::document::Document` implementation, names each kind of run it drops and why.
+
+mod contract;
+pub mod decimal;
+pub mod document;
+mod grammar;
+mod name;
+mod values;
+mod vocabulary;
 
 use serde::{Deserialize, Serialize};
 
+use self::document::{AndiDocument, Data, Values, Variable};
 use crate::binary::round_digits;
+use crate::document::{Decoded, ReviewTexts};
 use crate::error::Result;
-pub use crate::netcdf::{NcAttrValue, NcDimension, NcType, NcVariable, NetCdfFile, NetCdfVersion};
-use crate::netcdf::{custom_fill_value, is_valid_number};
+use crate::netcdf::invalid;
+pub use crate::netcdf::{DropKind, NcType, NetCdfVersion};
 use crate::types::{InstrumentMethod, InstrumentReading, Peak, Technique, Trace, VendorFormat};
 
 /// Integrated peak extracted from an ANDI Chromatography `.cdf` peak table.
@@ -83,59 +97,44 @@ pub struct AndiDataset {
 
 /// Parses an ANDI Chromatography netCDF-3 `.cdf` buffer into an [`AndiDataset`].
 pub fn parse_cdf(data: &[u8]) -> Result<AndiDataset> {
-    let nc = NetCdfFile::parse(data)?;
+    let Decoded { document, review } = document::read_document(data)?;
+    from_document(&document, &review)
+}
 
-    let sample_name = nc.global_str("sample_name").map(ToOwned::to_owned);
-    let operator_name = nc.global_str("operator_name").map(ToOwned::to_owned);
-    let detection_method_name = nc
-        .global_str("detection_method_name")
-        .map(ToOwned::to_owned);
-    let injection_date_time_stamp = nc
-        .global_str("injection_date_time_stamp")
-        .map(ToOwned::to_owned);
-    let acquired_at = nc
-        .global_str("dataset_date_time_stamp")
-        .or_else(|| nc.global_str("injection_date_time_stamp"))
-        .map(normalize_andi_timestamp);
-    let detector_name = nc
-        .global_str("detector_name")
-        .map(ToOwned::to_owned)
-        .or(nc.read_var_string("detector_name")?);
-    let experiment_title = nc.global_str("experiment_title").map(ToOwned::to_owned);
-    let source_file_reference = nc
-        .global_str("source_file_reference")
-        .map(ToOwned::to_owned);
-    let detector_unit = nc
-        .read_var_string("detector_unit")?
-        .or_else(|| nc.global_str("detector_unit").map(ToOwned::to_owned))
-        .or_else(|| {
-            nc.variable("ordinate_values")
-                .and_then(|v| v.attrs.get("units"))
-                .and_then(NcAttrValue::as_str)
-                .map(ToOwned::to_owned)
-        });
+/// The dataset a decoded ANDI document and its review store give.
+fn from_document(doc: &AndiDocument, review: &ReviewTexts) -> Result<AndiDataset> {
+    let global_str = |name: &str| doc.global(name).and_then(|v| text(v, review));
+    let sample_name = global_str("sample_name");
+    let operator_name = global_str("operator_name");
+    let detection_method_name = global_str("detection_method_name");
+    let injection_date_time_stamp = global_str("injection_date_time_stamp");
+    let acquired_at = global_str("dataset_date_time_stamp")
+        .or_else(|| global_str("injection_date_time_stamp"))
+        .map(|raw| normalize_andi_timestamp(&raw));
+    let detector_name = global_str("detector_name");
+    let experiment_title = global_str("experiment_title");
+    let source_file_reference = global_str("source_file_reference");
+    let detector_unit = global_str("detector_unit")
+        .or_else(|| doc.signal().and_then(|v| var_attr_str(v, "units", review)));
 
-    let delay_time_s = read_time_scalar_seconds(&nc, "actual_delay_time")?;
-    let run_time_length_s = read_time_scalar_seconds(&nc, "actual_run_time_length")?;
-    let sampling_interval_s = read_time_scalar_seconds(&nc, "actual_sampling_interval")?;
+    let delay_time_s = doc.seconds("actual_delay_time");
+    let run_time_length_s = doc.seconds("actual_run_time_length");
+    let sampling_interval_s = doc.seconds("actual_sampling_interval");
 
     let mut traces = Vec::new();
     if let Some(trace) = build_chromatogram_trace(
-        &nc,
+        doc,
         detector_name.as_deref(),
         experiment_title.as_deref(),
         detector_unit.as_deref(),
-        delay_time_s,
-        run_time_length_s,
-        sampling_interval_s,
     )? {
         traces.push(trace);
     }
 
-    let peaks = parse_peak_table(&nc)?;
+    let peaks = parse_peak_table(doc, review)?;
 
     Ok(AndiDataset {
-        version: nc.version(),
+        version: doc.version,
         sample_name,
         operator_name,
         detection_method_name,
@@ -176,63 +175,29 @@ pub fn read_cdf(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
+/// The detector trace, with its times in minutes by `AndiDocument::time_unit`.
 fn build_chromatogram_trace(
-    nc: &NetCdfFile<'_>,
+    doc: &AndiDocument,
     detector_name: Option<&str>,
     experiment_title: Option<&str>,
     detector_unit: Option<&str>,
-    delay_time_s: Option<f64>,
-    run_time_length_s: Option<f64>,
-    sampling_interval_s: Option<f64>,
 ) -> Result<Option<Trace>> {
-    let Some(ord_var) = nc.variable("ordinate_values") else {
+    let Some(ord_var) = doc.signal() else {
         return Ok(None);
     };
-    let Some(raw_y) = nc.read_var_f64("ordinate_values")? else {
-        return Ok(None);
-    };
-    if raw_y.is_empty() {
+    let ys = numbers(ord_var)?;
+    if ys.is_empty() {
         return Ok(None);
     }
 
-    let fill = custom_fill_value(ord_var);
-    let scale = ord_var
-        .attrs
-        .get("scale_factor")
-        .and_then(NcAttrValue::as_f64)
-        .unwrap_or(1.0);
-    let offset = ord_var
-        .attrs
-        .get("add_offset")
-        .and_then(NcAttrValue::as_f64)
-        .unwrap_or(0.0);
+    let explicit_times_min = minutes(doc, "raw_data_retention");
+    let (delay_min, step_min) = doc.uniform_minutes(ys.len());
 
-    let explicit_times_min = read_optional_time_vec_minutes(nc, "raw_data_retention")?
-        .or(read_optional_time_vec_minutes(nc, "retention_time")?);
-
-    let delay_min = delay_time_s.unwrap_or(0.0) / 60.0;
-    let n = raw_y.len();
-    let step_min = if let Some(interval_s) = sampling_interval_s.filter(|&v| v > 0.0) {
-        interval_s / 60.0
-    } else if let Some(run_s) = run_time_length_s.filter(|&v| v > 0.0) {
-        if n > 1 {
-            (run_s / 60.0) / ((n - 1) as f64)
-        } else {
-            0.0
-        }
-    } else {
-        1.0 / 60.0
-    };
-
-    let mut points = Vec::with_capacity(n);
-    for (idx, &raw_val) in raw_y.iter().enumerate() {
-        if !is_valid_number(raw_val, fill) {
+    let mut points = Vec::with_capacity(ys.len());
+    for (idx, &y) in ys.iter().enumerate() {
+        let Some(y) = y.filter(|y| y.is_finite()) else {
             continue;
-        }
-        let y = raw_val * scale + offset;
-        if !y.is_finite() {
-            continue;
-        }
+        };
         let x = explicit_times_min
             .as_ref()
             .and_then(|times| times.get(idx).copied().flatten())
@@ -258,15 +223,15 @@ fn build_chromatogram_trace(
     }))
 }
 
-fn parse_peak_table(nc: &NetCdfFile<'_>) -> Result<Vec<AndiPeak>> {
-    let rts = read_optional_time_vec_minutes(nc, "peak_retention_time")?.unwrap_or_default();
-    let areas = read_optional_num_vec(nc, "peak_area")?.unwrap_or_default();
-    let area_pcts = read_optional_num_vec(nc, "peak_area_percent")?.unwrap_or_default();
-    let heights = read_optional_num_vec(nc, "peak_height")?.unwrap_or_default();
-    let widths = read_optional_time_vec_minutes(nc, "peak_width")?.unwrap_or_default();
-    let starts = read_optional_time_vec_minutes(nc, "peak_start_time")?.unwrap_or_default();
-    let ends = read_optional_time_vec_minutes(nc, "peak_end_time")?.unwrap_or_default();
-    let names = nc.read_var_strings("peak_name")?.unwrap_or_default();
+fn parse_peak_table(doc: &AndiDocument, review: &ReviewTexts) -> Result<Vec<AndiPeak>> {
+    let rts = minutes(doc, "peak_retention_time").unwrap_or_default();
+    let areas = read_optional_num_vec(doc, "peak_area")?.unwrap_or_default();
+    let area_pcts = read_optional_num_vec(doc, "peak_area_percent")?.unwrap_or_default();
+    let heights = read_optional_num_vec(doc, "peak_height")?.unwrap_or_default();
+    let widths = minutes(doc, "peak_width").unwrap_or_default();
+    let starts = minutes(doc, "peak_start_time").unwrap_or_default();
+    let ends = minutes(doc, "peak_end_time").unwrap_or_default();
+    let names = var_strings(doc, "peak_name", review);
 
     let count = [
         rts.len(),
@@ -314,58 +279,55 @@ fn parse_peak_table(nc: &NetCdfFile<'_>) -> Result<Vec<AndiPeak>> {
     Ok(peaks)
 }
 
-fn read_time_scalar_seconds(nc: &NetCdfFile<'_>, name: &str) -> Result<Option<f64>> {
-    let Some(val) = nc.read_var_scalar_f64(name)? else {
-        return Ok(None);
+/// The text of a value, trimmed, or None when it is not text or is blank.
+fn text(values: &Values, review: &ReviewTexts) -> Option<String> {
+    let Values::Chars(chars) = values else {
+        return None;
     };
-    let factor = if variable_units_are_minutes(nc, name) {
-        60.0
-    } else {
-        1.0
-    };
-    Ok(Some(val * factor))
+    let text = chars.value.text(review);
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn read_optional_num_vec(nc: &NetCdfFile<'_>, name: &str) -> Result<Option<Vec<Option<f64>>>> {
-    let Some(var) = nc.variable(name) else {
-        return Ok(None);
-    };
-    let fill = custom_fill_value(var);
-    let Some(raw) = nc.read_var_f64(name)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        raw.into_iter()
-            .map(|v| is_valid_number(v, fill).then_some(v))
-            .collect(),
-    ))
+fn var_attr_str(var: &Variable, name: &str, review: &ReviewTexts) -> Option<String> {
+    var.attribute(name).and_then(|v| text(v, review))
 }
 
-fn read_optional_time_vec_minutes(
-    nc: &NetCdfFile<'_>,
-    name: &str,
-) -> Result<Option<Vec<Option<f64>>>> {
-    let Some(values) = read_optional_num_vec(nc, name)? else {
+/// The rows of a `CHAR` variable, each trimmed, or empty when the variable is absent.
+fn var_strings(doc: &AndiDocument, name: &str, review: &ReviewTexts) -> Vec<String> {
+    let Some(Data::Rows(rows)) = doc.variable(name).map(|v| &v.data) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .map(|r| r.value.text(review).trim().to_owned())
+        .collect()
+}
+
+/// Every element of a numeric variable, read through `Variable::values`: None where it holds no value.
+fn numbers(var: &Variable) -> Result<Vec<Option<f64>>> {
+    var.values().ok_or_else(|| {
+        invalid(format!(
+            "variable '{}' is NC_CHAR, expected numeric",
+            var.name
+        ))
+    })
+}
+
+fn read_optional_num_vec(doc: &AndiDocument, name: &str) -> Result<Option<Vec<Option<f64>>>> {
+    let Some(var) = doc.variable(name) else {
         return Ok(None);
     };
-    let divisor = if variable_units_are_minutes(nc, name) {
-        1.0
-    } else {
-        60.0
-    };
-    Ok(Some(
-        values
+    numbers(var).map(Some)
+}
+
+/// Each value of time variable `name` in minutes, by `AndiDocument::minutes`, rounded to six decimals.
+fn minutes(doc: &AndiDocument, name: &str) -> Option<Vec<Option<f64>>> {
+    Some(
+        doc.minutes(name)?
             .into_iter()
-            .map(|opt| opt.map(|v| round_digits(v / divisor, 6)))
+            .map(|v| v.map(|v| round_digits(v, 6)))
             .collect(),
-    ))
-}
-
-fn variable_units_are_minutes(nc: &NetCdfFile<'_>, name: &str) -> bool {
-    nc.variable(name)
-        .and_then(|v| v.attrs.get("units"))
-        .and_then(NcAttrValue::as_str)
-        .is_some_and(|u| u.to_ascii_lowercase().starts_with("min"))
+    )
 }
 
 /// Normalizes an ASTM E1947 compact timestamp (`YYYYMMDDhhmmss[±hhmm|Z]`) to RFC 3339 when possible.

@@ -57,7 +57,8 @@ def test_pyteomics_reads_back_every_scan_chromatogram_and_point(path: Path) -> N
     with mzml.MzML(str(path), use_index=False, decode_binary=True, cv=cv) as reader:
         chromatograms = list(reader.iterfind("chromatogram"))
 
-    assert len(spectra) == len(want["spectra"])
+    absorption = want.get("absorption", [])
+    assert len(spectra) == len(want["spectra"]) + len(absorption)
     for i, (got, scan) in enumerate(zip(spectra, want["spectra"])):
         assert got["index"] == i and got["id"] == f"scan={i + 1}"
         assert got["ms level"] == scan["ms_level"]
@@ -72,6 +73,18 @@ def test_pyteomics_reads_back_every_scan_chromatogram_and_point(path: Path) -> N
         assert got["defaultArrayLength"] == len(scan["mz"])
         assert same_bits(got["m/z array"], scan["mz"])
         assert same_bits(got["intensity array"], scan["intensity"])
+
+    for i, (got, uv) in enumerate(zip(spectra[len(want["spectra"]) :], absorption), start=len(want["spectra"])):
+        assert got["index"] == i and got["id"] == f"scan={i + 1}"
+        assert "electromagnetic radiation spectrum" in got and "ms level" not in got
+        assert "profile spectrum" in got
+        assert got["scanList"]["scan"][0]["scan start time"] == uv["rt_minutes"]
+        assert got["defaultArrayLength"] == len(uv["wavelength_nm"])
+        assert same_bits(got["wavelength array"], uv["wavelength_nm"])
+        assert same_bits(got["intensity array"], uv["absorbance"])
+        if uv["wavelength_nm"]:
+            assert got["lowest observed wavelength"] == min(uv["wavelength_nm"])
+            assert got["highest observed wavelength"] == max(uv["wavelength_nm"])
 
     kinds = {
         "tic": "total ion current chromatogram",

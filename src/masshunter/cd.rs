@@ -435,7 +435,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
 #[must_use]
 pub(crate) fn select_fields_to_mask(doc: &ParsedCd) -> Vec<(usize, usize)> {
     doc.strings()
-        .filter(|s| super::types::contains_han(&s.text) || s.masked)
+        .filter(|s| crate::document::contains_han(&s.text) || s.masked)
         .map(|s| (s.start, s.end))
         .collect()
 }
@@ -457,7 +457,7 @@ pub(crate) fn measured_bytes(data: &[u8]) -> Result<Vec<u8>> {
 pub(crate) fn classify_strings(doc: &ParsedCd) -> Vec<Kept> {
     doc.strings()
         .map(|s| {
-            let kind = if super::types::contains_han(&s.text) || s.masked {
+            let kind = if crate::document::contains_han(&s.text) || s.masked {
                 Kind::Masked
             } else {
                 Kind::Constant

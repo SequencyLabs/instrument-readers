@@ -2,328 +2,21 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use sequency_instruments::andi::{
-    NcAttrValue, NcType, NetCdfFile, NetCdfVersion, parse_cdf, read_cdf,
-};
+use sequency_instruments::andi::document::{self, AndiDocument, Data, Numbers, Values};
+use sequency_instruments::andi::{NcType, NetCdfVersion, parse_cdf, read_cdf};
+use sequency_instruments::document::Source;
 use sequency_instruments::{InstrumentError, Technique, VendorFormat, detect, read, read_files};
 
-const TAG_ABSENT: u32 = 0;
-const TAG_DIMENSION: u32 = 10;
-const TAG_VARIABLE: u32 = 11;
-const TAG_ATTRIBUTE: u32 = 12;
+#[path = "contract/harness/mod.rs"]
+#[allow(dead_code, clippy::panic)]
+mod harness;
+#[path = "support/netcdf_builder.rs"]
+mod netcdf_builder;
+use netcdf_builder::*;
 
-enum AttrSpec<'a> {
-    Bytes(&'a [i8]),
-    Chars(&'a str),
-    Shorts(&'a [i16]),
-    Ints(&'a [i32]),
-    Floats(&'a [f32]),
-    Doubles(&'a [f64]),
-}
-
-struct VarSpec<'a> {
-    name: &'a str,
-    dim_ids: Vec<u32>,
-    attrs: Vec<(&'a str, AttrSpec<'a>)>,
-    nc_type: NcType,
-    /// Non-record variables store all raw big-endian bytes in `slices[0]`.
-    /// Record variables store one raw big-endian slice per record in `slices`.
-    slices: Vec<Vec<u8>>,
-    is_record: bool,
-}
-
-struct NetCdfBuilder<'a> {
-    version: NetCdfVersion,
-    numrecs: u32,
-    dims: Vec<(&'a str, u32)>,
-    global_attrs: Vec<(&'a str, AttrSpec<'a>)>,
-    vars: Vec<VarSpec<'a>>,
-}
-
-impl<'a> NetCdfBuilder<'a> {
-    fn new(version: NetCdfVersion) -> Self {
-        Self {
-            version,
-            numrecs: 0,
-            dims: Vec::new(),
-            global_attrs: Vec::new(),
-            vars: Vec::new(),
-        }
-    }
-
-    fn numrecs(mut self, numrecs: u32) -> Self {
-        self.numrecs = numrecs;
-        self
-    }
-
-    fn dim(&mut self, name: &'a str, len: u32) -> u32 {
-        let id = self.dims.len() as u32;
-        self.dims.push((name, len));
-        id
-    }
-
-    fn global_attr(&mut self, name: &'a str, val: AttrSpec<'a>) {
-        self.global_attrs.push((name, val));
-    }
-
-    fn add_var(
-        &mut self,
-        name: &'a str,
-        dim_ids: Vec<u32>,
-        attrs: Vec<(&'a str, AttrSpec<'a>)>,
-        nc_type: NcType,
-        raw_bytes: Vec<u8>,
-    ) {
-        self.vars.push(VarSpec {
-            name,
-            dim_ids,
-            attrs,
-            nc_type,
-            slices: vec![raw_bytes],
-            is_record: false,
-        });
-    }
-
-    fn add_record_var(
-        &mut self,
-        name: &'a str,
-        dim_ids: Vec<u32>,
-        attrs: Vec<(&'a str, AttrSpec<'a>)>,
-        nc_type: NcType,
-        record_slices: Vec<Vec<u8>>,
-    ) {
-        self.vars.push(VarSpec {
-            name,
-            dim_ids,
-            attrs,
-            nc_type,
-            slices: record_slices,
-            is_record: true,
-        });
-    }
-
-    fn build(&self) -> Vec<u8> {
-        let mut header = Vec::new();
-        match self.version {
-            NetCdfVersion::Classic => header.extend_from_slice(b"CDF\x01"),
-            NetCdfVersion::Offset64 => header.extend_from_slice(b"CDF\x02"),
-        }
-        header.extend_from_slice(&self.numrecs.to_be_bytes());
-
-        if self.dims.is_empty() {
-            header.extend_from_slice(&TAG_ABSENT.to_be_bytes());
-            header.extend_from_slice(&0u32.to_be_bytes());
-        } else {
-            header.extend_from_slice(&TAG_DIMENSION.to_be_bytes());
-            header.extend_from_slice(&(self.dims.len() as u32).to_be_bytes());
-            for &(name, len) in &self.dims {
-                write_name(&mut header, name);
-                header.extend_from_slice(&len.to_be_bytes());
-            }
-        }
-
-        write_attrs(&mut header, &self.global_attrs);
-
-        let mut begin_patch_positions = Vec::with_capacity(self.vars.len());
-        if self.vars.is_empty() {
-            header.extend_from_slice(&TAG_ABSENT.to_be_bytes());
-            header.extend_from_slice(&0u32.to_be_bytes());
-        } else {
-            header.extend_from_slice(&TAG_VARIABLE.to_be_bytes());
-            header.extend_from_slice(&(self.vars.len() as u32).to_be_bytes());
-            for var in &self.vars {
-                write_name(&mut header, var.name);
-                header.extend_from_slice(&(var.dim_ids.len() as u32).to_be_bytes());
-                for &dim_id in &var.dim_ids {
-                    header.extend_from_slice(&dim_id.to_be_bytes());
-                }
-                write_attrs(&mut header, &var.attrs);
-                header.extend_from_slice(&nc_type_code(var.nc_type).to_be_bytes());
-                let raw_vsize = var.slices.first().map_or(0, Vec::len);
-                let vsize = pad4(raw_vsize) as u32;
-                header.extend_from_slice(&vsize.to_be_bytes());
-                begin_patch_positions.push(header.len());
-                match self.version {
-                    NetCdfVersion::Classic => header.extend_from_slice(&0u32.to_be_bytes()),
-                    NetCdfVersion::Offset64 => header.extend_from_slice(&0u64.to_be_bytes()),
-                }
-            }
-        }
-
-        let mut out = header;
-        let mut begins = vec![0u64; self.vars.len()];
-
-        for (idx, var) in self.vars.iter().enumerate() {
-            if var.is_record {
-                continue;
-            }
-            begins[idx] = out.len() as u64;
-            let bytes = var.slices.first().map_or(&[][..], Vec::as_slice);
-            out.extend_from_slice(bytes);
-            pad_to_4(&mut out);
-        }
-
-        let rec_vars: Vec<usize> = self
-            .vars
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| v.is_record.then_some(i))
-            .collect();
-        if !rec_vars.is_empty() {
-            let record_count = rec_vars
-                .iter()
-                .map(|&i| self.vars[i].slices.len())
-                .max()
-                .unwrap_or(0);
-            let mut rec_offset = out.len() as u64;
-            for &idx in &rec_vars {
-                begins[idx] = rec_offset;
-                let slice_len = self.vars[idx].slices.first().map_or(0, Vec::len);
-                rec_offset += pad4(slice_len) as u64;
-            }
-            for rec in 0..record_count {
-                for &idx in &rec_vars {
-                    let bytes = self.vars[idx]
-                        .slices
-                        .get(rec)
-                        .map_or(&[][..], Vec::as_slice);
-                    out.extend_from_slice(bytes);
-                    pad_to_4(&mut out);
-                }
-            }
-        }
-
-        for (idx, patch_pos) in begin_patch_positions.into_iter().enumerate() {
-            match self.version {
-                NetCdfVersion::Classic => {
-                    let off = (begins[idx] as u32).to_be_bytes();
-                    out[patch_pos..patch_pos + 4].copy_from_slice(&off);
-                }
-                NetCdfVersion::Offset64 => {
-                    let off = begins[idx].to_be_bytes();
-                    out[patch_pos..patch_pos + 8].copy_from_slice(&off);
-                }
-            }
-        }
-
-        out
-    }
-}
-
-fn nc_type_code(ty: NcType) -> u32 {
-    match ty {
-        NcType::Byte => 1,
-        NcType::Char => 2,
-        NcType::Short => 3,
-        NcType::Int => 4,
-        NcType::Float => 5,
-        NcType::Double => 6,
-    }
-}
-
-fn pad4(len: usize) -> usize {
-    let rem = len % 4;
-    if rem == 0 { len } else { len + (4 - rem) }
-}
-
-fn pad_to_4(buf: &mut Vec<u8>) {
-    let rem = buf.len() % 4;
-    if rem != 0 {
-        buf.resize(buf.len() + (4 - rem), 0);
-    }
-}
-
-fn write_name(buf: &mut Vec<u8>, name: &str) {
-    let bytes = name.as_bytes();
-    buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-    buf.extend_from_slice(bytes);
-    pad_to_4(buf);
-}
-
-fn write_attrs(buf: &mut Vec<u8>, attrs: &[(&str, AttrSpec<'_>)]) {
-    if attrs.is_empty() {
-        buf.extend_from_slice(&TAG_ABSENT.to_be_bytes());
-        buf.extend_from_slice(&0u32.to_be_bytes());
-        return;
-    }
-    buf.extend_from_slice(&TAG_ATTRIBUTE.to_be_bytes());
-    buf.extend_from_slice(&(attrs.len() as u32).to_be_bytes());
-    for (name, val) in attrs {
-        write_name(buf, name);
-        match val {
-            AttrSpec::Bytes(vals) => {
-                buf.extend_from_slice(&1u32.to_be_bytes());
-                buf.extend_from_slice(&(vals.len() as u32).to_be_bytes());
-                for &v in *vals {
-                    buf.push(v.to_be_bytes()[0]);
-                }
-                pad_to_4(buf);
-            }
-            AttrSpec::Chars(text) => {
-                buf.extend_from_slice(&2u32.to_be_bytes());
-                let bytes = text.as_bytes();
-                buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-                buf.extend_from_slice(bytes);
-                pad_to_4(buf);
-            }
-            AttrSpec::Shorts(vals) => {
-                buf.extend_from_slice(&3u32.to_be_bytes());
-                buf.extend_from_slice(&(vals.len() as u32).to_be_bytes());
-                for &v in *vals {
-                    buf.extend_from_slice(&v.to_be_bytes());
-                }
-                pad_to_4(buf);
-            }
-            AttrSpec::Ints(vals) => {
-                buf.extend_from_slice(&4u32.to_be_bytes());
-                buf.extend_from_slice(&(vals.len() as u32).to_be_bytes());
-                for &v in *vals {
-                    buf.extend_from_slice(&v.to_be_bytes());
-                }
-                pad_to_4(buf);
-            }
-            AttrSpec::Floats(vals) => {
-                buf.extend_from_slice(&5u32.to_be_bytes());
-                buf.extend_from_slice(&(vals.len() as u32).to_be_bytes());
-                for &v in *vals {
-                    buf.extend_from_slice(&v.to_be_bytes());
-                }
-                pad_to_4(buf);
-            }
-            AttrSpec::Doubles(vals) => {
-                buf.extend_from_slice(&6u32.to_be_bytes());
-                buf.extend_from_slice(&(vals.len() as u32).to_be_bytes());
-                for &v in *vals {
-                    buf.extend_from_slice(&v.to_be_bytes());
-                }
-                pad_to_4(buf);
-            }
-        }
-    }
-}
-
-fn f32_bytes(vals: &[f32]) -> Vec<u8> {
-    vals.iter().flat_map(|v| v.to_be_bytes()).collect()
-}
-
-fn f64_bytes(vals: &[f64]) -> Vec<u8> {
-    vals.iter().flat_map(|v| v.to_be_bytes()).collect()
-}
-
-fn i16_bytes(vals: &[i16]) -> Vec<u8> {
-    vals.iter().flat_map(|v| v.to_be_bytes()).collect()
-}
-
-fn fixed_strings(names: &[&str], width: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(names.len() * width);
-    for &name in names {
-        let mut slot = vec![0u8; width];
-        let bytes = name.as_bytes();
-        let copy_len = bytes.len().min(width);
-        slot[..copy_len].copy_from_slice(&bytes[..copy_len]);
-        out.extend_from_slice(&slot);
-    }
-    out
+/// The document `data` decodes to, without its review store.
+fn read_document(data: &[u8]) -> Result<AndiDocument, InstrumentError> {
+    document::read_document(data).map(|d| d.document)
 }
 
 fn build_sample_cdf1() -> Vec<u8> {
@@ -339,6 +32,7 @@ fn build_sample_cdf1() -> Vec<u8> {
         AttrSpec::Chars("20260415143000+0800"),
     );
     b.global_attr("detector_name", AttrSpec::Chars("Agilent 1260 DAD 254nm"));
+    b.global_attr("detector_unit", AttrSpec::Chars("mAU"));
     b.global_attr("experiment_title", AttrSpec::Chars("C18_10min_grad"));
     b.global_attr("source_file_reference", AttrSpec::Chars("042_crude.D"));
 
@@ -444,6 +138,13 @@ fn parses_cdf1_chromatogram_peaks_and_metadata_via_detect_and_read() {
     assert_eq!(detect(Some("run.cdf"), &bytes), VendorFormat::AndiCdf);
     assert_eq!(detect(None, &bytes), VendorFormat::AndiCdf);
 
+    let doc = read_document(&bytes).unwrap();
+    assert!(doc.variables.iter().all(|v| v.name != "detector_unit"));
+    assert!(
+        doc.dropped
+            .iter()
+            .any(|d| d.kind == sequency_instruments::netcdf::DropKind::Unlisted)
+    );
     let dataset = parse_cdf(&bytes).unwrap();
     assert_eq!(dataset.version, NetCdfVersion::Classic);
     assert_eq!(dataset.sample_name.as_deref(), Some("RXN-042-crude"));
@@ -521,7 +222,7 @@ fn parses_cdf1_chromatogram_peaks_and_metadata_via_detect_and_read() {
 }
 
 #[test]
-fn parses_cdf2_record_variables_all_types_scaling_and_streaming_numrecs() {
+fn parses_cdf2_record_variables_scaling_and_streaming_numrecs() {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Offset64).numrecs(0xFFFF_FFFF);
     let rec_dim = b.dim("point_number", 0);
     let peak_dim = b.dim("peak_number", 2);
@@ -532,25 +233,22 @@ fn parses_cdf2_record_variables_all_types_scaling_and_streaming_numrecs() {
         AttrSpec::Chars("2026-05-01T08:15:00Z"),
     );
     b.global_attr("detector_name", AttrSpec::Chars("FID-A"));
-    b.global_attr("byte_flags", AttrSpec::Bytes(&[-3, 0, 7]));
-    b.global_attr("short_ids", AttrSpec::Shorts(&[-12, 345, 9]));
-    b.global_attr("int_counts", AttrSpec::Ints(&[100_000, -42]));
-    b.global_attr("float_gain", AttrSpec::Floats(&[1.25]));
-    b.global_attr("double_ref", AttrSpec::Doubles(&[12.345_678_9]));
+    b.global_attr("sample_injection_volume", AttrSpec::Floats(&[1.25]));
+    b.global_attr("sample_amount", AttrSpec::Floats(&[12.5]));
 
     b.add_var(
         "actual_delay_time",
         vec![],
-        vec![("units", AttrSpec::Chars("minutes"))],
-        NcType::Double,
-        f64_bytes(&[0.25]),
+        vec![("units", AttrSpec::Chars("min"))],
+        NcType::Float,
+        f32_bytes(&[0.25]),
     );
     b.add_var(
         "actual_run_time_length",
         vec![],
-        vec![("units", AttrSpec::Chars("minutes"))],
-        NcType::Double,
-        f64_bytes(&[0.75]),
+        vec![("units", AttrSpec::Chars("min"))],
+        NcType::Float,
+        f32_bytes(&[0.75]),
     );
 
     b.add_var(
@@ -558,72 +256,76 @@ fn parses_cdf2_record_variables_all_types_scaling_and_streaming_numrecs() {
         vec![peak_dim],
         vec![
             ("units", AttrSpec::Chars("min")),
-            ("_FillValue", AttrSpec::Doubles(&[-999.0])),
+            ("_FillValue", AttrSpec::Floats(&[-999.0])),
         ],
-        NcType::Double,
-        f64_bytes(&[0.5, -999.0]),
+        NcType::Float,
+        f32_bytes(&[0.5, -999.0]),
     );
     b.add_var(
         "peak_area",
         vec![peak_dim],
         vec![],
-        NcType::Double,
-        f64_bytes(&[4200.0, 9.969_209_968_386_869e36]),
+        NcType::Float,
+        f32_bytes(&[4200.0, DEFAULT_FLOAT_FILL]),
     );
+    b.add_var(
+        "varian_divisor",
+        vec![],
+        vec![("missing_value", AttrSpec::Floats(&[-3.0]))],
+        NcType::Float,
+        f32_bytes(&[-3.0]),
+    );
+    b.add_var(
+        "varian_multiplier",
+        vec![],
+        vec![("_FillValue", AttrSpec::Floats(&[-42.0]))],
+        NcType::Float,
+        f32_bytes(&[100_000.0]),
+    );
+    b.add_var("varian_noise", vec![], vec![], NcType::Int, i32_bytes(&[7]));
 
     b.add_record_var(
         "ordinate_values",
         vec![rec_dim],
         vec![
-            ("units", AttrSpec::Chars("pA")),
+            ("units", AttrSpec::Chars("uV")),
             ("scale_factor", AttrSpec::Doubles(&[0.5])),
             ("add_offset", AttrSpec::Doubles(&[10.0])),
         ],
-        NcType::Short,
+        NcType::Float,
         vec![
-            i16_bytes(&[2]),
-            i16_bytes(&[20]),
-            i16_bytes(&[100]),
-            i16_bytes(&[4]),
+            f32_bytes(&[2.0]),
+            f32_bytes(&[20.0]),
+            f32_bytes(&[100.0]),
+            f32_bytes(&[4.0]),
         ],
-    );
-    b.add_record_var(
-        "point_flag",
-        vec![rec_dim],
-        vec![],
-        NcType::Byte,
-        vec![vec![1], vec![2], vec![3], vec![4]],
     );
 
     let bytes = b.build();
     assert_eq!(detect(None, &bytes), VendorFormat::AndiCdf);
 
-    let nc = NetCdfFile::parse(&bytes).unwrap();
-    assert_eq!(nc.version(), NetCdfVersion::Offset64);
-    assert_eq!(nc.numrecs(), 4);
+    let doc = read_document(&bytes).unwrap();
+    assert_eq!(doc.version, NetCdfVersion::Offset64);
+    assert_eq!(doc.declared_numrecs, None);
+    assert_eq!(doc.numrecs, 4);
+    let global = |n: &str| &doc.globals.iter().find(|a| a.name == n).unwrap().values;
     assert_eq!(
-        nc.global_attrs().get("byte_flags"),
-        Some(&NcAttrValue::Bytes(vec![-3, 0, 7]))
+        global("sample_injection_volume"),
+        &Values::Numbers(Numbers::Floats(vec![1.25]))
     );
     assert_eq!(
-        nc.global_attrs().get("short_ids"),
-        Some(&NcAttrValue::Shorts(vec![-12, 345, 9]))
+        global("sample_amount"),
+        &Values::Numbers(Numbers::Floats(vec![12.5]))
+    );
+    let var = |n: &str| doc.variables.iter().find(|v| v.name == n).unwrap();
+    assert_eq!(var("varian_divisor").values(), Some(vec![None]));
+    assert_eq!(
+        var("varian_multiplier").values(),
+        Some(vec![Some(100_000.0)])
     );
     assert_eq!(
-        nc.global_attrs().get("int_counts"),
-        Some(&NcAttrValue::Ints(vec![100_000, -42]))
-    );
-    assert_eq!(
-        nc.global_attrs().get("float_gain"),
-        Some(&NcAttrValue::Floats(vec![1.25]))
-    );
-    assert_eq!(
-        nc.global_attrs().get("double_ref"),
-        Some(&NcAttrValue::Doubles(vec![12.345_678_9]))
-    );
-    assert_eq!(
-        nc.read_var_f64("point_flag").unwrap(),
-        Some(vec![1.0, 2.0, 3.0, 4.0])
+        var("varian_noise").data,
+        Data::Numbers(Numbers::Ints(vec![7]))
     );
 
     let reading = read_cdf(&bytes).unwrap();
@@ -632,7 +334,7 @@ fn parses_cdf2_record_variables_all_types_scaling_and_streaming_numrecs() {
     assert_eq!(reading.instrument.as_deref(), Some("FID-A"));
     assert_eq!(reading.traces.len(), 1);
     let trace = &reading.traces[0];
-    assert_eq!(trace.y_unit, "pA");
+    assert_eq!(trace.y_unit, "uV");
     assert_eq!(
         trace.points,
         vec![(0.25, 11.0), (0.5, 20.0), (0.75, 60.0), (1.0, 12.0)]
@@ -717,4 +419,432 @@ fn rejects_malformed_truncated_and_adversarial_cdf_inputs() {
         read_cdf(&bad_dim_id),
         Err(InstrumentError::InvalidAndi(_))
     ));
+}
+
+/// The netCDF default fill of a float, which marks an element never written.
+const DEFAULT_FLOAT_FILL: f32 = 9.969_21e36;
+
+/// A file with one `ordinate_values` signal of `values`, holding `attrs`.
+fn signal_cdf(values: &[f32], attrs: Vec<(&'static str, AttrSpec<'static>)>) -> Vec<u8> {
+    let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
+    let points = b.dim("point_number", u32::try_from(values.len()).unwrap());
+    b.global_attr("detector_unit", AttrSpec::Chars("mV"));
+    b.add_var(
+        "actual_sampling_interval",
+        vec![],
+        vec![],
+        NcType::Float,
+        f32_bytes(&[60.0]),
+    );
+    b.add_var(
+        "ordinate_values",
+        vec![points],
+        attrs,
+        NcType::Float,
+        f32_bytes(values),
+    );
+    b.build()
+}
+
+/// A file with one `varian_noise`, the int scalar Varian's `CAL_3.CDF` writes, of `value`, holding `attrs`.
+fn noise_cdf(value: i32, attrs: Vec<(&'static str, AttrSpec<'static>)>) -> Vec<u8> {
+    let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
+    b.add_var(
+        "varian_noise",
+        vec![],
+        attrs,
+        NcType::Int,
+        i32_bytes(&[value]),
+    );
+    b.build()
+}
+
+fn signal_values(data: &[u8]) -> Vec<f64> {
+    let trace = &parse_cdf(data).unwrap().traces[0];
+    trace.points.iter().map(|&(_, y)| y).collect()
+}
+
+#[test]
+fn applies_fill_range_and_scaling_to_a_signal() {
+    let data = signal_cdf(
+        &[-1.0, 2.0, 3.0, 70_000.0, 700.0, 9.0],
+        vec![
+            ("_FillValue", AttrSpec::Floats(&[9.0])),
+            ("valid_range", AttrSpec::Floats(&[0.0, 65_000.0])),
+            ("scale_factor", AttrSpec::Doubles(&[1000.0])),
+            ("add_offset", AttrSpec::Doubles(&[1.0])),
+        ],
+    );
+    let scaled = |stored: f64| stored * 1000.0 + 1.0;
+    assert_eq!(
+        signal_values(&data),
+        [scaled(2.0), scaled(3.0), scaled(700.0)],
+        "-1 and 70000 lie outside the valid range, and 9 is the fill"
+    );
+
+    let doc = read_document(&data).unwrap();
+    let signal = doc.variables.iter().find(|v| v.name == "ordinate_values");
+    assert_eq!(
+        signal.unwrap().data,
+        Data::Numbers(Numbers::Floats(vec![-1.0, 2.0, 3.0, 70_000.0, 700.0, 9.0])),
+        "the document keeps the stored numbers"
+    );
+
+    let plain = signal_cdf(&[1.0, DEFAULT_FLOAT_FILL, 5.0], vec![]);
+    assert_eq!(signal_values(&plain), [1.0, 5.0], "the default fill");
+    let bounded = signal_cdf(
+        &[1.0, 2.0, 3.0],
+        vec![
+            ("valid_min", AttrSpec::Floats(&[2.0])),
+            ("valid_max", AttrSpec::Floats(&[2.0])),
+        ],
+    );
+    assert_eq!(signal_values(&bounded), [2.0]);
+}
+
+/// `_Unsigned` reads an int as unsigned, and its fill and range with it. The default fill marks no value as written,
+/// before the unsigned reading.
+#[test]
+fn reads_an_unsigned_int_with_its_fill_and_range() {
+    let values = |data: Vec<u8>| {
+        read_document(&data)
+            .unwrap()
+            .variable("varian_noise")
+            .unwrap()
+            .values()
+            .unwrap()
+    };
+    let unsigned = ("_Unsigned", AttrSpec::Chars("true"));
+    assert_eq!(
+        values(noise_cdf(-1, vec![unsigned])),
+        [Some(4_294_967_295.0)]
+    );
+    assert_eq!(values(noise_cdf(-2_147_483_647, vec![unsigned])), [None]);
+    let fill = ("_FillValue", AttrSpec::Ints(&[-2]));
+    assert_eq!(values(noise_cdf(-2, vec![unsigned, fill])), [None]);
+    let below = ("valid_max", AttrSpec::Ints(&[-3]));
+    assert_eq!(values(noise_cdf(-1, vec![unsigned, below])), [None]);
+    assert_eq!(
+        values(noise_cdf(-4, vec![unsigned, below])),
+        [Some(4_294_967_292.0)]
+    );
+}
+
+#[test]
+fn refuses_a_value_attribute_it_cannot_apply() {
+    for (attrs, why) in [
+        (
+            vec![("signedness", AttrSpec::Chars("unsigned"))],
+            "does not apply",
+        ),
+        (
+            vec![("valid_range", AttrSpec::Floats(&[0.0, 1.0, 2.0]))],
+            "two numbers",
+        ),
+        (
+            vec![
+                ("valid_range", AttrSpec::Floats(&[0.0, 1.0])),
+                ("valid_min", AttrSpec::Floats(&[0.0])),
+            ],
+            "beside valid_min",
+        ),
+        (
+            vec![("abscissa_scale_factor", AttrSpec::Doubles(&[1.0]))],
+            "scaling or fill attribute",
+        ),
+        (
+            vec![("scale_factor", AttrSpec::Doubles(&[2.0, 3.0]))],
+            "not one number",
+        ),
+        (
+            vec![("_FillValue", AttrSpec::Floats(&[]))],
+            "not one number",
+        ),
+        (
+            vec![
+                ("scale_factor", AttrSpec::Doubles(&[2.0])),
+                ("scale_factor", AttrSpec::Doubles(&[3.0])),
+            ],
+            "written twice",
+        ),
+        (
+            vec![("_FillValue", AttrSpec::Doubles(&[9.0]))],
+            "not the type its ANDI entry gives",
+        ),
+        (
+            vec![("missing_value", AttrSpec::Bytes(&[9]))],
+            "not the type its ANDI entry gives",
+        ),
+        (
+            vec![("scale_factor", AttrSpec::Shorts(&[2]))],
+            "not the type its ANDI entry gives",
+        ),
+        (
+            vec![("_Unsigned", AttrSpec::Chars("true"))],
+            "no unsigned reading",
+        ),
+    ] {
+        let err = read_document(&signal_cdf(&[1.0, 2.0], attrs))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(why), "{err}");
+    }
+    for (attrs, why) in [
+        (
+            vec![("_Unsigned", AttrSpec::Chars("false"))],
+            "outside its table",
+        ),
+        (
+            vec![("_Unsigned", AttrSpec::Ints(&[1]))],
+            "not the type its ANDI entry gives",
+        ),
+    ] {
+        let err = read_document(&noise_cdf(1, attrs)).unwrap_err().to_string();
+        assert!(err.contains(why), "{err}");
+    }
+
+    let empty = noise_cdf(-1, vec![("_Unsigned", AttrSpec::Chars(""))]);
+    let empty = read_document(&empty).unwrap();
+    assert_eq!(empty.variables[0].values(), Some(vec![Some(-1.0)]));
+
+    let unlisted = signal_cdf(&[1.0, 2.0], vec![("long_name", AttrSpec::Chars("signal"))]);
+    let doc = read_document(&unlisted).unwrap();
+    let run = doc
+        .dropped
+        .iter()
+        .find(|d| d.kind == sequency_instruments::andi::DropKind::Unlisted)
+        .unwrap();
+    assert!(!format!("{doc:?}").contains("long_name"), "{run:?}");
+}
+
+/// A file laid out as OpenChrom's `Hewlett-Packard/hp2d.cdf` (see `src/andi/public_files.tsv`): the AIA's draft
+/// template 0.8, with the signal in `raw_data`, scaled by `ordinate_scale_factor`, and dimensions the template does not
+/// declare. No named vendor's test file and no line of the template gives these names.
+fn hp2d_layout(extra_dimension: bool, signal: &'static str) -> Vec<u8> {
+    let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
+    let points = b.dim("point_number", 4);
+    if extra_dimension {
+        b.dim("instr_comp_number", 5);
+    }
+    b.global_attr("detector_units", AttrSpec::Chars("abundance units\0"));
+    b.add_var(
+        signal,
+        vec![points],
+        vec![
+            ("ordinate_scale_factor", AttrSpec::Doubles(&[1000.0])),
+            ("abscissa_plotting_units", AttrSpec::Chars("Time - Minutes")),
+        ],
+        NcType::Float,
+        f32_bytes(&[1.0, 2.0, 4.0, 8.0]),
+    );
+    b.build()
+}
+
+#[test]
+fn refuses_the_draft_template_names_no_source_gives() {
+    let why = |data: &[u8]| read_document(data).unwrap_err().to_string();
+    assert!(why(&hp2d_layout(true, "ordinate_values")).contains("dimension name"));
+    assert!(why(&hp2d_layout(false, "raw_data")).contains("numeric variable"));
+    assert!(why(&hp2d_layout(false, "ordinate_values")).contains("scaling or fill attribute"));
+}
+
+#[test]
+fn an_unused_dimension_and_the_record_count_are_structure_a_probe_cannot_survive() {
+    let probe = u32::from_be_bytes(*b"QPZZ");
+    let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
+    b.dim("_255_byte_string", probe);
+    let points = b.dim("point_number", 2);
+    b.add_var(
+        "ordinate_values",
+        vec![points],
+        vec![],
+        NcType::Float,
+        f32_bytes(&[1.0, 2.0]),
+    );
+    let data = b.build();
+    let doc = read_document(&data).unwrap();
+    assert_eq!(doc.dimensions.len(), 1);
+    assert!(!format!("{doc:?}").contains(&probe.to_string()));
+    let at = data.windows(4).position(|w| w == b"QPZZ").unwrap();
+    assert!(doc.dropped.iter().any(|d| {
+        d.kind == sequency_instruments::andi::DropKind::UnusedDimension
+            && d.start <= at
+            && at + 4 <= d.end
+    }));
+
+    let mut b = NetCdfBuilder::new(NetCdfVersion::Classic).numrecs(probe);
+    let points = b.dim("point_number", 2);
+    b.add_var(
+        "ordinate_values",
+        vec![points],
+        vec![],
+        NcType::Float,
+        f32_bytes(&[1.0, 2.0]),
+    );
+    let err = read_document(&b.build()).unwrap_err().to_string();
+    assert!(err.contains("must be 0"), "{err}");
+    let mut b = NetCdfBuilder::new(NetCdfVersion::Classic).numrecs(u32::MAX);
+    let points = b.dim("point_number", 2);
+    b.add_var(
+        "ordinate_values",
+        vec![points],
+        vec![],
+        NcType::Float,
+        f32_bytes(&[1.0, 2.0]),
+    );
+    assert!(read_document(&b.build()).is_err());
+}
+
+#[test]
+fn every_file_a_source_names_is_in_the_public_manifest() {
+    let manifest: Vec<(&str, &str, &str)> = document::PUBLIC_FILES
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| {
+            let mut cols = l.split('\t');
+            let row = (
+                cols.next().unwrap(),
+                cols.next().unwrap(),
+                cols.next().unwrap(),
+            );
+            assert!(cols.next().is_none(), "{l}");
+            assert_eq!(row.2.len(), 64, "{l}");
+            assert!(row.2.bytes().all(|b| b.is_ascii_hexdigit()), "{l}");
+            row
+        })
+        .collect();
+    let listed = |archive: &str, path: &str| manifest.iter().any(|r| (r.0, r.1) == (archive, path));
+    let hashed = |archive: &str, path: &str, hash: &str| manifest.contains(&(archive, path, hash));
+    assert!(hashed("aia", document::TEMPLATE.0, document::TEMPLATE.1));
+    assert!(hashed("uo", "uo.obo", document::UNIT_ONTOLOGY.1));
+    assert!(document::UNIT_ONTOLOGY.0.ends_with("/uo.obo"));
+    let sources = document::vocabulary()
+        .into_iter()
+        .map(|(_, _, s)| s)
+        .chain(document::constants().into_iter().map(|(_, _, s)| s));
+    let mut files = 0;
+    for source in sources {
+        match source {
+            Source::VendorExample(f) => {
+                let f = f.strip_prefix(document::AIA_TEST_FILE).unwrap();
+                assert!(listed("aia", &format!("andichrom/testdata/{f}")), "{f}");
+                files += 1;
+            }
+            Source::Standard(cited) => {
+                if let Some(heading) = cited.strip_prefix(document::SPECIFICATION) {
+                    assert!(
+                        document::Section::ALL
+                            .iter()
+                            .any(|s| s.heading() == heading && s.source() == source),
+                        "{heading}"
+                    );
+                } else if let Some(term) = cited.strip_prefix("Unit Ontology ") {
+                    assert!(term.starts_with("UO:"), "{term}");
+                } else {
+                    assert!(
+                        [
+                            document::NETCDF_CONVENTIONS,
+                            document::NETCDF_BEST_PRACTICES,
+                            document::UDUNITS
+                        ]
+                        .contains(&source),
+                        "{cited}"
+                    );
+                }
+            }
+            other => panic!("{other:?} is no source this format cites"),
+        }
+    }
+    assert!(files > 0);
+}
+
+/// Reads the public files the manifest lists from `SEQUENCY_ANDI_PUBLIC`, a directory laid out as `<archive>/<path>`,
+/// when it is set, and checks each against its hash. Shimadzu's `CLASSVP.CDF` reads its times in its `retention_unit`,
+/// minutes. The files whose names or units no named vendor's file gives fail the read. Every other file's document
+/// covers each of its bytes exactly once, by a field, a text slot or a dropped region the contract allows.
+#[test]
+fn reads_the_public_files_when_present() {
+    use sha2::Digest;
+    let Some(root) = std::env::var_os("SEQUENCY_ANDI_PUBLIC") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    let mut covered = 0;
+    for line in document::PUBLIC_FILES
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+    {
+        let mut cols = line.split('\t');
+        let (archive, path, hash) = (
+            cols.next().unwrap(),
+            cols.next().unwrap(),
+            cols.next().unwrap(),
+        );
+        let data = std::fs::read(root.join(archive).join(path)).unwrap();
+        let digest: String = sha2::Sha256::digest(&data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(digest, hash, "{path}");
+        if path.ends_with(".CDL") {
+            let template = String::from_utf8_lossy(&data);
+            for section in document::Section::ALL {
+                assert!(template.contains(section.heading()), "{section:?}");
+            }
+            continue;
+        }
+        if path.ends_with(".obo") {
+            continue;
+        }
+        let refuses = [
+            "Hewlett-Packard/hp2d.cdf",
+            "andichrom/testdata/AAA250PM.CDF",
+            "andichrom/testdata/ICI_21_2.CDF",
+            "andichrom/testdata/STEROIDS.CDF",
+        ];
+        if refuses.contains(&path) {
+            assert!(parse_cdf(&data).is_err(), "{path}");
+            assert!(document::read_document(&data).is_err(), "{path}");
+            continue;
+        }
+        let decoded = document::read_document(&data).unwrap();
+        let files = vec![(path.to_owned(), data.clone())];
+        harness::coverage(&decoded.document, &files).unwrap_or_else(|e| panic!("{path}: {e}"));
+        covered += 1;
+        if path.ends_with("CLASSVP.CDF") {
+            let dataset = parse_cdf(&data).unwrap();
+            assert_eq!(dataset.run_time_length_s, Some(360.0));
+            assert_eq!(dataset.peaks[0].rt_min, Some(1.670833));
+        }
+    }
+    assert_eq!(covered, 58);
+}
+
+/// An unlisted attribute on a numeric variable whose name is a scaling, fill or range attribute in another case fails
+/// the read, since dropping it would read the values unscaled. Another unlisted name is dropped.
+#[test]
+fn refuses_a_scaling_attribute_spelled_in_another_case() {
+    for name in [
+        "Scale_Factor",
+        "ADD_OFFSET",
+        "_unsigned",
+        "_fillvalue",
+        "Missing_Value",
+        "Valid_Range",
+        "VALID_MIN",
+        "Ordinate_Scale_Factor",
+        "ordinate_Offset",
+        "Abscissa_Scale_Factor",
+        "valid_anything",
+    ] {
+        let attrs = vec![(name, AttrSpec::Doubles(&[2.0]))];
+        let why = read_document(&signal_cdf(&[1.0, 2.0], attrs))
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("in another case"), "{name}: {why}");
+    }
+    let listed = vec![("scale_factor", AttrSpec::Doubles(&[2.0]))];
+    assert!(read_document(&signal_cdf(&[1.0, 2.0], listed)).is_ok());
+    let other = vec![("made_up_factor", AttrSpec::Doubles(&[2.0]))];
+    assert!(read_document(&signal_cdf(&[1.0, 2.0], other)).is_ok());
 }

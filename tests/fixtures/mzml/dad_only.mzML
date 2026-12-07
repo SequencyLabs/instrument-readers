@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mzML xmlns="http://psi.hupo.org/ms/mzml" version="1.1.0">
+<cvList count="2">
+<cv id="MS" fullName="Proteomics Standards Initiative Mass Spectrometry Ontology" URI="https://raw.githubusercontent.com/HUPO-PSI/psi-ms-CV/master/psi-ms.obo"/>
+<cv id="UO" fullName="Unit Ontology" URI="http://ontologies.berkeleybop.org/uo.obo"/>
+</cvList>
+<fileDescription>
+<fileContent>
+<cvParam cvRef="MS" accession="MS:1000804" name="electromagnetic radiation spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram" value=""/>
+</fileContent>
+<sourceFileList count="1">
+<sourceFile id="source_1" name="source_1" location="file:///">
+<cvParam cvRef="MS" accession="MS:1000776" name="scan number only nativeID format" value=""/>
+</sourceFile>
+</sourceFileList>
+</fileDescription>
+<softwareList count="1">
+<software id="sequency_instruments" version="0.2.1">
+<cvParam cvRef="MS" accession="MS:1000799" name="custom unreleased software tool" value=""/>
+</software>
+</softwareList>
+<instrumentConfigurationList count="1">
+<instrumentConfiguration id="ic_1">
+<cvParam cvRef="MS" accession="MS:1000031" name="instrument model" value=""/>
+</instrumentConfiguration>
+</instrumentConfigurationList>
+<dataProcessingList count="1">
+<dataProcessing id="dp_1">
+<processingMethod order="1" softwareRef="sequency_instruments">
+<cvParam cvRef="MS" accession="MS:1000544" name="Conversion to mzML" value=""/>
+</processingMethod>
+</dataProcessing>
+</dataProcessingList>
+<run id="prod_01h2e8kqvbfwea724h75qc655w-S1-01" defaultInstrumentConfigurationRef="ic_1" defaultSourceFileRef="source_1">
+<spectrumList count="5" defaultDataProcessingRef="dp_1">
+<spectrum index="0" id="scan=1" defaultArrayLength="41">
+<cvParam cvRef="MS" accession="MS:1000804" name="electromagnetic radiation spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000619" name="lowest observed wavelength" value="190" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<cvParam cvRef="MS" accession="MS:1000618" name="highest observed wavelength" value="390" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="440">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000617" name="wavelength array" value="" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binary>AAAAAADAZ0AAAAAAAGBoQAAAAAAAAGlAAAAAAACgaUAAAAAAAEBqQAAAAAAA4GpAAAAAAACAa0AAAAAAACBsQAAAAAAAwGxAAAAAAABgbUAAAAAAAABuQAAAAAAAoG5AAAAAAABAb0AAAAAAAOBvQAAAAAAAQHBAAAAAAACQcEAAAAAAAOBwQAAAAAAAMHFAAAAAAACAcUAAAAAAANBxQAAAAAAAIHJAAAAAAABwckAAAAAAAMByQAAAAAAAEHNAAAAAAABgc0AAAAAAALBzQAAAAAAAAHRAAAAAAABQdEAAAAAAAKB0QAAAAAAA8HRAAAAAAABAdUAAAAAAAJB1QAAAAAAA4HVAAAAAAAAwdkAAAAAAAIB2QAAAAAAA0HZAAAAAAAAgd0AAAAAAAHB3QAAAAAAAwHdAAAAAAAAQeEAAAAAAAGB4QA==</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="440">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>AAAAAAAA0D+vfdjbjKzPP62oNa3ms84/xbiFTx4bzT9AhOrPh+rKP09wRv2OLcg/2ozK1nvyxD+MBrUPKErBPyAReVlOj7o/G8gQC8b/sT+8cYfEuiSiP4lxAeymtyS/N7yWBL5Nor/+5DOwphOyvwVyU1cmorq/C+j1lt5Swb994s10T/rEv5zZ9d9WNMi/fROSmSDwyr+8iUjPah/Nv75rTXfQts6/0uWFvgSuz78OK8pS/v/Pv6QDfqcRq8+/CwB/q/mwzr/k3fnCzhbNv28MODTs5Mq/ZSQAksQmyL/BJNsGpurEvyKnpbhvQcG/TO8ik3N8ur9iLheD4+uxv29Mwp21+6G/dz4hTHkTPz+v+qNZv3aiP9lKa3CFJ7I/VJO4ivu0uj9JkH5Nk1vBP18xE+AgAsU/EXpYORw7yD+ylpiQtvXKPw==</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+<spectrum index="1" id="scan=2" defaultArrayLength="41">
+<cvParam cvRef="MS" accession="MS:1000804" name="electromagnetic radiation spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000619" name="lowest observed wavelength" value="190" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<cvParam cvRef="MS" accession="MS:1000618" name="highest observed wavelength" value="390" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.016666666666666666" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="440">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000617" name="wavelength array" value="" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binary>AAAAAADAZ0AAAAAAAGBoQAAAAAAAAGlAAAAAAACgaUAAAAAAAEBqQAAAAAAA4GpAAAAAAACAa0AAAAAAACBsQAAAAAAAwGxAAAAAAABgbUAAAAAAAABuQAAAAAAAoG5AAAAAAABAb0AAAAAAAOBvQAAAAAAAQHBAAAAAAACQcEAAAAAAAOBwQAAAAAAAMHFAAAAAAACAcUAAAAAAANBxQAAAAAAAIHJAAAAAAABwckAAAAAAAMByQAAAAAAAEHNAAAAAAABgc0AAAAAAALBzQAAAAAAAAHRAAAAAAABQdEAAAAAAAKB0QAAAAAAA8HRAAAAAAABAdUAAAAAAAJB1QAAAAAAA4HVAAAAAAAAwdkAAAAAAAIB2QAAAAAAA0HZAAAAAAAAgd0AAAAAAAHB3QAAAAAAAwHdAAAAAAAAQeEAAAAAAAGB4QA==</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="440">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>jAa1DyhKwT8gEXlZTo+6Px/IEAvG/7E/vHGHxLokoj+JcQHsprckvz+8lgS+TaK//uQzsKYTsr8FclNXJqK6vwvo9ZbeUsG/feLNdE/6xL+e2fXfVjTIv3sTkpkg8Mq/vIlIz2ofzb++a0130LbOv9Llhb4Ers+/DivKUv7/z7+kA36nEavPvwsAf6v5sM6/5N35ws4Wzb9vDDg07OTKv2UkAJLEJsi/wSTbBqbqxL8pp6W4b0HBv0zvIpNzfLq/Yi4Xg+Prsb9vTMKdtfuhv3c+IUx5Ez8/z/qjWb92oj/ZSmtwhSeyP1STuIr7tLo/SZB+TZNbwT9fMRPgIALFPxF6WDkcO8g/spaYkLb1yj8w/85BtCPNP/UieAm3uc4/sNheT3mvzz8w2ShL+f/PPxg0niGTqc8/bu53cgmuzj+EnBgqfBLNPw==</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+<spectrum index="2" id="scan=3" defaultArrayLength="41">
+<cvParam cvRef="MS" accession="MS:1000804" name="electromagnetic radiation spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000619" name="lowest observed wavelength" value="190" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<cvParam cvRef="MS" accession="MS:1000618" name="highest observed wavelength" value="390" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="0.03333333333333333" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="440">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000617" name="wavelength array" value="" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binary>AAAAAADAZ0AAAAAAAGBoQAAAAAAAAGlAAAAAAACgaUAAAAAAAEBqQAAAAAAA4GpAAAAAAACAa0AAAAAAACBsQAAAAAAAwGxAAAAAAABgbUAAAAAAAABuQAAAAAAAoG5AAAAAAABAb0AAAAAAAOBvQAAAAAAAQHBAAAAAAACQcEAAAAAAAOBwQAAAAAAAMHFAAAAAAACAcUAAAAAAANBxQAAAAAAAIHJAAAAAAABwckAAAAAAAMByQAAAAAAAEHNAAAAAAABgc0AAAAAAALBzQAAAAAAAAHRAAAAAAABQdEAAAAAAAKB0QAAAAAAA8HRAAAAAAABAdUAAAAAAAJB1QAAAAAAA4HVAAAAAAAAwdkAAAAAAAIB2QAAAAAAA0HZAAAAAAAAgd0AAAAAAAHB3QAAAAAAAwHdAAAAAAAAQeEAAAAAAAGB4QA==</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="440">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>BXJTVyaiur8L6PWW3lLBv33izXRP+sS/nNn131Y0yL97E5KZIPDKv7yJSM9qH82/vmtNd9C2zr/S5YW+BK7Pvw4rylL+/8+/pAN+pxGrz78KAH+r+bDOv+Xd+cLOFs2/bww4NOzkyr9lJACSxCbIv8Ek2wam6sS/KaeluG9Bwb9M7yKTc3y6v2IuF4Pj67G/b0zCnbX7ob93PiFMeRM/P8/6o1m/dqI/2UprcIUnsj9Fk7iK+7S6P0mQfk2TW8E/XzET4CACxT8Relg5HDvIP7KWmJC29co/NP/OQbQjzT/1IngJt7nOP7DYXk95r88/MNkoS/n/zz8YNJ4hk6nPP27ud3IJrs4/hJwYKnwSzT8qGxHHTd/KPxcg2Z73H8g/ZtnRBc7ixD/OtbGStTjBP9bVSgaWabo/o4RcGv/XsT9TsJOUrtKhPw==</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+<spectrum index="3" id="scan=4" defaultArrayLength="11">
+<cvParam cvRef="MS" accession="MS:1000804" name="electromagnetic radiation spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000619" name="lowest observed wavelength" value="0" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<cvParam cvRef="MS" accession="MS:1000618" name="highest observed wavelength" value="179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="1" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="120">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000617" name="wavelength array" value="" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binary>AAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAQAAAAAAAABZ8/jCH26lAZx1AIg85Dd+////////738AAAAgL91eQDQzMzMzM9M/AAAAAAAARUAAAAAAAABAQw==</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="120">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>AAAAAAAAAAAAAAAAAAAAgAAAAAAAABAAAQAAAAAAAABZ8/jCH26lAZx1AIg85Dd+////////738AAAAgL91eQDQzMzMzM9M/AAAAAAAARcAAAAAAAABAQw==</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+<spectrum index="4" id="scan=5" defaultArrayLength="0">
+<cvParam cvRef="MS" accession="MS:1000804" name="electromagnetic radiation spectrum" value=""/>
+<cvParam cvRef="MS" accession="MS:1000128" name="profile spectrum" value=""/>
+<scanList count="1">
+<cvParam cvRef="MS" accession="MS:1000795" name="no combination" value=""/>
+<scan>
+<cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="1.5" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+</scan>
+</scanList>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="0">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000617" name="wavelength array" value="" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binary></binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="0">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary></binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</spectrum>
+</spectrumList>
+<chromatogramList count="1" defaultDataProcessingRef="dp_1">
+<chromatogram index="0" id="chromatogram=1" defaultArrayLength="3">
+<cvParam cvRef="MS" accession="MS:1000812" name="absorption chromatogram" value=""/>
+<cvParam cvRef="MS" accession="MS:1004058" name="detection wavelength" value="254" unitCvRef="UO" unitAccession="UO:0000018" unitName="nanometer"/>
+<binaryDataArrayList count="2">
+<binaryDataArray encodedLength="32">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000595" name="time array" value="" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+<binary>AAAAAAAAAAARERERERGRPxEREREREaE/</binary>
+</binaryDataArray>
+<binaryDataArray encodedLength="32">
+<cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+<cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+<cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitCvRef="UO" unitAccession="UO:0000269" unitName="absorbance unit"/>
+<binary>AAAAAAAAAAAAAAAAAADgPwAAAAAAAMC/</binary>
+</binaryDataArray>
+</binaryDataArrayList>
+</chromatogram>
+</chromatogramList>
+</run>
+</mzML>

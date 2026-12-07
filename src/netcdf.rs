@@ -1,13 +1,12 @@
 //! Pure-Rust netCDF-3 (`CDF\x01` and `CDF\x02`) binary container parser.
 //!
-//! Reads classic 32-bit offset and 64-bit offset netCDF-3 files with zero unsafe code and zero C
-//! dependencies, exposing dimensions, global and variable attributes, and typed variable readers.
-
-use std::collections::BTreeMap;
+//! Walks classic 32-bit offset and 64-bit offset netCDF-3 files with zero unsafe code and zero C
+//! dependencies: every header field, every variable's elements, and the bytes neither places (`Walk`).
+//! [`crate::andi::document`] types what a walk reads.
 
 use serde::{Deserialize, Serialize};
 
-use crate::binary::{read_f32_be, read_f64_be, read_i16_be, read_i32_be, read_u32_be, read_u64_be};
+use crate::binary::{read_u32_be, read_u64_be};
 use crate::error::{InstrumentError, Result};
 
 const MAGIC_CDF1: &[u8; 4] = b"CDF\x01";
@@ -19,28 +18,6 @@ const TAG_VARIABLE: u32 = 11;
 const TAG_ATTRIBUTE: u32 = 12;
 
 const STREAMING_NUMRECS: u32 = 0xFFFF_FFFF;
-
-/// NetCDF-3 default fill threshold for floating-point values (`9.969209968386869e36`).
-const NC_FILL_FLOAT_THRESHOLD: f64 = 9.9e36;
-
-pub(crate) fn custom_fill_value(var: &NcVariable) -> Option<f64> {
-    var.attrs
-        .get("_FillValue")
-        .or_else(|| var.attrs.get("missing_value"))
-        .and_then(NcAttrValue::as_f64)
-}
-
-pub(crate) fn is_valid_number(val: f64, fill: Option<f64>) -> bool {
-    if !val.is_finite() || val.abs() >= NC_FILL_FLOAT_THRESHOLD {
-        return false;
-    }
-    if let Some(f) = fill
-        && (val - f).abs() <= f64::EPSILON
-    {
-        return false;
-    }
-    true
-}
 
 /// NetCDF-3 binary format version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -81,7 +58,7 @@ impl NcType {
         }
     }
 
-    const fn byte_size(self) -> usize {
+    pub(crate) const fn byte_size(self) -> usize {
         match self {
             Self::Byte | Self::Char => 1,
             Self::Short => 2,
@@ -89,652 +66,6 @@ impl NcType {
             Self::Double => 8,
         }
     }
-}
-
-/// Typed value stored in a netCDF-3 global or variable attribute.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum NcAttrValue {
-    /// `NC_BYTE` values.
-    Bytes(Vec<i8>),
-    /// `NC_CHAR` text decoded as UTF-8 with trailing NULs removed.
-    Chars(String),
-    /// `NC_SHORT` values.
-    Shorts(Vec<i16>),
-    /// `NC_INT` values.
-    Ints(Vec<i32>),
-    /// `NC_FLOAT` values.
-    Floats(Vec<f32>),
-    /// `NC_DOUBLE` values.
-    Doubles(Vec<f64>),
-}
-
-impl NcAttrValue {
-    /// Returns the attribute as trimmed text when it is `NC_CHAR` and non-empty.
-    #[must_use]
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::Chars(text) => {
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed)
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// Returns the first finite numeric value stored in the attribute.
-    #[must_use]
-    pub fn as_f64(&self) -> Option<f64> {
-        let val = match self {
-            Self::Bytes(v) => v.first().map(|&x| f64::from(x)),
-            Self::Shorts(v) => v.first().map(|&x| f64::from(x)),
-            Self::Ints(v) => v.first().map(|&x| f64::from(x)),
-            Self::Floats(v) => v.first().map(|&x| f64::from(x)),
-            Self::Doubles(v) => v.first().copied(),
-            Self::Chars(_) => None,
-        }?;
-        val.is_finite().then_some(val)
-    }
-}
-
-/// Dimension declared in a netCDF-3 header.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NcDimension {
-    /// Dimension name.
-    pub name: String,
-    /// Fixed dimension length, or `None` for the unlimited (record) dimension.
-    pub length: Option<u32>,
-}
-
-/// Variable descriptor declared in a netCDF-3 header.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct NcVariable {
-    /// Variable name.
-    pub name: String,
-    /// Indices into the file's dimension table.
-    pub dim_ids: Vec<usize>,
-    /// Variable-scoped attributes.
-    pub attrs: BTreeMap<String, NcAttrValue>,
-    /// Element storage type.
-    pub nc_type: NcType,
-    /// Header-declared byte size (total for non-record variables, per-record slice for record variables).
-    pub vsize: u32,
-    /// Byte offset of the variable's first element from the start of the file.
-    pub begin: u64,
-    /// Whether the variable's leading dimension is the unlimited dimension.
-    pub is_record: bool,
-}
-
-/// Parsed netCDF-3 binary container borrowing the original input buffer.
-#[derive(Debug, Clone)]
-pub struct NetCdfFile<'a> {
-    version: NetCdfVersion,
-    numrecs: usize,
-    dims: Vec<NcDimension>,
-    global_attrs: BTreeMap<String, NcAttrValue>,
-    vars: Vec<NcVariable>,
-    recsize: usize,
-    data: &'a [u8],
-}
-
-impl<'a> NetCdfFile<'a> {
-    /// Parses a netCDF-3 classic (`CDF\x01`) or 64-bit offset (`CDF\x02`) header and validates layout.
-    pub fn parse(data: &'a [u8]) -> Result<Self> {
-        let mut cursor = Cursor::new(data);
-        let magic = cursor.read_bytes(4)?;
-        let version = if magic == MAGIC_CDF1 {
-            NetCdfVersion::Classic
-        } else if magic == MAGIC_CDF2 {
-            NetCdfVersion::Offset64
-        } else {
-            return Err(invalid("missing CDF\\x01 or CDF\\x02 magic header"));
-        };
-
-        let raw_numrecs = cursor.read_u32()?;
-        let dims = parse_dimensions(&mut cursor)?;
-        let global_attrs = parse_attributes(&mut cursor)?;
-        let vars = parse_variables(&mut cursor, version, &dims)?;
-
-        let mut recsize: usize = 0;
-        let mut min_rec_begin: Option<usize> = None;
-        for var in &vars {
-            if !var.is_record {
-                continue;
-            }
-            let slice_elems = product_dim_lengths(&dims, &var.dim_ids[1..])?;
-            let slice_bytes = slice_elems
-                .checked_mul(var.nc_type.byte_size())
-                .ok_or_else(|| {
-                    invalid(format!(
-                        "variable '{}' record slice size overflow",
-                        var.name
-                    ))
-                })?;
-            let stride = if var.vsize == u32::MAX {
-                round_up_4(slice_bytes)?
-            } else {
-                let declared = var.vsize as usize;
-                if declared < slice_bytes {
-                    return Err(invalid(format!(
-                        "variable '{}' vsize ({declared}) smaller than record slice ({slice_bytes})",
-                        var.name
-                    )));
-                }
-                declared
-            };
-            recsize = recsize
-                .checked_add(stride)
-                .ok_or_else(|| invalid("record size overflow"))?;
-            let begin = usize::try_from(var.begin).map_err(|_| {
-                invalid(format!(
-                    "variable '{}' offset exceeds addressable range",
-                    var.name
-                ))
-            })?;
-            min_rec_begin = Some(match min_rec_begin {
-                Some(prev) => prev.min(begin),
-                None => begin,
-            });
-        }
-
-        let numrecs = if raw_numrecs == STREAMING_NUMRECS {
-            match (min_rec_begin, recsize) {
-                (Some(begin), stride) if stride > 0 => {
-                    if begin > data.len() {
-                        return Err(invalid("streaming record offset beyond end of file"));
-                    }
-                    (data.len() - begin) / stride
-                }
-                _ => 0,
-            }
-        } else {
-            raw_numrecs as usize
-        };
-
-        Ok(Self {
-            version,
-            numrecs,
-            dims,
-            global_attrs,
-            vars,
-            recsize,
-            data,
-        })
-    }
-
-    /// NetCDF-3 format version.
-    #[must_use]
-    pub const fn version(&self) -> NetCdfVersion {
-        self.version
-    }
-
-    /// Number of records in the unlimited dimension.
-    #[must_use]
-    pub const fn numrecs(&self) -> usize {
-        self.numrecs
-    }
-
-    /// Declared dimensions.
-    #[must_use]
-    pub fn dimensions(&self) -> &[NcDimension] {
-        &self.dims
-    }
-
-    /// Global attributes by name.
-    #[must_use]
-    pub fn global_attrs(&self) -> &BTreeMap<String, NcAttrValue> {
-        &self.global_attrs
-    }
-
-    /// Declared variables.
-    #[must_use]
-    pub fn variables(&self) -> &[NcVariable] {
-        &self.vars
-    }
-
-    /// Looks up a global string attribute by name.
-    #[must_use]
-    pub fn global_str(&self, name: &str) -> Option<&str> {
-        self.global_attrs.get(name).and_then(NcAttrValue::as_str)
-    }
-
-    /// Looks up a variable descriptor by name.
-    #[must_use]
-    pub fn variable(&self, name: &str) -> Option<&NcVariable> {
-        self.vars.iter().find(|v| v.name == name)
-    }
-
-    /// Reads all elements of a numeric variable as `f64`, supporting both record and non-record layouts.
-    pub fn read_var_f64(&self, name: &str) -> Result<Option<Vec<f64>>> {
-        let Some(var) = self.variable(name) else {
-            return Ok(None);
-        };
-        if var.nc_type == NcType::Char {
-            return Err(invalid(format!(
-                "variable '{name}' is NC_CHAR, expected numeric"
-            )));
-        }
-
-        let elem_size = var.nc_type.byte_size();
-        if var.is_record {
-            let inner = product_dim_lengths(&self.dims, &var.dim_ids[1..])?;
-            let slice_bytes = inner
-                .checked_mul(elem_size)
-                .ok_or_else(|| invalid(format!("variable '{name}' byte length overflow")))?;
-            let total_elems = self
-                .numrecs
-                .checked_mul(inner)
-                .ok_or_else(|| invalid(format!("variable '{name}' element count overflow")))?;
-            if total_elems == 0 {
-                return Ok(Some(Vec::new()));
-            }
-            let begin = self.checked_record_bounds(var, slice_bytes)?;
-            let mut out = Vec::with_capacity(total_elems);
-            for rec in 0..self.numrecs {
-                let offset = begin + rec * self.recsize;
-                decode_numeric_slice(
-                    &self.data[offset..offset + slice_bytes],
-                    var.nc_type,
-                    inner,
-                    &mut out,
-                )?;
-            }
-            Ok(Some(out))
-        } else {
-            let total_elems = product_dim_lengths(&self.dims, &var.dim_ids)?;
-            let total_bytes = total_elems
-                .checked_mul(elem_size)
-                .ok_or_else(|| invalid(format!("variable '{name}' byte length overflow")))?;
-            let slice = self.non_record_slice(var, total_bytes)?;
-            let mut out = Vec::with_capacity(total_elems);
-            decode_numeric_slice(slice, var.nc_type, total_elems, &mut out)?;
-            Ok(Some(out))
-        }
-    }
-
-    /// Reads the first finite non-fill numeric value of a variable.
-    pub fn read_var_scalar_f64(&self, name: &str) -> Result<Option<f64>> {
-        let Some(var) = self.variable(name) else {
-            return Ok(None);
-        };
-        let fill = custom_fill_value(var);
-        let Some(values) = self.read_var_f64(name)? else {
-            return Ok(None);
-        };
-        Ok(values
-            .into_iter()
-            .next()
-            .filter(|&v| is_valid_number(v, fill)))
-    }
-
-    /// Reads a 1D `NC_CHAR` variable as a trimmed string (truncated at the first NUL byte).
-    pub fn read_var_string(&self, name: &str) -> Result<Option<String>> {
-        let Some(var) = self.variable(name) else {
-            return Ok(None);
-        };
-        if var.nc_type != NcType::Char {
-            return Err(invalid(format!("variable '{name}' is not NC_CHAR")));
-        }
-        let raw = self.read_var_bytes(var)?;
-        let text = decode_c_string(&raw);
-        if text.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(text))
-        }
-    }
-
-    /// Reads a 2D `NC_CHAR` variable (array of fixed-width strings) into a vector of strings.
-    pub fn read_var_strings(&self, name: &str) -> Result<Option<Vec<String>>> {
-        let Some(var) = self.variable(name) else {
-            return Ok(None);
-        };
-        if var.nc_type != NcType::Char {
-            return Err(invalid(format!("variable '{name}' is not NC_CHAR")));
-        }
-        if var.dim_ids.len() == 1 {
-            return Ok(Some(vec![decode_c_string(&self.read_var_bytes(var)?)]));
-        }
-        if var.dim_ids.len() != 2 {
-            return Err(invalid(format!(
-                "variable '{name}' has rank {}, expected 1 or 2 for string array",
-                var.dim_ids.len()
-            )));
-        }
-        let rows = self.dim_len(var.dim_ids[0]);
-        let row_len = self.dim_len(var.dim_ids[1]);
-        if rows == 0 || row_len == 0 {
-            return Ok(Some(Vec::new()));
-        }
-        let raw = self.read_var_bytes(var)?;
-        let expected = rows
-            .checked_mul(row_len)
-            .ok_or_else(|| invalid(format!("variable '{name}' string array size overflow")))?;
-        if raw.len() < expected {
-            return Err(invalid(format!("variable '{name}' truncated string data")));
-        }
-        let mut out = Vec::with_capacity(rows);
-        for chunk in raw[..expected].chunks_exact(row_len) {
-            out.push(decode_c_string(chunk));
-        }
-        Ok(Some(out))
-    }
-
-    fn dim_len(&self, dim_id: usize) -> usize {
-        self.dims[dim_id]
-            .length
-            .map_or(self.numrecs, |len| len as usize)
-    }
-
-    fn read_var_bytes(&self, var: &NcVariable) -> Result<Vec<u8>> {
-        let elem_size = var.nc_type.byte_size();
-        if var.is_record {
-            let inner = product_dim_lengths(&self.dims, &var.dim_ids[1..])?;
-            let slice_bytes = inner
-                .checked_mul(elem_size)
-                .ok_or_else(|| invalid(format!("variable '{}' byte length overflow", var.name)))?;
-            let total_bytes = self.numrecs.checked_mul(slice_bytes).ok_or_else(|| {
-                invalid(format!(
-                    "variable '{}' total byte length overflow",
-                    var.name
-                ))
-            })?;
-            if total_bytes == 0 {
-                return Ok(Vec::new());
-            }
-            let begin = self.checked_record_bounds(var, slice_bytes)?;
-            let mut out = Vec::with_capacity(total_bytes);
-            for rec in 0..self.numrecs {
-                let offset = begin + rec * self.recsize;
-                out.extend_from_slice(&self.data[offset..offset + slice_bytes]);
-            }
-            Ok(out)
-        } else {
-            let total_elems = product_dim_lengths(&self.dims, &var.dim_ids)?;
-            let total_bytes = total_elems
-                .checked_mul(elem_size)
-                .ok_or_else(|| invalid(format!("variable '{}' byte length overflow", var.name)))?;
-            Ok(self.non_record_slice(var, total_bytes)?.to_vec())
-        }
-    }
-
-    fn non_record_slice(&self, var: &NcVariable, total_bytes: usize) -> Result<&'a [u8]> {
-        let begin = usize::try_from(var.begin).map_err(|_| {
-            invalid(format!(
-                "variable '{}' offset exceeds addressable range",
-                var.name
-            ))
-        })?;
-        let end = begin
-            .checked_add(total_bytes)
-            .ok_or_else(|| invalid(format!("variable '{}' end offset overflow", var.name)))?;
-        self.data.get(begin..end).ok_or_else(|| {
-            invalid(format!(
-                "variable '{}' data range {begin}..{end} exceeds file length {}",
-                var.name,
-                self.data.len()
-            ))
-        })
-    }
-
-    fn checked_record_bounds(&self, var: &NcVariable, slice_bytes: usize) -> Result<usize> {
-        let begin = usize::try_from(var.begin).map_err(|_| {
-            invalid(format!(
-                "variable '{}' offset exceeds addressable range",
-                var.name
-            ))
-        })?;
-        if self.numrecs == 0 || slice_bytes == 0 {
-            return Ok(begin);
-        }
-        let last_stride = (self.numrecs - 1)
-            .checked_mul(self.recsize)
-            .ok_or_else(|| invalid(format!("variable '{}' record stride overflow", var.name)))?;
-        let last_start = begin
-            .checked_add(last_stride)
-            .ok_or_else(|| invalid(format!("variable '{}' record offset overflow", var.name)))?;
-        let last_end = last_start
-            .checked_add(slice_bytes)
-            .ok_or_else(|| invalid(format!("variable '{}' record end overflow", var.name)))?;
-        if last_end > self.data.len() {
-            return Err(invalid(format!(
-                "variable '{}' record data ends at {last_end}, exceeding file length {}",
-                var.name,
-                self.data.len()
-            )));
-        }
-        Ok(begin)
-    }
-}
-
-fn parse_dimensions(cursor: &mut Cursor<'_>) -> Result<Vec<NcDimension>> {
-    let tag = cursor.read_u32()?;
-    let count = cursor.read_u32()? as usize;
-    if tag == TAG_ABSENT {
-        if count != 0 {
-            return Err(invalid("ABSENT dimension list has non-zero count"));
-        }
-        return Ok(Vec::new());
-    }
-    if tag != TAG_DIMENSION {
-        return Err(invalid(format!("unexpected dimension list tag {tag}")));
-    }
-    cursor.require_at_least(count, 8, "dimension list")?;
-
-    let mut dims = Vec::with_capacity(count);
-    let mut saw_unlimited = false;
-    for _ in 0..count {
-        let name = cursor.read_name()?;
-        let raw_len = cursor.read_u32()?;
-        let length = if raw_len == 0 {
-            if saw_unlimited {
-                return Err(invalid("multiple unlimited dimensions declared"));
-            }
-            saw_unlimited = true;
-            None
-        } else {
-            Some(raw_len)
-        };
-        dims.push(NcDimension { name, length });
-    }
-    Ok(dims)
-}
-
-fn parse_attributes(cursor: &mut Cursor<'_>) -> Result<BTreeMap<String, NcAttrValue>> {
-    let tag = cursor.read_u32()?;
-    let count = cursor.read_u32()? as usize;
-    if tag == TAG_ABSENT {
-        if count != 0 {
-            return Err(invalid("ABSENT attribute list has non-zero count"));
-        }
-        return Ok(BTreeMap::new());
-    }
-    if tag != TAG_ATTRIBUTE {
-        return Err(invalid(format!("unexpected attribute list tag {tag}")));
-    }
-    cursor.require_at_least(count, 12, "attribute list")?;
-
-    let mut attrs = BTreeMap::new();
-    for _ in 0..count {
-        let name = cursor.read_name()?;
-        let nc_type = NcType::from_code(cursor.read_u32()?)?;
-        let nelems = cursor.read_u32()? as usize;
-        let byte_len = nelems
-            .checked_mul(nc_type.byte_size())
-            .ok_or_else(|| invalid(format!("attribute '{name}' byte length overflow")))?;
-        let raw = cursor.read_padded_bytes(byte_len)?;
-        let value = decode_attr_value(raw, nc_type, nelems)?;
-        attrs.insert(name, value);
-    }
-    Ok(attrs)
-}
-
-fn parse_variables(
-    cursor: &mut Cursor<'_>,
-    version: NetCdfVersion,
-    dims: &[NcDimension],
-) -> Result<Vec<NcVariable>> {
-    let tag = cursor.read_u32()?;
-    let count = cursor.read_u32()? as usize;
-    if tag == TAG_ABSENT {
-        if count != 0 {
-            return Err(invalid("ABSENT variable list has non-zero count"));
-        }
-        return Ok(Vec::new());
-    }
-    if tag != TAG_VARIABLE {
-        return Err(invalid(format!("unexpected variable list tag {tag}")));
-    }
-    cursor.require_at_least(count, 24, "variable list")?;
-
-    let mut vars = Vec::with_capacity(count);
-    for _ in 0..count {
-        let name = cursor.read_name()?;
-        let rank = cursor.read_u32()? as usize;
-        cursor.require_at_least(rank, 4, "variable dim_ids")?;
-        let mut dim_ids = Vec::with_capacity(rank);
-        for dim_pos in 0..rank {
-            let dim_id = cursor.read_u32()? as usize;
-            let Some(dim) = dims.get(dim_id) else {
-                return Err(invalid(format!(
-                    "variable '{name}' references out-of-range dimension id {dim_id}"
-                )));
-            };
-            if dim_pos > 0 && dim.length.is_none() {
-                return Err(invalid(format!(
-                    "variable '{name}' uses unlimited dimension at non-leading index {dim_pos}"
-                )));
-            }
-            dim_ids.push(dim_id);
-        }
-        let attrs = parse_attributes(cursor)?;
-        let nc_type = NcType::from_code(cursor.read_u32()?)?;
-        let vsize = cursor.read_u32()?;
-        let begin = match version {
-            NetCdfVersion::Classic => u64::from(cursor.read_u32()?),
-            NetCdfVersion::Offset64 => cursor.read_u64()?,
-        };
-        let is_record = dim_ids.first().is_some_and(|&id| dims[id].length.is_none());
-        vars.push(NcVariable {
-            name,
-            dim_ids,
-            attrs,
-            nc_type,
-            vsize,
-            begin,
-            is_record,
-        });
-    }
-    Ok(vars)
-}
-
-fn decode_attr_value(raw: &[u8], nc_type: NcType, nelems: usize) -> Result<NcAttrValue> {
-    match nc_type {
-        NcType::Byte => Ok(NcAttrValue::Bytes(
-            raw.iter().map(|&b| i8::from_be_bytes([b])).collect(),
-        )),
-        NcType::Char => Ok(NcAttrValue::Chars(decode_c_string(raw))),
-        NcType::Short => {
-            let mut out = Vec::with_capacity(nelems);
-            for i in 0..nelems {
-                let val = read_i16_be(raw, i * 2)
-                    .ok_or_else(|| invalid("truncated NC_SHORT attribute"))?;
-                out.push(val);
-            }
-            Ok(NcAttrValue::Shorts(out))
-        }
-        NcType::Int => {
-            let mut out = Vec::with_capacity(nelems);
-            for i in 0..nelems {
-                let val =
-                    read_i32_be(raw, i * 4).ok_or_else(|| invalid("truncated NC_INT attribute"))?;
-                out.push(val);
-            }
-            Ok(NcAttrValue::Ints(out))
-        }
-        NcType::Float => {
-            let mut out = Vec::with_capacity(nelems);
-            for i in 0..nelems {
-                let val = read_f32_be(raw, i * 4)
-                    .ok_or_else(|| invalid("truncated NC_FLOAT attribute"))?;
-                out.push(val);
-            }
-            Ok(NcAttrValue::Floats(out))
-        }
-        NcType::Double => {
-            let mut out = Vec::with_capacity(nelems);
-            for i in 0..nelems {
-                let val = read_f64_be(raw, i * 8)
-                    .ok_or_else(|| invalid("truncated NC_DOUBLE attribute"))?;
-                out.push(val);
-            }
-            Ok(NcAttrValue::Doubles(out))
-        }
-    }
-}
-
-fn decode_numeric_slice(
-    raw: &[u8],
-    nc_type: NcType,
-    nelems: usize,
-    out: &mut Vec<f64>,
-) -> Result<()> {
-    match nc_type {
-        NcType::Byte => {
-            for &b in raw.iter().take(nelems) {
-                out.push(f64::from(i8::from_be_bytes([b])));
-            }
-        }
-        NcType::Short => {
-            for i in 0..nelems {
-                let val = read_i16_be(raw, i * 2)
-                    .ok_or_else(|| invalid("truncated NC_SHORT variable data"))?;
-                out.push(f64::from(val));
-            }
-        }
-        NcType::Int => {
-            for i in 0..nelems {
-                let val = read_i32_be(raw, i * 4)
-                    .ok_or_else(|| invalid("truncated NC_INT variable data"))?;
-                out.push(f64::from(val));
-            }
-        }
-        NcType::Float => {
-            for i in 0..nelems {
-                let val = read_f32_be(raw, i * 4)
-                    .ok_or_else(|| invalid("truncated NC_FLOAT variable data"))?;
-                out.push(f64::from(val));
-            }
-        }
-        NcType::Double => {
-            for i in 0..nelems {
-                let val = read_f64_be(raw, i * 8)
-                    .ok_or_else(|| invalid("truncated NC_DOUBLE variable data"))?;
-                out.push(val);
-            }
-        }
-        NcType::Char => {
-            return Err(invalid("cannot decode NC_CHAR as numeric"));
-        }
-    }
-    Ok(())
-}
-
-fn product_dim_lengths(dims: &[NcDimension], dim_ids: &[usize]) -> Result<usize> {
-    let mut total = 1usize;
-    for &id in dim_ids {
-        let len =
-            dims.get(id).and_then(|d| d.length).ok_or_else(|| {
-                invalid("unexpected unlimited or invalid dimension in fixed shape")
-            })? as usize;
-        total = total
-            .checked_mul(len)
-            .ok_or_else(|| invalid("dimension product overflow"))?;
-    }
-    Ok(total)
 }
 
 fn round_up_4(n: usize) -> Result<usize> {
@@ -745,16 +76,6 @@ fn round_up_4(n: usize) -> Result<usize> {
         n.checked_add(4 - rem)
             .ok_or_else(|| invalid("4-byte alignment overflow"))
     }
-}
-
-fn decode_c_string(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    let slice = &bytes[..end];
-    if let Ok(utf8) = std::str::from_utf8(slice) {
-        return utf8.trim().to_owned();
-    }
-    let (decoded, _, _) = encoding_rs::GB18030.decode(slice);
-    decoded.trim().to_owned()
 }
 
 pub(crate) fn invalid(msg: impl Into<String>) -> InstrumentError {
@@ -803,12 +124,6 @@ impl<'a> Cursor<'a> {
         Ok(slice)
     }
 
-    fn read_padded_bytes(&mut self, len: usize) -> Result<&'a [u8]> {
-        let padded = round_up_4(len)?;
-        let full = self.read_bytes(padded)?;
-        Ok(&full[..len])
-    }
-
     fn read_u32(&mut self) -> Result<u32> {
         let val = read_u32_be(self.data, self.pos).ok_or_else(|| {
             invalid(format!(
@@ -830,10 +145,534 @@ impl<'a> Cursor<'a> {
         self.pos += 8;
         Ok(val)
     }
+}
 
-    fn read_name(&mut self) -> Result<String> {
-        let len = self.read_u32()? as usize;
-        let bytes = self.read_padded_bytes(len)?;
-        Ok(String::from_utf8_lossy(bytes).into_owned())
+/// Why a walk of a netCDF file does not keep a run of its bytes. Each kind is bounded: a walk refuses a non-zero byte
+/// between the header and a variable or between two variables, since no field and no kind accounts for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DropKind {
+    /// The bytes netCDF alignment reserves to pad a name, a value or a variable to a 4-byte boundary, at most 3 per
+    /// slot, whatever their values; or zero bytes that fill a fixed-width string after its terminator.
+    Padding,
+    /// Zero bytes between the header and the first variable, or between two variables, where a netCDF library aligns
+    /// the next variable or reserves room for the header to grow. A non-zero byte there is something the header does
+    /// not account for, so it fails the walk.
+    Gap,
+    /// Bytes after the last variable, all `0x1A`, that end at or before the next 128-byte boundary: the end-of-file
+    /// filler DOS tools wrote to fill a file to whole 128-byte records.
+    DosEofFiller,
+    /// Any other bytes after the last variable the header declares.
+    TrailingBytes,
+    /// An attribute or a `CHAR` variable whose name is not in the format's vocabulary: the attribute's header entry, or
+    /// the variable's header entry and data.
+    Unlisted,
+    /// A dimension no variable uses: its header entry. A writer does not write it.
+    UnusedDimension,
+}
+
+/// A run of a file's bytes a walk does not keep, and what kind of run it is. It holds no byte of the file, so no name
+/// the file gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DroppedRun {
+    pub start: usize,
+    pub end: usize,
+    pub kind: DropKind,
+}
+
+/// What a header field a walk reads is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderPart {
+    /// The magic number, `CDF\x01` or `CDF\x02`.
+    Magic,
+    /// The bytes of a dimension, attribute or variable name.
+    Name,
+    /// A count, length, tag, type code, dimension id, size or offset.
+    Structure,
+}
+
+/// An attribute as a walk reads it: its name, type, element count, and the exact bytes its elements fill.
+#[derive(Debug, Clone)]
+pub(crate) struct WalkedAttr<'a> {
+    pub name: &'a [u8],
+    pub nc_type: NcType,
+    pub value: &'a [u8],
+    pub at: usize,
+    /// The attribute's whole header entry: its name, type, count, value and padding.
+    pub span: (usize, usize),
+}
+
+/// A variable's header entry, as the walk reads it before it places the variable's data.
+struct VarHead<'a> {
+    name: &'a [u8],
+    dim_ids: Vec<usize>,
+    attrs: Vec<WalkedAttr<'a>>,
+    nc_type: NcType,
+    vsize: u32,
+    begin: u64,
+    /// Whether its first dimension is the record dimension.
+    is_record: bool,
+    /// Where the header entry lies.
+    span: (usize, usize),
+}
+
+/// A variable as a walk reads it, with each record's bytes (one slice for a variable with no record dimension).
+#[derive(Debug, Clone)]
+pub(crate) struct WalkedVar<'a> {
+    pub name: &'a [u8],
+    pub dim_ids: Vec<usize>,
+    pub attrs: Vec<WalkedAttr<'a>>,
+    pub nc_type: NcType,
+    pub vsize: u32,
+    pub begin: u64,
+    /// The variable's shape, its record count first when it has a record dimension.
+    pub shape: Vec<usize>,
+    /// The bytes of its elements, in order: one slice, or one per record.
+    pub slices: Vec<&'a [u8]>,
+    /// Where each slice starts in the file.
+    pub at: Vec<usize>,
+    /// The variable's whole header entry, its attributes included.
+    pub head: (usize, usize),
+    /// Each slice's bytes in the file, its padding included.
+    pub extents: Vec<(usize, usize)>,
+}
+
+/// A netCDF-3 file walked from byte 0 to its end: every header field, every variable's elements, and the runs of
+/// bytes neither places (`dropped`). The walk refuses a variable whose data starts inside the header, overlaps
+/// another's, or whose declared size disagrees with its shape.
+#[derive(Debug, Clone)]
+pub(crate) struct Walk<'a> {
+    pub version: NetCdfVersion,
+    /// The record count as written, `None` when streaming (`0xFFFFFFFF`).
+    pub declared_numrecs: Option<u32>,
+    pub numrecs: usize,
+    pub dims: Vec<(&'a [u8], Option<u32>)>,
+    /// Each dimension's header entry: its name, padding and length.
+    pub dim_spans: Vec<(usize, usize)>,
+    pub globals: Vec<WalkedAttr<'a>>,
+    pub vars: Vec<WalkedVar<'a>>,
+    pub dropped: Vec<DroppedRun>,
+    /// Every header field read, each `(start, end, part)`: all of the header but the attribute values, which
+    /// `globals` and each variable's `attrs` place, and the padding, which `dropped` places.
+    pub header: Vec<(usize, usize, HeaderPart)>,
+}
+
+struct Walker<'a> {
+    cursor: Cursor<'a>,
+    dropped: Vec<DroppedRun>,
+    header: Vec<(usize, usize, HeaderPart)>,
+}
+
+impl<'a> Walker<'a> {
+    /// A big-endian `u32` of the header, a structure field.
+    fn u32(&mut self) -> Result<u32> {
+        let at = self.cursor.pos;
+        let v = self.cursor.read_u32()?;
+        self.header.push((at, at + 4, HeaderPart::Structure));
+        Ok(v)
+    }
+
+    /// A big-endian `u64` of the header, a structure field.
+    fn u64(&mut self) -> Result<u64> {
+        let at = self.cursor.pos;
+        let v = self.cursor.read_u64()?;
+        self.header.push((at, at + 8, HeaderPart::Structure));
+        Ok(v)
+    }
+
+    /// Drops `start..end`, alignment padding of at most 3 bytes, whatever its bytes.
+    fn drop_padding(&mut self, start: usize, end: usize) {
+        debug_assert!(end - start < 4, "alignment pads at most 3 bytes");
+        if start < end {
+            self.dropped.push(DroppedRun {
+                start,
+                end,
+                kind: DropKind::Padding,
+            });
+        }
+    }
+
+    /// Drops `start..end` as `kind`, which must be zero bytes.
+    fn drop_zeros(&mut self, start: usize, end: usize, kind: DropKind) -> Result<()> {
+        if start < end {
+            if let Some(at) = self.cursor.data[start..end].iter().position(|&b| b != 0) {
+                return Err(invalid(format!(
+                    "non-zero byte at {} where netCDF places {kind:?}",
+                    start + at
+                )));
+            }
+            self.dropped.push(DroppedRun { start, end, kind });
+        }
+        Ok(())
+    }
+
+    /// `len` bytes, then the padding to a 4-byte boundary, which it drops.
+    fn padded(&mut self, len: usize) -> Result<(&'a [u8], usize)> {
+        let at = self.cursor.pos;
+        let full = self.cursor.read_bytes(round_up_4(len)?)?;
+        self.drop_padding(at + len, at + full.len());
+        Ok((&full[..len], at))
+    }
+
+    fn name(&mut self) -> Result<&'a [u8]> {
+        let len = self.u32()? as usize;
+        let (name, at) = self.padded(len)?;
+        if !name.is_empty() {
+            self.header.push((at, at + name.len(), HeaderPart::Name));
+        }
+        Ok(name)
+    }
+
+    fn list(&mut self, expected: u32, label: &str) -> Result<usize> {
+        let tag = self.u32()?;
+        let count = self.u32()? as usize;
+        if tag == TAG_ABSENT {
+            if count != 0 {
+                return Err(invalid(format!("ABSENT {label} list has non-zero count")));
+            }
+            return Ok(0);
+        }
+        if tag != expected {
+            return Err(invalid(format!("unexpected {label} list tag {tag}")));
+        }
+        Ok(count)
+    }
+
+    fn attrs(&mut self) -> Result<Vec<WalkedAttr<'a>>> {
+        let count = self.list(TAG_ATTRIBUTE, "attribute")?;
+        self.cursor.require_at_least(count, 12, "attribute list")?;
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            let start = self.cursor.pos;
+            let name = self.name()?;
+            let nc_type = NcType::from_code(self.u32()?)?;
+            let nelems = self.u32()? as usize;
+            let len = nelems
+                .checked_mul(nc_type.byte_size())
+                .ok_or_else(|| invalid("attribute byte length overflow"))?;
+            let (value, at) = self.padded(len)?;
+            out.push(WalkedAttr {
+                name,
+                nc_type,
+                value,
+                at,
+                span: (start, self.cursor.pos),
+            });
+        }
+        Ok(out)
     }
 }
+
+impl<'a> Walk<'a> {
+    /// Walks `data`, a classic or 64-bit offset netCDF-3 file.
+    pub(crate) fn new(data: &'a [u8]) -> Result<Self> {
+        let mut w = Walker {
+            cursor: Cursor::new(data),
+            dropped: Vec::new(),
+            header: Vec::new(),
+        };
+        let magic = w.cursor.read_bytes(4)?;
+        w.header.push((0, 4, HeaderPart::Magic));
+        let version = if magic == MAGIC_CDF1 {
+            NetCdfVersion::Classic
+        } else if magic == MAGIC_CDF2 {
+            NetCdfVersion::Offset64
+        } else {
+            return Err(invalid("missing CDF\\x01 or CDF\\x02 magic header"));
+        };
+        let raw_numrecs = w.u32()?;
+
+        let count = w.list(TAG_DIMENSION, "dimension")?;
+        w.cursor.require_at_least(count, 8, "dimension list")?;
+        let mut dims = Vec::with_capacity(count);
+        let mut dim_spans = Vec::with_capacity(count);
+        for _ in 0..count {
+            let start = w.cursor.pos;
+            let name = w.name()?;
+            let len = w.u32()?;
+            if len == 0 && dims.iter().any(|(_, l): &(&[u8], Option<u32>)| l.is_none()) {
+                return Err(invalid("multiple unlimited dimensions declared"));
+            }
+            dims.push((name, (len != 0).then_some(len)));
+            dim_spans.push((start, w.cursor.pos));
+        }
+        let globals = w.attrs()?;
+
+        let count = w.list(TAG_VARIABLE, "variable")?;
+        w.cursor.require_at_least(count, 24, "variable list")?;
+        let mut heads = Vec::with_capacity(count);
+        for _ in 0..count {
+            let head_start = w.cursor.pos;
+            let name = w.name()?;
+            let rank = w.u32()? as usize;
+            w.cursor.require_at_least(rank, 4, "variable dim_ids")?;
+            let mut dim_ids = Vec::with_capacity(rank);
+            for pos in 0..rank {
+                let id = w.u32()? as usize;
+                let Some(&(_, len)) = dims.get(id) else {
+                    return Err(invalid(format!(
+                        "variable references out-of-range dimension id {id}"
+                    )));
+                };
+                if pos > 0 && len.is_none() {
+                    return Err(invalid(
+                        "variable uses the unlimited dimension at a non-leading index",
+                    ));
+                }
+                dim_ids.push(id);
+            }
+            let attrs = w.attrs()?;
+            let nc_type = NcType::from_code(w.u32()?)?;
+            let vsize = w.u32()?;
+            let begin = match version {
+                NetCdfVersion::Classic => u64::from(w.u32()?),
+                NetCdfVersion::Offset64 => w.u64()?,
+            };
+            let is_record = dim_ids.first().is_some_and(|&id| dims[id].1.is_none());
+            heads.push(VarHead {
+                name,
+                dim_ids,
+                attrs,
+                nc_type,
+                vsize,
+                begin,
+                is_record,
+                span: (head_start, w.cursor.pos),
+            });
+        }
+        let header_end = w.cursor.pos;
+
+        let fixed = |ids: &[usize]| -> Result<usize> {
+            ids.iter().try_fold(1usize, |n, &id| {
+                n.checked_mul(dims[id].1.unwrap_or(0) as usize)
+                    .ok_or_else(|| invalid("dimension product overflow"))
+            })
+        };
+        let declared_size = |bytes: usize| -> Result<u32> {
+            let padded = round_up_4(bytes)?;
+            Ok(u32::try_from(padded).unwrap_or(u32::MAX))
+        };
+        let mut recsize = 0usize;
+        let mut first_record = None::<usize>;
+        let mut sizes = Vec::with_capacity(heads.len());
+        for VarHead {
+            name,
+            dim_ids,
+            nc_type,
+            vsize,
+            begin,
+            is_record,
+            ..
+        } in &heads
+        {
+            let inner = if *is_record {
+                &dim_ids[1..]
+            } else {
+                &dim_ids[..]
+            };
+            let bytes = fixed(inner)?
+                .checked_mul(nc_type.byte_size())
+                .ok_or_else(|| invalid("variable byte length overflow"))?;
+            if *vsize != declared_size(bytes)? {
+                return Err(invalid(format!(
+                    "variable '{}' declares vsize {vsize}, but its shape needs {bytes} bytes",
+                    String::from_utf8_lossy(name)
+                )));
+            }
+            let begin = usize::try_from(*begin)
+                .map_err(|_| invalid("variable offset exceeds addressable range"))?;
+            if begin < header_end {
+                return Err(invalid(format!(
+                    "variable '{}' begins at {begin}, inside the header ending at {header_end}",
+                    String::from_utf8_lossy(name)
+                )));
+            }
+            if *is_record {
+                recsize = recsize
+                    .checked_add(round_up_4(bytes)?)
+                    .ok_or_else(|| invalid("record size overflow"))?;
+                first_record = Some(first_record.map_or(begin, |b| b.min(begin)));
+            }
+            sizes.push((begin, bytes));
+        }
+        if first_record.is_none() && raw_numrecs != 0 {
+            return Err(invalid(format!(
+                "the record count is {raw_numrecs}, but no variable has a record dimension, so it must be 0"
+            )));
+        }
+        let numrecs = match (raw_numrecs, first_record) {
+            (STREAMING_NUMRECS, Some(start)) if recsize > 0 => {
+                data.len().saturating_sub(start) / recsize
+            }
+            (STREAMING_NUMRECS, _) => 0,
+            (n, _) => n as usize,
+        };
+
+        let record_vars = heads.iter().filter(|h| h.is_record).count();
+        if record_vars == 1
+            && let Some(&(_, bytes)) = heads
+                .iter()
+                .zip(&sizes)
+                .find(|(h, _)| h.is_record)
+                .map(|(_, s)| s)
+            && !bytes.is_multiple_of(4)
+        {
+            return Err(invalid(
+                "a lone record variable whose records are not a multiple of 4 bytes, which netCDF stores unpadded",
+            ));
+        }
+        for (
+            VarHead {
+                name, is_record, ..
+            },
+            &(start, bytes),
+        ) in heads.iter().zip(&sizes)
+        {
+            if !*is_record || numrecs == 0 {
+                continue;
+            }
+            let end = (numrecs - 1)
+                .checked_mul(recsize)
+                .and_then(|n| n.checked_add(start))
+                .and_then(|n| n.checked_add(bytes))
+                .ok_or_else(|| invalid("record offset overflow"))?;
+            if end > data.len() {
+                return Err(invalid(format!(
+                    "variable '{}' records end at {end}, past the file's {} bytes",
+                    String::from_utf8_lossy(name),
+                    data.len()
+                )));
+            }
+        }
+        let mut vars = Vec::with_capacity(heads.len());
+        let mut placed: Vec<(usize, usize)> = vec![(0, header_end)];
+        for (
+            VarHead {
+                name,
+                dim_ids,
+                attrs,
+                nc_type,
+                vsize,
+                begin,
+                is_record,
+                span: head,
+            },
+            (start, bytes),
+        ) in heads.into_iter().zip(sizes)
+        {
+            let shape: Vec<usize> = dim_ids
+                .iter()
+                .map(|&id| dims[id].1.map_or(numrecs, |l| l as usize))
+                .collect();
+            let records = if is_record { numrecs } else { 1 };
+            let stride = if is_record { recsize } else { 0 };
+            let padded = round_up_4(bytes)?;
+            let mut slices = Vec::with_capacity(records);
+            let mut at = Vec::with_capacity(records);
+            let mut extents = Vec::with_capacity(records);
+            for r in 0..records {
+                let s = start
+                    .checked_add(
+                        r.checked_mul(stride)
+                            .ok_or_else(|| invalid("record offset overflow"))?,
+                    )
+                    .ok_or_else(|| invalid("record offset overflow"))?;
+                let end = s
+                    .checked_add(padded)
+                    .ok_or_else(|| invalid("variable end overflow"))?;
+                let Some(slice) = data.get(s..s + bytes) else {
+                    return Err(invalid(format!(
+                        "variable '{}' data {s}..{} runs past the file's {} bytes",
+                        String::from_utf8_lossy(name),
+                        s + bytes,
+                        data.len()
+                    )));
+                };
+                let pad_end = end.min(data.len());
+                w.drop_padding(s + bytes, pad_end);
+                placed.push((s, pad_end));
+                slices.push(slice);
+                at.push(s);
+                extents.push((s, pad_end));
+            }
+            vars.push(WalkedVar {
+                name,
+                dim_ids,
+                attrs,
+                nc_type,
+                vsize,
+                begin,
+                shape,
+                slices,
+                at,
+                head,
+                extents,
+            });
+        }
+        placed.sort_unstable();
+        let mut cursor = 0;
+        let mut gaps = Vec::new();
+        for &(s, e) in &placed {
+            if s < cursor {
+                return Err(invalid(format!(
+                    "variable data at {s} overlaps data or header ending at {cursor}"
+                )));
+            }
+            gaps.push((cursor, s));
+            cursor = e;
+        }
+        if cursor < data.len() {
+            let tail = &data[cursor..];
+            let boundary = (cursor / 128 + 1) * 128;
+            let kind = if tail.iter().all(|&b| b == 0x1A) && data.len() <= boundary {
+                DropKind::DosEofFiller
+            } else {
+                DropKind::TrailingBytes
+            };
+            w.dropped.push(DroppedRun {
+                start: cursor,
+                end: data.len(),
+                kind,
+            });
+            placed.push((cursor, data.len()));
+        }
+        for (s, e) in gaps.into_iter().filter(|(s, e)| s < e) {
+            w.drop_zeros(s, e, DropKind::Gap)?;
+            placed.push((s, e));
+        }
+        if let Some(why) = crate::binary::coverage_gap(placed, data.len()) {
+            return Err(invalid(why));
+        }
+        let mut dropped = w.dropped;
+        dropped.sort_unstable_by_key(|d| (d.start, d.end));
+        Ok(Self {
+            version,
+            declared_numrecs: (raw_numrecs != STREAMING_NUMRECS).then_some(raw_numrecs),
+            numrecs,
+            dims,
+            dim_spans,
+            globals,
+            vars,
+            dropped,
+            header: w.header,
+        })
+    }
+}
+
+crate::document::file_free::enum_file_free!(NetCdfVersion { Classic, Offset64 });
+crate::document::file_free::enum_file_free!(NcType {
+    Byte,
+    Char,
+    Short,
+    Int,
+    Float,
+    Double
+});
+crate::document::file_free::enum_file_free!(DropKind {
+    Padding,
+    Gap,
+    DosEofFiller,
+    TrailingBytes,
+    Unlisted,
+    UnusedDimension
+});
+crate::document::file_free::struct_file_free!(DroppedRun { start, end, kind });

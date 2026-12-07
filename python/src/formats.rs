@@ -136,6 +136,11 @@ pub fn thermo_parse_run(py: Python<'_>, data: &[u8]) -> PyResult<thermo::ThermoF
 }
 
 #[pyfunction]
+pub fn thermo_parse_run_head(py: Python<'_>, data: &[u8]) -> PyResult<thermo::ThermoFile> {
+    py_result(py.detach(|| thermo::parse_run_head(data)))
+}
+
+#[pyfunction]
 pub fn thermo_parse_sequence(py: Python<'_>, data: &[u8]) -> PyResult<thermo::ThermoFile> {
     py_result(py.detach(|| thermo::parse_sequence(data)))
 }
@@ -292,6 +297,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(omnic_parse_spa, m)?)?;
     m.add_function(wrap_pyfunction!(uvtext_parse, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_parse_run, m)?)?;
+    m.add_function(wrap_pyfunction!(thermo_parse_run_head, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_parse_sequence, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_ms_header_offset, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_ms_header_ranges, m)?)?;

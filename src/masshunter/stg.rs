@@ -1379,7 +1379,7 @@ pub fn parse_stg(data: &[u8]) -> Result<ParsedStg> {
 }
 
 fn should_mask_string(field: &StgStringField) -> bool {
-    if field.masked || super::types::contains_han(&field.text) {
+    if field.masked || crate::document::contains_han(&field.text) {
         return true;
     }
     match field.role {

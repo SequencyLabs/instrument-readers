@@ -220,6 +220,45 @@ Each descriptor in a `GenericDataHeader` is `(u32 dtype, u32 length, PascalStrin
 | 12 | `length` bytes | Fixed-width NUL-padded ASCII string |
 | 13 | `length * 2` bytes | Fixed-width NUL-padded UTF-16LE string |
 
+## Typed document
+
+`document.rs` builds one `ThermoRawDocument` per `.raw` run from the same parse (`read_raw_document`), under the contract in `WRITERS.md`. It holds every MS scan with its full centroid m/z and intensity arrays, and every controller's status log, which `channels()` returns as numeric channels over time. It also holds the error log, the tune and `ScanParams` records, the instrument identity, and the run's text slots. `read_raw` and `parse_run` read a whole run through the document. The ranged-read helpers (`decode_scan_index`, `decode_peak_record`, `decode_peak_pairs`) decode index entries, packet headers and peaks with the same functions the parser uses.
+
+Each scan takes its constants from its scan event's preamble. The reader accepts only the values the lab's files show, read with Thermo's published enum tables:
+
+| Preamble byte | Field | Accepted values |
+| --- | --- | --- |
+| 4 | Polarity | 1 positive |
+| 5 | Data mode | 0 centroid |
+| 6 | MS order (signed) | 1 with no reaction, 2 or -1 (parent scan) with one |
+| 7 | Scan type | 0 full; 2 SIM with no reaction; 3 SRM with one |
+
+Bytes 6 and 7 track the event's reaction count, which confirms them. Bytes 4 and 5 hold one value in every lab event, so no file confirms that they discriminate. The precursor of an MS2 scan is its event's one reaction. The document refuses any other value of these bytes, any packet type but 24 (`LowResolutionSpectrumType4`) and any scan outside segment 0. As in the parser, it also refuses profile packets and UV, PDA and analog controllers: no file of those kinds has been seen to fix their layout.
+
+`parse_run` reads a whole run through the document and fails with the document's error when the document refuses the file, including a file cut short. `parse_run_head` is a separate function for a buffer that may stop early: it reads only the leading headers (`FileHeader`, sample row, `RawFileInfo`, and the MS `RunHeader` and `InstID` where present), reads no scans or logs, and vouches for nothing past those headers. The engine's `thermo.read_run` calls it, since that reader reports a run's header fields and must keep what a cut-short run's first bytes give.
+
+### Text, timestamps and numbers
+
+Every string in the document is a text slot, except an instrument model listed in `INSTRUMENT_MODELS`. That closed table cites a vendor source for each entry. The masker's closed sets and grammars feed no constant: they were built from the lab's files. A status log value that matches the status log's date grammar (`M/D/YYYY h:mm:ss AM +HH:MM`) is a typed `Timestamp`.
+
+Each scalar number declares its `Domain`, the same constant in `types::domain` that the parser checks it against. A status controller's run bounds are fixed sentinels, which the parser checks, so only a mass spectrometer has `RunBounds`.
+
+The RunHeader's scan bounds and scan pointers are read only through `SampleInfo`, `ScanBounds` and `ScanPointers` in `types.rs`, at `RUN_HEADER_SCAN_BOUNDS` and `RUN_HEADER_SCAN_POINTERS`. The parser, the prefix parse and the ranged-read helpers all use them.
+
+### Dropped regions
+
+`ALLOWED_DROPPED` names each region the reader may drop:
+
+| Region | Reason |
+| --- | --- |
+| embedded method OLE2 container | the instrument method's OLE2 streams are not decoded into the document |
+| ScanEvent preamble bytes 0 to 3 | vendor bytes whose meaning no published table gives |
+| ScanEvent preamble bytes 8 to 135 | vendor bytes whose meaning no published table gives |
+| InstID header words | three small vendor words whose meaning no published table gives |
+| InjectionData unknown1 | a word the parser requires to be zero |
+| InjectionData unknown2 | a word the parser requires to be zero |
+| SeqRow word before string 16 | a word the parser requires to be zero |
+
 ## Masking policy
 
 All masking runs through the single shared `written::Cleaner` and `measure::changed` pipeline using wire-aware `MaskEncoding` (`MaskEncoding::Utf16Le` for UTF-16LE strings so every non-NUL code unit becomes `[0x58, 0x00]` `'X'` rather than `0x5858` U+5858, `MaskEncoding::Bytes` for 8-bit text, and `MaskEncoding::Zero` for unallocated OLE2 slack, `.sld` column display widths, `FileHeader.audit1.value`, OLE2 directory `ctime`/`mtime`, and `TSQ8/Data` gzip `mtime`). Exact byte lengths stay unchanged so all container offsets, Pascal string length prefixes, and OLE2 sector chains remain valid.

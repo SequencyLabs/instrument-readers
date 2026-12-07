@@ -1,0 +1,12 @@
+{
+  "name": "@sequency/jcamp-nmr-2d-reader",
+  "private": true,
+  "type": "module",
+  "description": "Reads the 2D NMR JCAMP-DX goldens with jcampconverter 10.0.2, the last MIT release of cheminfo's JCAMP-DX reader.",
+  "scripts": {
+    "test": "node --test jcampconverter.test.mjs"
+  },
+  "devDependencies": {
+    "jcampconverter": "10.0.2"
+  }
+}

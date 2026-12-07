@@ -4,6 +4,8 @@ This is a mirror of a folder in our internal codebase. While issues and PRs will
 
 `sequency-instruments` parses binary analytical chemistry instrument files in pure Rust, with zero C dependencies and zero unsafe code. Python bindings are included in the `python` package and published to PyPI as `sequency-instruments`.
 
+Each format is moving to one reader and two writers, as [the reader and writer contract](WRITERS.md) describes.
+
 ## Supported formats
 
 The library extracts unified metadata, method settings, peak tables, and traces from eight file families:
@@ -16,6 +18,10 @@ The library extracts unified metadata, method settings, peak tables, and traces 
 - decodes Thermo Chromeleon 7 `SignHdr` `.raw` signal streams (`PtsLL2Df` blocks)
 - reads Waters MassLynx `.raw` LC-MS directories (`_HEADER.TXT`, `_extern.inf`, `_FUNC*.IDX`, and 2-, 4-, 6-, and 8-byte `_FUNC*.DAT` traces)
 - reads Newstyle (Qingbohua) NU3000 prep-HPLC XML datasets (`.Data`, `.FilterData`, `.icm` peaks, and `.sys` device metadata)
+
+`export::jcamp_nmr` writes JCAMP-DX 6.0 NMR files from a neutral `document::NmrExperiment` that a reader builds. It writes a 1D FID as `NTUPLES NMR FID` and each processed spectrum as `XYDATA` or `NTUPLES NMR SPECTRUM`. Each array is written in full, as stored, with the factor that scales it. Parameters are typed numbers, closed-table nuclei, solvents and pulse programs, and a release name spelled from a UUID and numbers. A self-check parses every file again before returning it.
+
+`document::NmrNd` is the neutral multidimensional NMR experiment: a `ser` over any number of indirect dimensions (`acqu2s`, `acqu3s`) and each part of each processed spectrum over its axes (`procs`, `proc2s`, `proc3s`). `export::jcamp_nmr_2d` writes a 2D `NmrNd` in the nD NMR form of JCAMP-DX 6.0: the `ser` as `NTUPLES nD NMR FID`, a real and an imaginary page per increment, and each quadrant of each processed spectrum (`2rr`, `2ri`, `2ir`, `2ii`) as `NTUPLES nD NMR SPECTRUM`, a page per F1 row. Both axes' frequencies, widths, offsets, sizes and nuclei, and the indirect dimension's `FnMODE` and acquisition scheme, go with them. The `ser` rows are evenly spaced in `T1`, so the draft's `SW1` formula gives `$F1 SW_h`. No reader builds an `NmrNd` yet. It withholds an experiment of three or more dimensions until a 3D writer exists.
 
 `detect` identifies file formats from magic bytes and filenames. `minmax_bins` reduces a dense curve for plotting and keeps its narrow peaks.
 

@@ -1,13 +1,8 @@
 //! Typed byte-accounting structures shared by the Agilent MassHunter XML and `QualResult.bin` readers.
 
+use crate::document::contains_han;
 use crate::error::{InstrumentError, Result};
 use crate::written::{Encoding, Kept, Kind};
-
-/// Whether `s` holds a character of the Unicode Han script. This crate is mirrored on its own, so it reads the
-/// script from Unicode rather than from sequency-chinese.
-pub(crate) fn contains_han(s: &str) -> bool {
-    crate::written::pattern!(regex::Regex, r"\p{Han}").is_match(s)
-}
 
 /// Encoding of a string or raw payload span inside a MassHunter file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

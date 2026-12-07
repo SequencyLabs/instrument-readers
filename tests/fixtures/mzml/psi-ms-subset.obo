@@ -540,6 +540,36 @@ relationship: has_units UO:0000010 ! second
 relationship: has_units UO:0000031 ! minute
 
 [Term]
+id: MS:1000617
+name: wavelength array
+def: "A data array of electromagnetic radiation wavelength values." [PSI:MS]
+subset: core
+xref: binary-data-type:MS\:1000521 "32-bit float"
+xref: binary-data-type:MS\:1000523 "64-bit float"
+is_a: MS:1000513 ! binary data array
+relationship: has_units UO:0000018 ! nanometer
+
+[Term]
+id: MS:1000618
+name: highest observed wavelength
+def: "Highest wavelength observed in an EMR spectrum." [PSI:MS]
+subset: core
+is_a: MS:1003058 ! spectrum property
+is_a: MS:1000808 ! chromatogram attribute
+relationship: has_units UO:0000018 ! nanometer
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000619
+name: lowest observed wavelength
+def: "Lowest wavelength observed in an EMR spectrum." [PSI:MS]
+subset: core
+is_a: MS:1003058 ! spectrum property
+is_a: MS:1000808 ! chromatogram attribute
+relationship: has_units UO:0000018 ! nanometer
+relationship: has_value_type xsd:float ! The allowed value-type for this CV term
+
+[Term]
 id: MS:1000625
 name: chromatogram
 def: "Representation of a chromatographic separation attribute measurement versus time." [PSI:MS]
@@ -608,6 +638,15 @@ def: "A software tool that has not yet been released. The value should describe 
 subset: core
 is_a: MS:1000531 ! software
 relationship: has_value_type xsd:string ! The allowed value-type for this CV term
+
+[Term]
+id: MS:1000804
+name: electromagnetic radiation spectrum
+def: "A plot of the relative intensity of electromagnetic radiation as a function of the wavelength." [PSI:MS]
+subset: core
+synonym: "EMR spectrum" EXACT []
+is_a: MS:1000524 ! data file content
+is_a: MS:1000559 ! spectrum type
 
 [Term]
 id: MS:1000808
@@ -770,6 +809,13 @@ def: "The 6530B Quadrupole Time-of-Flight LC/MS is a Agilent liquid chromatograp
 subset: core
 is_a: MS:1003763 ! quadrupole time-of-flight instrument
 is_a: MS:1000490 ! Agilent instrument model
+
+[Term]
+id: MS:1003058
+name: spectrum property
+def: "Inherent or measurable characteristic of a spectrum." [PSI:PI]
+subset: core
+relationship: part_of MS:1000442 ! spectrum
 
 [Term]
 id: MS:1003300

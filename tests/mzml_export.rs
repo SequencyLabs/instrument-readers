@@ -10,16 +10,24 @@ use std::io::Read as _;
 use std::path::PathBuf;
 
 use roxmltree::Document;
+use sequency_instruments::export::id::{ExportId, NameKind, NamePart};
 use sequency_instruments::export::mzml::{
-    Checked, Chromatogram, ChromatogramKind, Compression, Ids, InstrumentModel, MsRun, Polarity,
-    Precursor, Representation, Scan, SourceFormat, Withheld, check, write,
+    AbsorptionSpectrum, Checked, Chromatogram, ChromatogramKind, Compression, InstrumentModel,
+    MsRun, Polarity, Precursor, Representation, Scan, SourceFormat, Withheld, check, write,
 };
 use serde_json::json;
 
-const IDS: Ids<'static> = Ids {
-    run: "run_1",
-    source: "source_1",
-};
+/// The release name the golden documents' runs carry: the TypeID specification's example UUID, as step 1's first
+/// analysis.
+const RUN_ID: &str = "prod_01h2e8kqvbfwea724h75qc655w-S1-01";
+
+fn id() -> ExportId {
+    ExportId::release_name(
+        NameKind::Product,
+        0x0188_9c89_df6b_7f1c_a388_9139_6ec3_14bc,
+        &[NamePart::Step(1), NamePart::Serial(1)],
+    )
+}
 
 /// Strings a lab file could hold: names, a notebook code, Chinese as UTF-8 and as GBK and UTF-16 bytes read wrongly,
 /// full-width digits, and paths.
@@ -123,6 +131,7 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
                 intensity: awkward(),
             },
         ],
+        absorption: Vec::new(),
         chromatograms: vec![
             Chromatogram {
                 kind: ChromatogramKind::TotalIonCurrent,
@@ -156,6 +165,7 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
                 intensity: (0..400).map(|k| f64::from((k * 37 + i) % 101)).collect(),
             })
             .collect(),
+        absorption: Vec::new(),
         chromatograms: vec![
             Chromatogram {
                 kind: ChromatogramKind::TotalIonCurrent,
@@ -195,6 +205,7 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
             mz: vec![150.1, 300.2],
             intensity: vec![1.0, 2.0],
         }],
+        absorption: Vec::new(),
         chromatograms: vec![Chromatogram {
             kind: ChromatogramKind::SelectedIon { mz: 301.15 },
             polarity: Some(Polarity::Positive),
@@ -206,6 +217,7 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
         instrument: InstrumentModel::Unknown,
         source_format: None,
         scans: Vec::new(),
+        absorption: Vec::new(),
         chromatograms: vec![Chromatogram {
             kind: ChromatogramKind::Absorbance {
                 wavelength_nm: Some(210.5),
@@ -214,6 +226,56 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
             time_minutes: vec![0.0, 0.25, 0.5],
             intensity: vec![0.0, 0.75, 0.0],
         }],
+    };
+    let cube = |n: usize| -> Vec<AbsorptionSpectrum> {
+        (0..n)
+            .map(|t| AbsorptionSpectrum {
+                rt_minutes: t as f64 / 60.0,
+                wavelength_nm: ramp(41, 190.0, 5.0),
+                absorbance: (0..41)
+                    .map(|k| (f64::from(k as u32) / 7.0 + t as f64).cos() * 0.25)
+                    .collect(),
+            })
+            .collect()
+    };
+    let mut dad_only = MsRun {
+        instrument: InstrumentModel::Unknown,
+        source_format: None,
+        scans: Vec::new(),
+        absorption: cube(3),
+        chromatograms: vec![Chromatogram {
+            kind: ChromatogramKind::Absorbance {
+                wavelength_nm: Some(254.0),
+            },
+            polarity: None,
+            time_minutes: ramp(3, 0.0, 1.0 / 60.0),
+            intensity: vec![0.0, 0.5, -0.125],
+        }],
+    };
+    dad_only.absorption.push(AbsorptionSpectrum {
+        rt_minutes: 1.0,
+        wavelength_nm: awkward().iter().map(|v| v.abs()).collect(),
+        absorbance: awkward(),
+    });
+    dad_only.absorption.push(AbsorptionSpectrum {
+        rt_minutes: 1.5,
+        wavelength_nm: Vec::new(),
+        absorbance: Vec::new(),
+    });
+    let lcms_dad = MsRun {
+        instrument: InstrumentModel::Agilent6530,
+        source_format: Some(SourceFormat::AgilentMassHunter),
+        scans: vec![Scan {
+            ms_level: 1,
+            rt_minutes: 0.0,
+            polarity: Some(Polarity::Positive),
+            representation: Representation::Centroid,
+            precursor: None,
+            mz: vec![195.0877, 217.0696],
+            intensity: vec![1.0e6, 2.5e4],
+        }],
+        absorption: cube(2),
+        chromatograms: Vec::new(),
     };
     let mut every_model = Vec::new();
     for (i, instrument) in [
@@ -238,6 +300,7 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
                 mz: vec![100.0],
                 intensity: vec![1.0],
             }],
+            absorption: Vec::new(),
             chromatograms: Vec::new(),
         });
     }
@@ -246,6 +309,8 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
         ("profile_uv_zlib", profile, Compression::Zlib),
         ("waters_sir", waters, Compression::None),
         ("uv_only", uv_only, Compression::Zlib),
+        ("dad_only", dad_only, Compression::None),
+        ("lcms_dad_zlib", lcms_dad, Compression::Zlib),
     ];
     let names = [
         "model_waters",
@@ -269,7 +334,7 @@ fn expected_json(run: &MsRun) -> serde_json::Value {
         Some(Polarity::Negative) => json!("negative"),
         None => json!(null),
     };
-    json!({
+    let mut doc = json!({
         "spectra": run.scans.iter().map(|s| json!({
             "ms_level": s.ms_level,
             "rt_minutes": s.rt_minutes,
@@ -289,7 +354,21 @@ fn expected_json(run: &MsRun) -> serde_json::Value {
             "time": c.time_minutes,
             "intensity": c.intensity,
         })).collect::<Vec<_>>(),
-    })
+    });
+    if !run.absorption.is_empty() {
+        doc["absorption"] = run
+            .absorption
+            .iter()
+            .map(|a| {
+                json!({
+                    "rt_minutes": a.rt_minutes,
+                    "wavelength_nm": a.wavelength_nm,
+                    "absorbance": a.absorbance,
+                })
+            })
+            .collect();
+    }
+    doc
 }
 
 fn fixture_dir() -> PathBuf {
@@ -330,7 +409,7 @@ fn golden_documents_match_and_are_regenerated_on_request() {
         std::fs::create_dir_all(&dir).unwrap();
     }
     for (name, run, compression) in fixtures() {
-        let xml = write(&run, IDS, compression).unwrap();
+        let xml = write(&run, &id(), compression).unwrap();
         let mut expected = serde_json::to_string_pretty(&expected_json(&run)).unwrap();
         expected.push('\n');
         let (xml_path, json_path) = (
@@ -436,12 +515,17 @@ fn every_scan_and_point_is_written_bit_for_bit() {
     runs.push((odd.clone(), Compression::None));
     runs.push((odd, Compression::Zlib));
     for (run, compression) in runs {
-        let xml = write(&run, IDS, compression).unwrap();
-        let checked = check(&xml, IDS).unwrap();
+        let xml = write(&run, &id(), compression).unwrap();
+        let checked = check(&xml, &id()).unwrap();
         assert_eq!(
             checked,
             Checked {
-                spectra: run.scans.iter().map(|s| s.mz.len()).collect(),
+                spectra: run
+                    .scans
+                    .iter()
+                    .map(|s| s.mz.len())
+                    .chain(run.absorption.iter().map(|a| a.wavelength_nm.len()))
+                    .collect(),
                 chromatograms: run
                     .chromatograms
                     .iter()
@@ -450,10 +534,13 @@ fn every_scan_and_point_is_written_bit_for_bit() {
             }
         );
         let (spectra, chroms) = read_back(&xml);
-        assert_eq!(spectra.len(), run.scans.len());
+        assert_eq!(spectra.len(), run.scans.len() + run.absorption.len());
         assert_eq!(chroms.len(), run.chromatograms.len());
         for (got, scan) in spectra.iter().zip(&run.scans) {
             assert!(same_bits(&got[0], &scan.mz) && same_bits(&got[1], &scan.intensity));
+        }
+        for (got, a) in spectra[run.scans.len()..].iter().zip(&run.absorption) {
+            assert!(same_bits(&got[0], &a.wavelength_nm) && same_bits(&got[1], &a.absorbance));
         }
         for (got, c) in chroms.iter().zip(&run.chromatograms) {
             assert!(same_bits(&got[0], &c.time_minutes) && same_bits(&got[1], &c.intensity));
@@ -494,6 +581,7 @@ fn every_scalar_is_written_bit_for_bit() {
                 mz: vec![v],
                 intensity: vec![v],
             }],
+            absorption: Vec::new(),
             chromatograms: vec![
                 Chromatogram {
                     kind: ChromatogramKind::SelectedIon { mz: v },
@@ -511,7 +599,7 @@ fn every_scalar_is_written_bit_for_bit() {
                 },
             ],
         };
-        let xml = String::from_utf8(write(&run, IDS, Compression::None).unwrap()).unwrap();
+        let xml = String::from_utf8(write(&run, &id(), Compression::None).unwrap()).unwrap();
         let bits = |accession: &str| -> Vec<u64> {
             scalars(&xml, accession)
                 .iter()
@@ -538,27 +626,20 @@ fn every_scalar_is_written_bit_for_bit() {
 }
 
 #[test]
-fn the_output_is_printable_ascii_and_holds_only_the_callers_neutral_ids() {
+fn the_output_is_printable_ascii_and_its_only_run_id_is_the_minted_one() {
+    let other = ExportId::release_name(NameKind::ResultSet, u128::MAX, &[NamePart::Lot(7)]);
     for (name, run, compression) in fixtures() {
-        for ids in [
-            IDS,
-            Ids {
-                run: "run_987654321",
-                source: "source_0",
-            },
-        ] {
-            let xml = write(&run, ids, compression).unwrap();
+        for id in [id(), other.clone()] {
+            let xml = write(&run, &id, compression).unwrap();
             assert!(
                 xml.iter()
                     .all(|&b| b == b'\n' || (0x20..=0x7e).contains(&b)),
                 "{name}"
             );
             let text = std::str::from_utf8(&xml).unwrap();
-            assert!(text.contains(&format!("<run id=\"{}\"", ids.run)));
-            for p in planted()
-                .iter()
-                .filter(|p| !p.starts_with("run_") && !p.starts_with("source_"))
-            {
+            assert!(text.contains(&format!("<run id=\"{}\"", id.as_str())));
+            assert_eq!(text.matches(id.as_str()).count(), 1, "{name}");
+            for p in planted() {
                 assert!(!text.contains(p.as_str()), "{name} holds {p:?}");
             }
         }
@@ -566,36 +647,30 @@ fn the_output_is_printable_ascii_and_holds_only_the_callers_neutral_ids() {
 }
 
 #[test]
-fn a_planted_string_in_either_id_slot_withholds_the_run() {
+fn a_run_id_that_is_not_the_minted_one_fails_the_check() {
     let (_, run, compression) = fixtures().remove(0);
-    let valid = write(&run, IDS, compression).unwrap();
-    for p in planted() {
-        for ids in [
-            Ids {
-                run: &p,
-                source: "source_1",
-            },
-            Ids {
-                run: "run_1",
-                source: &p,
-            },
-        ] {
-            assert_eq!(
-                write(&run, ids, compression),
-                Err(Withheld::InvalidId),
-                "{p:?}"
-            );
-            assert_eq!(check(&valid, ids), Err(Withheld::InvalidId), "{p:?}");
-        }
-    }
-    let swapped = Ids {
-        run: "run_2",
-        source: "source_1",
-    };
+    let valid = String::from_utf8(write(&run, &id(), compression).unwrap()).unwrap();
+    assert!(check(valid.as_bytes(), &id()).is_ok());
+    let other = ExportId::release_name(
+        NameKind::Product,
+        1,
+        &[NamePart::Step(1), NamePart::Serial(1)],
+    );
     assert!(matches!(
-        check(&valid, swapped),
+        check(valid.as_bytes(), &other),
         Err(Withheld::SelfCheck { .. })
     ));
+    let run_attr = format!("<run id=\"{}\"", id().as_str());
+    for p in planted() {
+        let doc = replace_once(&valid, &run_attr, &format!("<run id=\"{p}\""));
+        assert!(
+            matches!(
+                check(doc.as_bytes(), &id()),
+                Err(Withheld::SelfCheck { .. })
+            ),
+            "{p:?}"
+        );
+    }
 }
 
 fn replace_once(doc: &str, from: &str, to: &str) -> String {
@@ -768,10 +843,11 @@ const EXPECTED: &[(&str, &str)] = &[
 #[test]
 fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
     let plain =
-        String::from_utf8(write(&fixtures().remove(0).1, IDS, Compression::None).unwrap()).unwrap();
-    let zlib =
-        String::from_utf8(write(&fixtures().remove(1).1, IDS, Compression::Zlib).unwrap()).unwrap();
-    assert!(check(plain.as_bytes(), IDS).is_ok() && check(zlib.as_bytes(), IDS).is_ok());
+        String::from_utf8(write(&fixtures().remove(0).1, &id(), Compression::None).unwrap())
+            .unwrap();
+    let zlib = String::from_utf8(write(&fixtures().remove(1).1, &id(), Compression::Zlib).unwrap())
+        .unwrap();
+    assert!(check(plain.as_bytes(), &id()).is_ok() && check(zlib.as_bytes(), &id()).is_ok());
 
     let mut tampered: Vec<(&str, Vec<u8>)> = vec![
         ("a name for a term's name", replace_once(&plain, "name=\"MS1 spectrum\"", "name=\"Zhang Wei\"").into()),
@@ -793,7 +869,7 @@ fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
         ("a lab file name", replace_once(&plain, "name=\"source_1\"", "name=\"NB-2401-A.raw\"").into()),
         ("a lab location", replace_once(&plain, "location=\"file:///\"", "location=\"file:///C:/Data/\"").into()),
         ("an extra attribute", replace_once(&plain, "<spectrum index=\"0\"", "<spectrum spotID=\"NB-2401-A\" index=\"0\"").into()),
-        ("a run timestamp", replace_once(&plain, "<run id=\"run_1\"", "<run startTimeStamp=\"2024-01-01T00:00:00\" id=\"run_1\"").into()),
+        ("a run timestamp", replace_once(&plain, &format!("<run id=\"{RUN_ID}\""), &format!("<run startTimeStamp=\"2024-01-01T00:00:00\" id=\"{RUN_ID}\"")).into()),
         ("a second namespace", replace_once(&plain, "<mzML xmlns", "<mzML xmlns:x=\"urn:x\" xmlns").into()),
         ("a namespaced attribute", replace_once(&plain, "<mzML xmlns", "<mzML xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"NB\" xmlns").into()),
         ("a renamed cv", replace_once(&plain, "fullName=\"Unit Ontology\"", "fullName=\"Zhang Wei\"").into()),
@@ -874,11 +950,33 @@ fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
             .iter()
             .find(|(w, _)| *w == what)
             .map(|(_, why)| *why);
-        match check(&doc, IDS) {
+        match check(&doc, &id()) {
             Err(Withheld::SelfCheck { why, .. }) => assert_eq!(Some(why), expected, "{what}"),
             other => panic!("the self-check let through {what}: {other:?}"),
         }
     }
+}
+
+fn dad(rt_minutes: f64, nm: f64) -> AbsorptionSpectrum {
+    AbsorptionSpectrum {
+        rt_minutes,
+        wavelength_nm: vec![nm],
+        absorbance: vec![0.5],
+    }
+}
+
+#[test]
+fn a_diode_array_run_with_no_scans_is_written_and_an_empty_one_is_withheld() {
+    let mut run = fixtures().remove(0).1;
+    run.scans.clear();
+    run.chromatograms.clear();
+    run.absorption = vec![dad(0.25, 254.0)];
+    let xml = String::from_utf8(write(&run, &id(), Compression::None).unwrap()).unwrap();
+    assert!(xml.contains("accession=\"MS:1000804\" name=\"electromagnetic radiation spectrum\""));
+    assert!(xml.contains("accession=\"MS:1000617\" name=\"wavelength array\""));
+    assert!(!xml.contains("ms level"));
+    run.absorption.clear();
+    assert_eq!(write(&run, &id(), Compression::None), Err(Withheld::Empty));
 }
 
 #[test]
@@ -937,11 +1035,27 @@ fn a_run_that_cannot_be_written_whole_is_withheld_with_a_closed_reason() {
                 r.chromatograms[1].time_minutes.push(9.0);
             }),
         ),
+        (
+            Withheld::NonFinite,
+            Box::new(|r| r.absorption = vec![dad(f64::NAN, 254.0)]),
+        ),
+        (
+            Withheld::NonFinite,
+            Box::new(|r| r.absorption = vec![dad(0.5, f64::INFINITY)]),
+        ),
+        (
+            Withheld::ArrayLengthMismatch,
+            Box::new(|r| {
+                let mut a = dad(0.5, 254.0);
+                a.absorbance.push(0.0);
+                r.absorption = vec![a];
+            }),
+        ),
     ];
     for (reason, mutate) in cases {
         let mut run = base.clone();
         mutate(&mut run);
-        assert_eq!(write(&run, IDS, Compression::None), Err(reason));
+        assert_eq!(write(&run, &id(), Compression::None), Err(reason));
         assert!(!reason.code().is_empty() && reason.to_string().starts_with(reason.code()));
     }
 }

@@ -1,6 +1,7 @@
 //! Typed records and byte-accounting structures for Thermo Finnigan v66 `.raw` and `.sld` files.
 
 use crate::error::{InstrumentError, Result};
+use crate::thermo::cursor::Cursor;
 
 /// The 18-byte magic header at byte 0 of every Thermo Finnigan v66 file:
 /// `0x01 0xA1` followed by UTF-16LE `"Finnigan"`.
@@ -193,6 +194,9 @@ pub struct ParsedInjectionData {
 /// One fully parsed `SeqRow` from a `.raw` run or `.sld` sequence list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedSeqRow {
+    /// Where the row starts, and where its `u32` before string 16 sits.
+    pub start: usize,
+    pub mid_at: usize,
     pub injection: ParsedInjectionData,
     pub sample_name: String,
     pub sample_id: String,
@@ -246,12 +250,93 @@ pub struct ParsedController {
     pub low_mz: f64,
     pub high_mz: f64,
     pub max_ion_current: f64,
-    pub inst_name: String,
-    pub inst_model: String,
     pub scan_index_offset: usize,
     pub data_offset: usize,
     /// Per-scan `(retention_time_min, tic, peaks_byte_start, peaks_byte_len)` for MS controllers.
     pub scans: Vec<(f64, f64, usize, usize)>,
+    /// The `RunHeader` channel tag, its 13 path slots and its two timing parameters (+0xE80).
+    pub channel_tag: String,
+    pub run_header_paths: Vec<String>,
+    pub timing: (f64, f64),
+    /// The three `InstID` header words and its eight strings (name, model, serial, software
+    /// version, hardware version, units 1, units 2, y-axis label).
+    pub inst_id_words: [u32; 3],
+    pub inst_id: [String; 8],
+    /// The `StatusLog` descriptors and each `InstLog` record: its retention time and values.
+    pub status_fields: Vec<GenericField>,
+    pub status_log: Vec<(f32, Vec<GenericValue>)>,
+    /// Each `ErrorLog` entry: its retention time and message.
+    pub error_log: Vec<(f32, String)>,
+    /// The MS controller's scan events, trailer, tune data and full scans; empty for others.
+    pub events: Vec<ParsedScanEvent>,
+    pub trailer_fields: Vec<GenericField>,
+    pub tune_fields: Vec<GenericField>,
+    pub tune_records: Vec<Vec<GenericValue>>,
+    pub scan_records: Vec<ParsedScan>,
+    /// One `ScanParams` record per scan, matching `trailer_fields`.
+    pub scan_params: Vec<Vec<GenericValue>>,
+}
+
+/// One `GenericDataDescriptor`: its wire type, length and label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericField {
+    pub dtype: u32,
+    pub length: usize,
+    pub label: String,
+}
+
+/// One decoded value of a generic record, in the descriptor's order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GenericValue {
+    /// A section heading (descriptor type 0), which stores no value.
+    Heading,
+    Flag(bool),
+    Integer(i64),
+    Float(f64),
+    /// Text, with the role the masker gives it.
+    Text(StringRole, String),
+}
+
+/// One activation reaction of a scan event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParsedReaction {
+    pub precursor_mz: f64,
+    pub isolation_width: f64,
+    pub collision_energy: f64,
+    pub collision_energy_valid: bool,
+}
+
+/// One scan event of the MS controller's `ScanEventHierarchy`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedScanEvent {
+    pub segment: u32,
+    /// The 136-byte preamble and the outer-file offset it starts at.
+    pub preamble_at: usize,
+    pub preamble: Vec<u8>,
+    pub reactions: Vec<ParsedReaction>,
+    pub mass_ranges: Vec<(f64, f64)>,
+    pub name: String,
+}
+
+/// One MS scan: its `ScanIndex` entry, `PacketHeader` and centroid arrays.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedScan {
+    /// The `ScanIndex` scan type word: segment in the high 16 bits, event in the low 16 bits.
+    pub scan_type: u32,
+    pub scan_number: u32,
+    pub packet_type: u32,
+    pub packet_count: u32,
+    pub start_time_min: f64,
+    pub total_ion_current: f64,
+    pub base_peak_intensity: f64,
+    pub base_peak_mz: f64,
+    pub low_mz: f64,
+    pub high_mz: f64,
+    pub packet_low_mz: f32,
+    pub packet_high_mz: f32,
+    pub packet_value_0c: f64,
+    pub mz: Vec<f32>,
+    pub intensity: Vec<f32>,
 }
 
 /// Complete byte-for-byte structured parse of a Thermo Finnigan v66 `.raw` or `.sld` file.
@@ -265,6 +350,10 @@ pub struct ParsedThermo {
     pub audit_second_ticks: u64,
     pub audit_logins: Vec<String>,
     pub raw_file_info_host: Option<String>,
+    /// A `.raw` run's `AutoSamplerInfo` text and `RawFileInfo` creation time (year, month, day of
+    /// week, day, hour, minute, second, millisecond).
+    pub autosampler_text: Option<String>,
+    pub creation_time: Option<[u16; 8]>,
     pub sld_version: Option<u32>,
     pub user_label_headings: [String; 5],
     pub rows: Vec<ParsedSeqRow>,
@@ -319,5 +408,249 @@ impl ParsedThermo {
     #[must_use]
     pub fn ms_controller(&self) -> Option<&ParsedController> {
         self.controllers.iter().find(|c| c.kind == 0)
+    }
+}
+
+/// One 88-byte `ScanIndex` entry, read field by field. The parser and the ranged-read helpers
+/// both read entries with this, so they cannot disagree on a value or an offset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct IndexEntry {
+    pub offset_32: u32,
+    pub index: u32,
+    pub scan_type: u32,
+    pub scan_number: u32,
+    pub packet_type: u32,
+    pub packet_count: u32,
+    pub start_time_min: f64,
+    pub total_ion_current: f64,
+    pub base_peak_intensity: f64,
+    pub base_peak_mz: f64,
+    pub low_mz: f64,
+    pub high_mz: f64,
+    pub packet_offset: u64,
+    pub tail: u64,
+}
+
+impl IndexEntry {
+    pub(crate) fn read(cur: &mut Cursor<'_, '_>) -> Result<Self> {
+        Ok(Self {
+            offset_32: cur.u32_fixed("ScanIndex.offset_32")?,
+            index: cur.u32("ScanIndex.index")?,
+            scan_type: cur.u32("ScanIndex.scan_event")?,
+            scan_number: cur.u32("ScanIndex.scan_number")?,
+            packet_type: cur.u32("ScanIndex.packet_size")?,
+            packet_count: cur.u32("ScanIndex.unknown")?,
+            start_time_min: cur.f64("ScanIndex.start_time_min")?,
+            total_ion_current: cur.f64("ScanIndex.total_ion_current")?,
+            base_peak_intensity: cur.f64("ScanIndex.base_peak_intensity")?,
+            base_peak_mz: cur.f64("ScanIndex.base_peak_mz")?,
+            low_mz: cur.f64("ScanIndex.low_mz")?,
+            high_mz: cur.f64("ScanIndex.high_mz")?,
+            packet_offset: cur.u64_fixed("ScanIndex.packet_offset")?,
+            tail: cur.u64_fixed("ScanIndex.tail")?,
+        })
+    }
+}
+
+/// One 56-byte scan `PacketHeader`, read like [`IndexEntry`]. Its reserved bytes are kept for the
+/// parser's zero check; the ranged-read helpers ignore them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PacketHeader {
+    pub profile_size: u32,
+    pub low_mz: f32,
+    pub high_mz: f32,
+    pub value_0c: f64,
+    pub peaks_start: u32,
+    pub reserved_18: [u8; 24],
+    pub peaks_bytes: u32,
+    pub reserved_34: [u8; 4],
+}
+
+impl PacketHeader {
+    pub(crate) fn read(cur: &mut Cursor<'_, '_>) -> Result<Self> {
+        Ok(Self {
+            profile_size: cur.u32("PacketHeader.profile_size")?,
+            low_mz: cur.f32("PacketHeader.low_mz")?,
+            high_mz: cur.f32("PacketHeader.high_mz")?,
+            value_0c: cur.f64("PacketHeader.unknown_0c")?,
+            peaks_start: cur.u32_fixed("PacketHeader.peaks_start")?,
+            reserved_18: cur.array("PacketHeader.reserved_18")?,
+            peaks_bytes: cur.u32("PacketHeader.peaks_bytes")?,
+            reserved_34: cur.array("PacketHeader.reserved_34")?,
+        })
+    }
+}
+
+/// The scan count a `RunHeader`'s first and last scan numbers declare, saturating at `u32::MAX`
+/// so a bound of 0 to `u32::MAX` stays a huge count that fails its section check, not zero.
+pub(crate) const fn scan_count(first: u32, last: u32) -> u32 {
+    if last != 0 && last >= first {
+        (last - first).saturating_add(1)
+    } else {
+        0
+    }
+}
+
+/// Packed little-endian `(f32 m/z, f32 intensity)` pairs as two arrays, or `None` when the length
+/// is not a multiple of 8.
+pub(crate) fn peak_pairs(bytes: &[u8]) -> Option<(Vec<f32>, Vec<f32>)> {
+    if !bytes.len().is_multiple_of(8) {
+        return None;
+    }
+    let (pairs, _) = bytes.as_chunks::<8>();
+    let mut mz = Vec::with_capacity(pairs.len());
+    let mut intensity = Vec::with_capacity(pairs.len());
+    for p in pairs {
+        mz.push(f32::from_le_bytes([p[0], p[1], p[2], p[3]]));
+        intensity.push(f32::from_le_bytes([p[4], p[5], p[6], p[7]]));
+    }
+    Some((mz, intensity))
+}
+
+/// The allowed values of a scalar number: zero, or a finite magnitude from `min` to `max`, of
+/// either sign when `signed`. It maps onto the shared `crate::document::Domain` decimal range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Domain {
+    pub min: f64,
+    pub max: f64,
+    pub signed: bool,
+}
+
+impl Domain {
+    const fn magnitude(min: f64, max: f64) -> Self {
+        Self {
+            min,
+            max,
+            signed: false,
+        }
+    }
+
+    /// Whether `v` lies in the domain.
+    #[must_use]
+    pub fn contains(self, v: f64) -> bool {
+        let m = if self.signed { v.abs() } else { v };
+        v.is_finite() && (v == 0.0 || (self.min..=self.max).contains(&m))
+    }
+
+    /// `v`, or an error naming `what` and the byte it was read at when it lies outside.
+    pub(crate) fn check(self, v: f64, at: usize, what: &str) -> Result<f64> {
+        if self.contains(v) {
+            Ok(v)
+        } else {
+            Err(InstrumentError::InvalidThermo(format!(
+                "byte {at}: out-of-range {what} value {v}"
+            )))
+        }
+    }
+}
+
+/// The domains the parser checks and the document declares, one per kind of field.
+pub mod domain {
+    use super::Domain;
+
+    /// `InjectionData` volumes, amounts, weight and dilution factor.
+    pub const INJECTION: Domain = Domain::magnitude(1e-9, 1e9);
+    /// Retention times in minutes: run bounds, scan times and log times.
+    pub const MINUTES: Domain = Domain::magnitude(1e-6, 1e5);
+    /// m/z values: run, scan, packet and scan event ranges, base peaks and precursors.
+    pub const MZ: Domain = Domain::magnitude(1e-6, 1e5);
+    /// The run's maximum ion current.
+    pub const ION_CURRENT: Domain = Domain::magnitude(1e-6, 1e15);
+    /// A scan's total ion current and base peak intensity, which may be negative.
+    pub const SIGNED_ION_CURRENT: Domain = Domain {
+        min: 1e-6,
+        max: 1e15,
+        signed: true,
+    };
+    /// A reaction's isolation width.
+    pub const ISOLATION_WIDTH: Domain = Domain::magnitude(1e-6, 1e4);
+    /// A reaction's collision energy.
+    pub const COLLISION_ENERGY: Domain = Domain::magnitude(1e-6, 1e4);
+    /// The `PacketHeader` f64 at +0x0C.
+    pub const PACKET_VALUE: Domain = Domain::magnitude(1e-6, 1e4);
+    /// The `RunHeader` f64 pair at +0xE80.
+    pub const RUN_HEADER_PARAMETER: Domain = Domain::magnitude(1e-6, 1e5);
+}
+
+/// Where a `RunHeader` holds its first and last scan numbers, and its scan index and scan data
+/// addresses. The parser checks its walk reaches each, and the ranged-read helpers read them.
+pub const RUN_HEADER_SCAN_BOUNDS: usize = 8;
+pub const RUN_HEADER_SCAN_POINTERS: usize = 0x1CF0;
+
+/// A `RunHeader`'s first and last scan numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScanBounds {
+    pub first: u32,
+    pub last: u32,
+}
+
+impl ScanBounds {
+    pub(crate) fn read(cur: &mut Cursor<'_, '_>) -> Result<Self> {
+        Ok(Self {
+            first: cur.u32("RunHeader.SampleInfo.first_scan")?,
+            last: cur.u32("RunHeader.SampleInfo.last_scan")?,
+        })
+    }
+
+    pub(crate) const fn count(self) -> u32 {
+        scan_count(self.first, self.last)
+    }
+}
+
+/// A `RunHeader`'s scan index and scan data addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScanPointers {
+    pub index_addr: u64,
+    pub data_addr: u64,
+}
+
+impl ScanPointers {
+    pub(crate) fn read(cur: &mut Cursor<'_, '_>) -> Result<Self> {
+        Ok(Self {
+            index_addr: cur.u64_fixed("RunHeader.scan_index_addr")?,
+            data_addr: cur.u64_fixed("RunHeader.data_addr")?,
+        })
+    }
+}
+
+/// The 88-byte `SampleInfo` that opens a `RunHeader`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SampleInfo {
+    pub version: u32,
+    pub flag: u32,
+    pub bounds: ScanBounds,
+    pub inst_log_len: u32,
+    pub error_log_len: u32,
+    pub reserved_18: [u8; 16],
+    pub unknown_28: f64,
+    pub max_ion_current: f64,
+    pub low_mz: f64,
+    pub high_mz: f64,
+    pub start_time: f64,
+    pub end_time: f64,
+}
+
+impl SampleInfo {
+    pub(crate) fn read(cur: &mut Cursor<'_, '_>) -> Result<Self> {
+        let start = cur.pos;
+        let version = cur.u32_fixed("RunHeader.SampleInfo.unknown0")?;
+        let flag = cur.u32_fixed("RunHeader.SampleInfo.unknown1")?;
+        if cur.pos - start != RUN_HEADER_SCAN_BOUNDS {
+            return Err(cur.err(start, "RunHeader scan bounds are not at their offset"));
+        }
+        Ok(Self {
+            version,
+            flag,
+            bounds: ScanBounds::read(cur)?,
+            inst_log_len: cur.u32("RunHeader.SampleInfo.inst_log_length")?,
+            error_log_len: cur.u32("RunHeader.SampleInfo.error_log_length")?,
+            reserved_18: cur.array("RunHeader.SampleInfo.reserved_18")?,
+            unknown_28: cur.f64("RunHeader.SampleInfo.unknown_28")?,
+            max_ion_current: cur.f64("RunHeader.SampleInfo.max_ion_current")?,
+            low_mz: cur.f64("RunHeader.SampleInfo.low_mz")?,
+            high_mz: cur.f64("RunHeader.SampleInfo.high_mz")?,
+            start_time: cur.f64("RunHeader.SampleInfo.start_time")?,
+            end_time: cur.f64("RunHeader.SampleInfo.end_time")?,
+        })
     }
 }
