@@ -1,7 +1,7 @@
 //! Clean and verify one artifact while borrowing unchanged input buffers.
 use super::{
-    Decoded, Error, Files, Format, PARSED, Value, Words, archive::unpack_as, as_utf8, binary,
-    compressed, encodings, format_of, kinds, pack, place, read,
+    Decoded, Error, Files, Format, MaskEncoding, PARSED, Value, Words, archive::unpack_as, as_utf8,
+    binary, compressed, encodings, format_of, kinds, pack, place, read,
 };
 use crate::InstrumentError;
 use std::{
@@ -111,7 +111,7 @@ impl Cleaner {
             .filter_map(|(&p, k)| (k == Some(PARSED)).then_some((p, Vec::new())))
             .collect();
         for (&(p, b), fields) in raw.iter().zip(fields) {
-            if fields.iter().all(|v| already_masked(v.value)) {
+            if fields.iter().all(|v| is_masked(v.value, v.encoding, true)) {
                 verified.insert(p, b);
             }
             let mut found = Vec::new();
@@ -208,12 +208,14 @@ impl Cleaner {
             {
                 return Err(Error::Refused(UNPLACED));
             }
-            if v.value.iter().all(|b| matches!(b, b'X' | 0)) {
+            if is_masked(v.value, v.encoding, false) {
                 continue;
             }
             let first = match v.at {
-                Some(at) => offsets.insert((at, v.value.len(), v.before, v.after, v.personal)),
-                None => contexts.insert((v.before, v.value, v.after, v.personal)),
+                Some(at) => {
+                    offsets.insert((at, v.value.len(), v.before, v.after, v.personal, v.encoding))
+                }
+                None => contexts.insert((v.before, v.value, v.after, v.personal, v.encoding)),
             };
             if !first {
                 continue;
@@ -221,7 +223,7 @@ impl Cleaner {
             let starts = v.starts(data);
             let words = match_words(&codecs, v.value, v.personal);
             for start in starts {
-                mask(&mut out.to_mut()[start..start + v.value.len()]);
+                mask(&mut out.to_mut()[start..start + v.value.len()], v.encoding);
                 if v.personal {
                     taken.push(Found {
                         at: start,
@@ -309,7 +311,7 @@ fn verify_changed(
             continue;
         }
         let values = read(verifier.name, p, b).map_err(reader_error)?;
-        unmasked |= values.iter().any(|v| !already_masked(v.value));
+        unmasked |= values.iter().any(|v| !is_masked(v.value, v.encoding, true));
     }
     if unmasked {
         return Err(Error::Refused(UNMASKED));
@@ -335,14 +337,71 @@ fn match_words<'a>(
     words
 }
 
-fn mask(bytes: &mut [u8]) {
-    for b in bytes {
-        if *b != 0 {
-            *b = b'X'
-        }
+/// Overwrites `bytes` with `'X'` placeholders in `encoding`, so UTF-16 code units become ASCII
+/// `'X'` (`58 00` in UTF-16LE, `00 58` in UTF-16BE) and never `58 58` (U+5858), and opaque streams
+/// or slack areas (`MaskEncoding::Zero`) are zeroed.
+pub(super) fn mask(bytes: &mut [u8], encoding: MaskEncoding) {
+    if encoding == MaskEncoding::Zero {
+        bytes.fill(0);
+        return;
     }
+    let rest = match encoding.x() {
+        Some(x) => {
+            let (pairs, rest) = bytes.as_chunks_mut::<2>();
+            pairs
+                .iter_mut()
+                .filter(|p| **p != [0, 0])
+                .for_each(|p| *p = x);
+            rest
+        }
+        None => bytes,
+    };
+    rest.iter_mut().filter(|b| **b != 0).for_each(|b| *b = b'X');
 }
 
-fn already_masked(value: &[u8]) -> bool {
-    value.iter().all(|c| b"X\0 ".contains(c))
+/// Whether `value` holds only mask placeholders in `encoding` (`X` or NUL, and a space when `space`), as the cleaner
+/// writes them (`mask`).
+fn is_masked(value: &[u8], encoding: MaskEncoding, space: bool) -> bool {
+    if encoding == MaskEncoding::Zero {
+        return value.iter().all(|&c| c == 0);
+    }
+    let unit = |c: u8| c == b'X' || c == 0 || (space && c == b' ');
+    let Some(x) = encoding.x() else {
+        return value.iter().all(|&c| unit(c));
+    };
+    let low = usize::from(x[1] == b'X');
+    let (pairs, rest) = value.as_chunks::<2>();
+    rest.is_empty() && pairs.iter().all(|p| unit(p[low]) && p[1 - low] == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf16_mask_writes_ascii_x_units_and_never_u5858() {
+        let mut le: Vec<u8> = "乙腈\0A"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        mask(&mut le, MaskEncoding::Utf16Le);
+        assert_eq!(le, b"X\0X\0\0\0X\0");
+        assert!(is_masked(&le, MaskEncoding::Utf16Le, false));
+        assert!(!is_masked(b"XX", MaskEncoding::Utf16Le, true));
+
+        let mut be: Vec<u8> = "乙腈\0A"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        mask(&mut be, MaskEncoding::Utf16Be);
+        assert_eq!(be, b"\0X\0X\0\0\0X");
+        assert!(is_masked(&be, MaskEncoding::Utf16Be, false));
+        assert!(!is_masked(b"XX", MaskEncoding::Utf16Be, true));
+
+        let mut opaque = b"\x01\x59\x4e\x02\xab".to_vec();
+        mask(&mut opaque, MaskEncoding::Zero);
+        assert_eq!(opaque, [0u8; 5]);
+        assert!(is_masked(&opaque, MaskEncoding::Zero, false));
+        assert!(!is_masked(b"XX", MaskEncoding::Zero, true));
+    }
 }

@@ -54,6 +54,33 @@ pub enum Error {
     MissingMember(String),
 }
 
+/// Wire encoding used to write mask placeholder bytes (`'X'`) into a field without producing
+/// invalid or Han UTF-16 code units such as `0x5858` (U+5858).
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MaskEncoding {
+    /// 8-bit text or raw byte field: overwrite each non-zero byte with `0x58` (`'X'`).
+    #[default]
+    Bytes,
+    /// Little-endian UTF-16: overwrite each non-NUL 2-byte code unit with `[0x58, 0x00]`.
+    Utf16Le,
+    /// Big-endian UTF-16: overwrite each non-NUL 2-byte code unit with `[0x00, 0x58]`.
+    Utf16Be,
+    /// Opaque whole stream or unallocated slack: overwrite every byte with `0x00`, avoiding `58 58`
+    /// (`U+5858`) regardless of alignment or length.
+    Zero,
+}
+
+impl MaskEncoding {
+    /// The code unit an X is in this encoding, or None in 8-bit text or zeroed areas.
+    pub(crate) fn x(self) -> Option<[u8; 2]> {
+        match self {
+            Self::Bytes | Self::Zero => None,
+            Self::Utf16Le => Some([b'X', 0]),
+            Self::Utf16Be => Some([0, b'X']),
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Value<'a> {
     pub before: &'a [u8],
@@ -61,20 +88,32 @@ pub struct Value<'a> {
     pub after: &'a [u8],
     pub at: Option<usize>,
     pub personal: bool,
+    pub encoding: MaskEncoding,
 }
 
 impl<'a> Value<'a> {
-    pub(super) fn placed(data: &'a [u8], start: usize, end: usize, personal: bool) -> Self {
+    pub(crate) fn placed(data: &'a [u8], start: usize, end: usize, personal: bool) -> Self {
+        Self::placed_encoded(data, start, end, personal, MaskEncoding::Bytes)
+    }
+
+    pub(crate) fn placed_encoded(
+        data: &'a [u8],
+        start: usize,
+        end: usize,
+        personal: bool,
+        encoding: MaskEncoding,
+    ) -> Self {
         Self {
             value: &data[start..end],
             at: Some(start),
             personal,
+            encoding,
             ..Self::default()
         }
     }
 
     /// Where the value starts in `data`, the file it was read from: at its offset, or at each place its bytes and
-    /// those around it occur, as the cleaner masks it and as a clean copy is checked (`measure::spans`).
+    /// those around it occur, as the cleaner masks it and as a clean copy is checked (`measure::outside`).
     pub(super) fn starts(&self, data: &[u8]) -> Vec<usize> {
         if let Some(at) = self.at {
             return vec![at];
@@ -110,13 +149,13 @@ fn matches<'a>(re: &Regex, data: &'a [u8], groups: &[usize]) -> Vec<Value<'a>> {
 
 fn binary_paths(data: &[u8]) -> Vec<Value<'_>> {
     [
-        pattern!(Regex, BINARY_PATH_0),
-        pattern!(Regex, BINARY_PATH_1),
+        (pattern!(Regex, BINARY_PATH_0), MaskEncoding::Bytes),
+        (pattern!(Regex, BINARY_PATH_1), MaskEncoding::Utf16Le),
     ]
     .into_iter()
-    .flat_map(|p| {
+    .flat_map(|(p, enc)| {
         p.find_iter(data)
-            .map(|m| Value::placed(data, m.start(), m.end(), false))
+            .map(move |m| Value::placed_encoded(data, m.start(), m.end(), false, enc))
     })
     .collect()
 }
@@ -142,7 +181,7 @@ fn qual_result(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
         } else {
             out.extend(binary_paths(&data[s.text.clone()]).into_iter().map(|v| {
                 let at = s.text.start + v.at.unwrap_or(0);
-                Value::placed(data, at, at + v.value.len(), false)
+                Value::placed_encoded(data, at, at + v.value.len(), false, v.encoding)
             }));
         }
     }
@@ -271,6 +310,7 @@ fn thermo<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
             value: &data[a..b],
             after: &data[b..end],
             personal: true,
+            encoding: MaskEncoding::Utf16Le,
             ..Value::default()
         });
     }
@@ -282,6 +322,7 @@ fn thermo<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
         out.push(Value {
             before,
             value: &data[a..b],
+            encoding: MaskEncoding::Utf16Le,
             ..Value::default()
         });
     }
@@ -342,12 +383,24 @@ fn openlab<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
                     &crate::binary::utf16(&data[start..end], u16::from_le_bytes)
                         .ok_or_else(|| Error::Invalid("not UTF-16".into()))?,
                 );
-            out.push(Value::placed(data, start, end, personal));
+            out.push(Value::placed_encoded(
+                data,
+                start,
+                end,
+                personal,
+                MaskEncoding::Utf16Le,
+            ));
         }
         return Ok(out);
     }
     if name.ends_with("/audittrail") {
-        return Ok(vec![Value::placed(data, 0, data.len(), false)]);
+        return Ok(vec![Value::placed_encoded(
+            data,
+            0,
+            data.len(),
+            false,
+            MaskEncoding::Zero,
+        )]);
     }
     if data.iter().find(|b| !b"\xef\xbb\xbf\xff\xfe".contains(b)) == Some(&b'<') {
         return openlab::written_values(name, data);
@@ -397,6 +450,7 @@ pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a
                         after: b"</Value>",
                         personal,
                         at: None,
+                        encoding: MaskEncoding::Bytes,
                     });
                     previous = at;
                 }

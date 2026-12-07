@@ -1,5 +1,5 @@
 //! Cleaning rules for the records placed by the MestReNova document reader.
-use super::{Error, Value, pattern};
+use super::{Error, MaskEncoding, Value, pattern};
 use crate::mnova;
 use regex::Regex;
 use std::collections::HashSet;
@@ -67,11 +67,12 @@ pub fn read<'a>(data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
         ) || row_key.is_some_and(|s| key.is_match(s))
             || r.formula.as_deref().is_some_and(|s| formula.is_match(s))
         {
-            out.push(Value::placed(
+            out.push(Value::placed_encoded(
                 data,
                 r.value.0,
                 r.value.1,
                 label.is_some_and(personal) || row_key.is_some_and(personal),
+                MaskEncoding::Utf16Be,
             ));
         } else {
             shown.insert(label.unwrap_or(""));
@@ -84,11 +85,25 @@ pub fn read<'a>(data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
                 .as_deref()
                 .is_none_or(|s| is_digits(s) || shown.contains(s.trim_matches([' ', ':'])))
         {
-            out.push(Value::placed(data, f.start, f.end, personal(f.kind)));
+            let encoding = if f.wide {
+                MaskEncoding::Utf16Be
+            } else {
+                MaskEncoding::Bytes
+            };
+            out.push(Value::placed_encoded(
+                data,
+                f.start,
+                f.end,
+                personal(f.kind),
+                encoding,
+            ));
         }
     }
     for f in &doc.embedded {
-        out.extend([f.path, f.after].map(|(a, b)| Value::placed(data, a, b, false)));
+        out.extend(
+            [f.path, f.after]
+                .map(|(a, b)| Value::placed_encoded(data, a, b, false, MaskEncoding::Utf16Be)),
+        );
     }
     Ok(out)
 }

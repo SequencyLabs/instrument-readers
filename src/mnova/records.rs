@@ -35,6 +35,7 @@ pub struct MnovaField {
     pub kind: &'static str,
     pub text: String,
     pub label: Option<String>,
+    pub wide: bool,
 }
 
 /// What the reader knows of a document: its embedded files, its parameter rows, the strings its other records hold,
@@ -74,11 +75,21 @@ pub fn document(content: &[u8]) -> Result<MnovaDocument> {
     for at in memmem::find_iter(content, HISTORY) {
         let system = qt_string(content, at + HISTORY.len() + 8, false)?;
         let host = qt_string(content, system.1, false)?;
-        fields.push(field(host, "host", latin_1(&content[host.0..host.1])));
+        fields.push(field(
+            host,
+            "host",
+            latin_1(&content[host.0..host.1]),
+            false,
+        ));
         placed.push((at, host.1));
     }
     for (start, login, end) in history(content)? {
-        fields.push(field(login, "login", utf_16(&content[login.0..login.1])));
+        fields.push(field(
+            login,
+            "login",
+            utf_16(&content[login.0..login.1]),
+            true,
+        ));
         placed.push((start, end));
     }
     let doubles: Vec<usize> = doubles(content)
@@ -105,6 +116,7 @@ pub fn document(content: &[u8]) -> Result<MnovaDocument> {
             value,
             "file name",
             utf_16(&content[value.0..value.1]),
+            true,
         ));
         placed.push((at, value.1));
     }
@@ -123,7 +135,7 @@ pub fn document(content: &[u8]) -> Result<MnovaDocument> {
         }
         let text = utf_16(&content[span.0..span.1]);
         if is_text(&text) {
-            fields.push(field(span, "path", text));
+            fields.push(field(span, "path", text, true));
             placed.push((at, span.1));
         }
     }
@@ -162,6 +174,7 @@ pub fn document(content: &[u8]) -> Result<MnovaDocument> {
                 kind: part.kind,
                 text: text_of(&mut text[part.start..part.end].iter().copied()),
                 label: part.label.map(|l| text_of(&mut l.chars())),
+                wide,
             });
         }
         placed.push((at, end));
@@ -207,13 +220,14 @@ pub fn unplaced(content: &[u8], placed: &[(usize, usize)]) -> Vec<(usize, usize,
     found
 }
 
-fn field(span: (usize, usize), kind: &'static str, text: String) -> MnovaField {
+fn field(span: (usize, usize), kind: &'static str, text: String, wide: bool) -> MnovaField {
     MnovaField {
         start: span.0,
         end: span.1,
         kind,
         text,
         label: None,
+        wide,
     }
 }
 

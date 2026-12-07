@@ -10,8 +10,8 @@
 //! it. It leaves out every text a person or the software types, such as a sample's, a method's, an instrument's or a
 //! file's name, which the cleaner masks or renames.
 use super::{
-    Error, Format, PARSED, Value, archive::unpack_as, as_utf8, compressed, format_of, is_mnova,
-    place, read,
+    Error, Format, MaskEncoding, PARSED, archive::unpack_as, as_utf8, compressed, format_of,
+    is_mnova, place, read,
 };
 use crate::{
     andi, bruker, chromeleon, masshunter, mnova, omnic, openlab, shimadzu, thermo, types, uvtext,
@@ -491,19 +491,6 @@ pub fn changed(files: &[Shipped<'_>]) -> Result<Vec<String>, Error> {
     Ok(out)
 }
 
-/// Where each field the reader locates in `data` sits, as the cleaner masks it: at its offset, or at each place its
-/// bytes and those around it occur.
-pub(super) fn spans(fields: &[Value<'_>], data: &[u8]) -> Vec<(usize, usize)> {
-    fields
-        .iter()
-        .flat_map(|v| {
-            v.starts(data)
-                .into_iter()
-                .map(|at| (at, at + v.value.len()))
-        })
-        .collect()
-}
-
 /// Whether `copy`, the clean copy of the file at `path` the cleaner read as `input`, differs from it only by an X
 /// inside a field the reader locates in it, once its text is decoded in the encoding its format declares, and each
 /// file it embeds, in a MestReNova document or a zip, does too. A zip's own bytes are its members' slots and
@@ -546,7 +533,16 @@ fn outside(format: &Format, path: &str, input: &[u8], copy: &[u8]) -> Result<boo
     if input.len() != copy.len() {
         return Ok(false);
     }
-    let fields = merged(spans(&read(format.name, path, input)?, input));
+    let fields = read(format.name, path, input)?;
+    let mut encoded_spans: Vec<(usize, usize, MaskEncoding)> = fields
+        .iter()
+        .flat_map(|v| {
+            v.starts(input)
+                .into_iter()
+                .map(|at| (at, at + v.value.len(), v.encoding))
+        })
+        .collect();
+    encoded_spans.sort_unstable_by_key(|&(a, b, _)| (a, b));
     let mut frames = compressed(path, input)?;
     if path.to_lowercase().ends_with(".mfx") {
         frames.extend(
@@ -562,19 +558,30 @@ fn outside(format: &Format, path: &str, input: &[u8], copy: &[u8]) -> Result<boo
         if a == b {
             continue;
         }
-        while f < fields.len() && fields[f].1 <= i {
+        while f < encoded_spans.len() && encoded_spans[f].1 <= i {
             f += 1;
         }
         while s < frames.len() && frames[s].1 <= i {
             s += 1;
         }
-        let masked = b == b'X' && fields.get(f).is_some_and(|&(start, _)| start <= i);
+        let masked = encoded_spans[f..]
+            .iter()
+            .take_while(|&&(start, _, _)| start <= i)
+            .any(|&(start, end, enc)| i < end && is_masked_byte_at(b, i - start, enc));
         let recompressed = frames.get(s).is_some_and(|&(start, _)| start <= i);
         if !(masked || recompressed) {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Whether `byte`, `rel` bytes into a field in `encoding`, is part of a mask as the cleaner writes it (`clean::mask`).
+fn is_masked_byte_at(byte: u8, rel: usize, encoding: MaskEncoding) -> bool {
+    match encoding {
+        MaskEncoding::Zero => byte == 0,
+        _ => byte == encoding.x().map_or(b'X', |x| x[rel % 2]),
+    }
 }
 
 /// `spans` sorted and joined where they overlap or touch, so each byte is in one at most.

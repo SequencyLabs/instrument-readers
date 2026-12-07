@@ -1,4 +1,4 @@
-use crate::written::{Error, UNCLASSIFIED, UNGIVEN, Value, pattern};
+use crate::written::{Error, MaskEncoding, UNCLASSIFIED, UNGIVEN, Value, pattern};
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -163,6 +163,8 @@ const PLACEHOLDER: &str = "TODO: need user name here";
 pub(crate) struct Text<'a> {
     pub text: Cow<'a, str>,
     offsets: Offsets,
+    /// How the cleaner writes an X over the text: a UTF-16 code unit, or a byte.
+    pub encoding: MaskEncoding,
 }
 enum Offsets {
     Linear { start: usize, width: usize },
@@ -176,6 +178,7 @@ impl<'a> Text<'a> {
             return Ok(Self {
                 text: text.into(),
                 offsets: Offsets::Linear { start, width: 2 },
+                encoding: MaskEncoding::Utf16Le,
             });
         }
         if text.chars().count() * 2 != data.len() {
@@ -192,6 +195,11 @@ impl<'a> Text<'a> {
         Self {
             text: text.into(),
             offsets: Offsets::Mapped(offsets),
+            encoding: if width == 2 {
+                MaskEncoding::Utf16Le
+            } else {
+                MaskEncoding::Bytes
+            },
         }
     }
     fn from_xml(data: &'a [u8]) -> Result<Self, Error> {
@@ -207,6 +215,7 @@ impl<'a> Text<'a> {
                     .map_err(|e| Error::Invalid(e.to_string()))?
                     .into(),
                 offsets: Offsets::Linear { start: 0, width: 1 },
+                encoding: MaskEncoding::Bytes,
             });
         }
         Ok(Self::mapped(crate::binary::latin_1(data), 0, 1))
@@ -448,18 +457,19 @@ pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, 
             return Err(Error::Refused(UNCLASSIFIED));
         }
         if matches!(rule, Some(PERSON | TYPED)) && !text.starts_with("&lt;") {
-            out.push(Value::placed(
+            out.push(Value::placed_encoded(
                 data,
                 start,
                 end,
                 rule == Some(PERSON) && login(&crate::html::unescape(text)),
+                source.encoding,
             ));
         }
     }
     out.extend(
         scan_paths(&source)
             .into_iter()
-            .map(|(a, b)| Value::placed(data, a, b, false)),
+            .map(|(a, b)| Value::placed_encoded(data, a, b, false, source.encoding)),
     );
     if name.ends_with(".acaml") {
         let parsed = super::parse_acaml(data)?;

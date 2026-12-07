@@ -1,4 +1,4 @@
-use super::{Error, Value, ole, pattern, patterns::*, personal_re};
+use super::{Error, MaskEncoding, Value, ole, pattern, patterns::*, personal_re};
 use crate::openlab::Text;
 use regex::Regex;
 
@@ -69,25 +69,30 @@ pub(super) fn read(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
                 &[(a, b)] => std::borrow::Cow::Borrowed(&data[a..b]),
                 _ => std::borrow::Cow::Owned(ole::read_stream(&mut &*data, info)?),
             };
+            let encoding = if info.name.starts_with("GUMM_Information/") {
+                MaskEncoding::Utf16Le
+            } else {
+                MaskEncoding::Bytes
+            };
             for (start, end, personal) in spans(&info.name, &stream)? {
                 out.extend(
                     ole::place(&info.extents, start, end)
                         .into_iter()
-                        .map(|(a, b)| Value::placed(data, a, b, personal)),
+                        .map(|(a, b)| Value::placed_encoded(data, a, b, personal, encoding)),
                 );
             }
         } else if !pattern!(Regex, LCD_KEPT).is_match(&info.name) {
             out.extend(
                 info.extents
                     .iter()
-                    .map(|&(a, b)| Value::placed(data, a, b, false)),
+                    .map(|&(a, b)| Value::placed_encoded(data, a, b, false, MaskEncoding::Zero)),
             );
         }
     }
     out.extend(
         file.unallocated
             .iter()
-            .map(|&(a, b)| Value::placed(data, a, b, false)),
+            .map(|&(a, b)| Value::placed_encoded(data, a, b, false, MaskEncoding::Zero)),
     );
     Ok(out)
 }
