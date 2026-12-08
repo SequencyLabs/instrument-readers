@@ -504,27 +504,135 @@ fn the_self_check_refuses_a_repeated_variable() {
     );
 }
 
-/// A time variable the template requires that the channel does not hold withholds it: the writer derives none from
-/// the others.
+/// [`axis`] writes a channel whose stored times place every point, each stored scalar as stored and none derived, and
+/// withholds one whose times do not, as [`Withheld::TimeAbsent`].
 #[test]
-fn a_required_time_that_is_absent_withholds_the_channel() {
-    let full = uv(vec![1.0, 2.0]).times;
-    for absent in [
-        Times {
-            delay: None,
-            ..full.clone()
-        },
-        Times {
-            interval: None,
-            ..full.clone()
-        },
-        Times {
-            run_length: None,
-            ..full.clone()
-        },
-    ] {
-        let mut c = uv(vec![1.0, 2.0]);
-        c.times = absent;
-        assert_eq!(write(&c, &id()), Err(Withheld::TimeAbsent));
+fn the_axis_holds_what_is_stored_when_it_places_every_point() {
+    let full = uniform(0.25, 0.125, 1.0);
+    let t = vec![0.0, 0.5, 2.0];
+    let bare = Times {
+        unit: StoredUnit::Named(Unit::Second),
+        delay: None,
+        interval: None,
+        run_length: None,
+        listed: None,
+    };
+    let cases: Vec<(Times, Result<Axis, Withheld>)> = vec![
+        (
+            full.clone(),
+            Ok(Axis {
+                delay: Some(0.25),
+                interval: Some(0.125),
+                run_length: Some(1.0),
+                listed: None,
+            }),
+        ),
+        (
+            Times {
+                run_length: None,
+                ..full.clone()
+            },
+            Ok(Axis {
+                delay: Some(0.25),
+                interval: Some(0.125),
+                run_length: None,
+                listed: None,
+            }),
+        ),
+        (
+            Times {
+                delay: None,
+                ..full.clone()
+            },
+            Err(Withheld::TimeAbsent),
+        ),
+        (
+            Times {
+                interval: None,
+                ..full.clone()
+            },
+            Err(Withheld::TimeAbsent),
+        ),
+        (
+            Times {
+                run_length: Some(f64::INFINITY),
+                ..full.clone()
+            },
+            Err(Withheld::NotFinite),
+        ),
+        (
+            Times {
+                run_length: Some(0.1),
+                ..full
+            },
+            Err(Withheld::NotF32Exact),
+        ),
+        (bare.clone(), Err(Withheld::TimeAbsent)),
+        (
+            Times {
+                listed: Some(t.clone()),
+                ..bare.clone()
+            },
+            Ok(Axis {
+                delay: None,
+                interval: None,
+                run_length: None,
+                listed: Some(vec![0.0, 0.5, 2.0]),
+            }),
+        ),
+        (
+            Times {
+                delay: Some(0.0),
+                listed: Some(t),
+                ..bare.clone()
+            },
+            Ok(Axis {
+                delay: Some(0.0),
+                interval: None,
+                run_length: None,
+                listed: Some(vec![0.0, 0.5, 2.0]),
+            }),
+        ),
+        (
+            Times {
+                listed: Some(vec![0.0, f64::NAN, 2.0]),
+                ..bare
+            },
+            Err(Withheld::NotFinite),
+        ),
+    ];
+    for (i, (times, want)) in cases.into_iter().enumerate() {
+        assert_eq!(axis(&times, 3), want, "case {i}");
     }
+}
+
+/// A time variable the source does not store is left out of the file, and the rest are written as stored.
+#[test]
+fn a_time_not_stored_is_left_out() {
+    let mut c = uv(vec![1.0, 2.0, 3.0]);
+    c.times.run_length = None;
+    let bytes = write(&c, &id()).unwrap();
+    let names: Vec<&[u8]> = walk(&bytes).vars.iter().map(|v| v.name).collect();
+    assert_eq!(
+        names,
+        [
+            &b"actual_sampling_interval"[..],
+            b"actual_delay_time",
+            b"ordinate_values"
+        ]
+    );
+    assert_eq!(raw(&bytes, "actual_delay_time"), be(&[0.25]));
+    assert_eq!(raw(&bytes, "actual_sampling_interval"), be(&[0.125]));
+
+    c.times = Times {
+        unit: StoredUnit::Named(Unit::Second),
+        delay: None,
+        interval: None,
+        run_length: None,
+        listed: Some(vec![0.0, 0.5, 2.0]),
+    };
+    let bytes = write(&c, &id()).unwrap();
+    let names: Vec<&[u8]> = walk(&bytes).vars.iter().map(|v| v.name).collect();
+    assert_eq!(names, [&b"ordinate_values"[..], b"raw_data_retention"]);
+    assert_eq!(raw(&bytes, "raw_data_retention"), be(&[0.0, 0.5, 2.0]));
 }

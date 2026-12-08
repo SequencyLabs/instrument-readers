@@ -12,7 +12,9 @@ scipy masks it.
 A file carries only trainable data: no `detector_minimum_value` or `detector_maximum_value`, and no
 `injection_date_time_stamp`. `actual_run_time_length`, `actual_sampling_interval` and `actual_delay_time` hold the
 source's own values, in the source's own unit, which `retention_unit` names, and a file whose source names no unit
-has no `retention_unit`: the writer converts none, derives none from another and assumes no unit. A channel with no
+has no `retention_unit`: the writer converts none, derives none from another and assumes no unit. A time variable the
+source does not store is left out, `null` in `expected.json`; evenly spaced points always have a delay and an interval,
+and listed points always have `raw_data_retention`. A channel with no
 detector has no `detector_name`, and one with no unit an empty `detector_unit`. No file has a wavelength attribute:
 the template has no slot for one.
 """
@@ -146,7 +148,8 @@ def test_the_expected_times_are_the_source_times_unconverted(name: str) -> None:
     times = EXPECTED[name]["times"]
     assert times["retention_unit"] in ("time in seconds", "Minutes", None)
     for var in SCALARS:
-        assert u32(np.uint64(times[var]["source_bits"]).view(np.float64)) == times[var]["bits"]
+        if times[var] is not None:
+            assert u32(np.uint64(times[var]["source_bits"]).view(np.float64)) == times[var]["bits"]
     retention = times["raw_data_retention"]
     if retention is not None:
         assert [u32(np.uint64(b).view(np.float64)) for b in retention["source_bits"]] == retention["bits"]
@@ -160,6 +163,9 @@ def test_the_time_axis_is_as_stored_bit_for_bit(name: str) -> None:
         unit = times["retention_unit"]
         assert f._attributes.get("retention_unit") == (None if unit is None else unit.encode())
         for var in SCALARS:
+            if times[var] is None:
+                assert var not in f.variables
+                continue
             v = f.variables[var]
             assert v.dimensions == ()
             assert v.data.dtype == np.dtype(">f4")
@@ -171,6 +177,7 @@ def test_the_time_axis_is_as_stored_bit_for_bit(name: str) -> None:
         if retention is None:
             assert attrs["uniform_sampling_flag"] == b"Y"
             assert "raw_data_retention" not in f.variables
+            assert {"actual_delay_time", "actual_sampling_interval"} <= set(f.variables)
         else:
             assert attrs["uniform_sampling_flag"] == b"N"
             written = f.variables["raw_data_retention"]
@@ -184,6 +191,8 @@ def test_a_run_length_past_the_last_point_is_kept() -> None:
     differs = 0
     for name, want in EXPECTED.items():
         times = want["times"]
+        if times["actual_run_time_length"] is None:
+            continue
         run = f32(times["actual_run_time_length"]["bits"])
         if times["raw_data_retention"] is not None:
             last = f32(times["raw_data_retention"]["bits"][-1])
@@ -202,14 +211,28 @@ def test_a_run_length_past_the_last_point_is_kept() -> None:
 def test_only_the_template_variables_and_no_text(name: str) -> None:
     with read(name) as f:
         names = set(f.variables)
-        required = {
-            "actual_run_time_length",
-            "actual_sampling_interval",
-            "actual_delay_time",
-            "ordinate_values",
-        }
-        assert required <= names <= required | {"raw_data_retention"}
+        written = {"ordinate_values"} | {v for v in SCALARS if EXPECTED[name]["times"][v] is not None}
+        if EXPECTED[name]["times"]["raw_data_retention"] is not None:
+            written.add("raw_data_retention")
+        assert names == written
         assert all(v.data.dtype == np.dtype(">f4") for v in f.variables.values())
+
+
+def test_a_time_the_source_does_not_store_is_left_out() -> None:
+    """At least one evenly spaced golden and one listed golden leave out a time variable their source does not store."""
+    uniform = listed = 0
+    for name, want in EXPECTED.items():
+        times = want["times"]
+        absent = [v for v in SCALARS if times[v] is None]
+        if not absent:
+            continue
+        with read(name) as f:
+            assert not set(absent) & set(f.variables)
+        if times["raw_data_retention"] is None:
+            uniform += 1
+        else:
+            listed += 1
+    assert uniform >= 1 and listed >= 1
 
 
 def test_a_unit_the_source_does_not_name_is_left_out() -> None:

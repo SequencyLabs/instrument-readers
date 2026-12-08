@@ -380,8 +380,8 @@ fn time(name: &'static str, value: f32, attrs: Vec<Attr>) -> Var {
 /// What a gap fixture leaves out or changes from a complete file of four points in seconds.
 #[derive(Clone, Copy)]
 enum Gap {
-    /// No `actual_run_time_length`, which the template requires: `TimeAbsent`.
-    NoRunLength,
+    /// No `actual_sampling_interval` and no listed times, so the stored times do not place the points: `TimeAbsent`.
+    NoInterval,
     /// A signal scaled by 0.1, so its points are not floats: `NotF32Exact`.
     ScaledSignal,
     /// `actual_delay_time` in minutes, the rest in seconds: `NoTemplateSlot`, as the template has one
@@ -419,10 +419,10 @@ fn gapped(gap: Gap) -> Vec<u8> {
     } else {
         1.0
     };
-    vars.push(time("actual_sampling_interval", interval, interval_attrs));
-    if !matches!(gap, Gap::NoRunLength) {
-        vars.push(time("actual_run_time_length", 3.0, vec![]));
+    if !matches!(gap, Gap::NoInterval) {
+        vars.push(time("actual_sampling_interval", interval, interval_attrs));
     }
+    vars.push(time("actual_run_time_length", 3.0, vec![]));
     let signal_attrs = match gap {
         Gap::ScaledSignal => vec![number("scale_factor", DOUBLE, doubles(&[0.1]))],
         Gap::PointPastFill => vec![number("scale_factor", DOUBLE, doubles(&[5.0]))],
@@ -442,9 +442,59 @@ fn gapped(gap: Gap) -> Vec<u8> {
     cdf(&[("point_number", 4)], &globals, &vars, &[])
 }
 
+/// A file whose stored times place every point but leave out a time variable the template marks M12, which the open
+/// writer writes with only the stored ones.
+#[derive(Clone, Copy, Debug)]
+enum Partial {
+    /// A delay and an interval in seconds, and no `actual_run_time_length`.
+    NoRunLength,
+    /// `raw_data_retention` in seconds with `uniform_sampling_flag` `N`, and no delay, interval or run length.
+    ListedOnly,
+}
+
+/// Every partial-times fixture, each with its file name.
+const PARTIALS: [(Partial, &str); 2] = [
+    (Partial::NoRunLength, "no-run-length.cdf"),
+    (Partial::ListedOnly, "listed-only.cdf"),
+];
+
+/// A file of four made-up points in mV, its times in seconds, with the time variables `partial` names.
+fn partial(partial: Partial) -> Vec<u8> {
+    let globals = vec![
+        text("detector_unit", b"mV"),
+        text("retention_unit", b"seconds"),
+    ];
+    let mut vars = Vec::new();
+    let flag = match partial {
+        Partial::NoRunLength => {
+            vars.push(time("actual_delay_time", 0.5, vec![]));
+            vars.push(time("actual_sampling_interval", 0.25, vec![]));
+            b"Y"
+        }
+        Partial::ListedOnly => b"N",
+    };
+    vars.push(Var {
+        name: "ordinate_values",
+        dims: vec![0],
+        attrs: vec![text("uniform_sampling_flag", flag)],
+        nc_type: FLOAT,
+        data: floats(&[0.25, 2.0, 1.5, 0.75]),
+    });
+    if matches!(partial, Partial::ListedOnly) {
+        vars.push(Var {
+            name: "raw_data_retention",
+            dims: vec![0],
+            attrs: vec![],
+            nc_type: FLOAT,
+            data: floats(&[0.0, 0.5, 1.5, 1.5]),
+        });
+    }
+    cdf(&[("point_number", 4)], &globals, &vars, &[])
+}
+
 /// Every gap fixture, each with its file name.
 const GAPS: [(Gap, &str); 7] = [
-    (Gap::NoRunLength, "no-run-length.cdf"),
+    (Gap::NoInterval, "no-interval.cdf"),
     (Gap::ScaledSignal, "scaled-signal.cdf"),
     (Gap::MixedUnits, "mixed-units.cdf"),
     (Gap::ScaledTime, "scaled-time.cdf"),
@@ -471,6 +521,11 @@ impl Format for Andi {
         .chain(
             GAPS.iter()
                 .map(|&(gap, name)| vec![(name.to_owned(), gapped(gap))]),
+        )
+        .chain(
+            PARTIALS
+                .iter()
+                .map(|&(p, name)| vec![(name.to_owned(), partial(p))]),
         )
         .collect()
     }
@@ -738,7 +793,7 @@ fn each_gap_fixture_is_withheld_for_its_gap() {
             panic!("{name}: not one channel");
         };
         let want = match gap {
-            Gap::NoRunLength => Withheld::TimeAbsent,
+            Gap::NoInterval => Withheld::TimeAbsent,
             Gap::ScaledSignal => Withheld::NotF32Exact,
             Gap::MixedUnits | Gap::ScaledTime | Gap::PartlyNamed => Withheld::NoTemplateSlot,
             Gap::PointPastFill => Withheld::PointAtFill,
@@ -760,6 +815,40 @@ fn each_gap_fixture_is_withheld_for_its_gap() {
             }
             Gap::ScaledTime => assert_eq!(c.times.unit, StoredUnit::Scaled),
             _ => {}
+        }
+    }
+}
+
+/// Each partial-times fixture is written, with the time variables it stores and no other: none is derived.
+#[test]
+fn each_partial_times_fixture_is_written_with_what_it_stores() {
+    use sequency_instruments::document::{Document, Measurement};
+    use sequency_instruments::export::write;
+    for (p, name) in PARTIALS {
+        let doc = read_document(&partial(p)).unwrap().document;
+        let measurements = doc.measurements();
+        let [m @ Measurement::Channel(c)] = measurements.as_slice() else {
+            panic!("{name}: not one channel");
+        };
+        let files = write(m, &crate::harness::id()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let [file] = files.as_slice() else {
+            panic!("{name}: not one file");
+        };
+        crate::andi_writer::channel_fidelity(c, &file.bytes)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let written = read_document(&file.bytes).unwrap().document;
+        let holds = |v: &str| written.variable(v).is_some();
+        let want: &[&str] = match p {
+            Partial::NoRunLength => &["actual_delay_time", "actual_sampling_interval"],
+            Partial::ListedOnly => &["raw_data_retention"],
+        };
+        for v in [
+            "actual_delay_time",
+            "actual_sampling_interval",
+            "actual_run_time_length",
+            "raw_data_retention",
+        ] {
+            assert_eq!(holds(v), want.contains(&v), "{name}: {v}");
         }
     }
 }

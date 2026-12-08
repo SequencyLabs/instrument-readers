@@ -99,6 +99,51 @@
       ]
     }
   },
+  "listed-only.cdf": {
+    "detector_name": null,
+    "detector_unit": "mV",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 5,
+    "sample_injection_volume": null,
+    "times": {
+      "actual_delay_time": null,
+      "actual_run_time_length": null,
+      "actual_sampling_interval": null,
+      "raw_data_retention": {
+        "bits": [
+          0,
+          1056964608,
+          1069547520,
+          1069547520,
+          1082130432
+        ],
+        "source_bits": [
+          0,
+          4602678819172646912,
+          4609434218613702656,
+          4609434218613702656,
+          4616189618054758400
+        ]
+      },
+      "retention_unit": "time in seconds"
+    },
+    "values": {
+      "f32_bits": [
+        1073741824,
+        1075838976,
+        1088421888,
+        1087373312,
+        1074790400
+      ],
+      "missing": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
   "listed-seconds.cdf": {
     "detector_name": "UV-VIS",
     "detector_unit": "uV",
@@ -192,6 +237,42 @@
         false,
         true,
         true,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "uniform-no-run-length.cdf": {
+    "detector_name": "UV-VIS",
+    "detector_unit": "mAU",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 5,
+    "sample_injection_volume": null,
+    "times": {
+      "actual_delay_time": {
+        "bits": 0,
+        "source_bits": 0
+      },
+      "actual_run_time_length": null,
+      "actual_sampling_interval": {
+        "bits": 1006632960,
+        "source_bits": 4575657221408423936
+      },
+      "raw_data_retention": null,
+      "retention_unit": "Minutes"
+    },
+    "values": {
+      "f32_bits": [
+        1056964608,
+        1067450368,
+        1077936128,
+        1071644672,
+        1056964608
+      ],
+      "missing": [
+        false,
+        false,
         false,
         false,
         false

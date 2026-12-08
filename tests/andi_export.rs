@@ -176,6 +176,37 @@ fn cases() -> Vec<(String, Channel)> {
                 injection_volume: None,
             },
         ),
+        (
+            "uniform-no-run-length.cdf".to_owned(),
+            Channel {
+                detector: Some(Detector::Absorbance {
+                    wavelength_nm: None,
+                }),
+                unit: Some(Unit::MilliAbsorbanceUnit),
+                times: Times {
+                    run_length: None,
+                    ..uniform(Unit::Minute, 0.0, 0.0078125, 0.0)
+                },
+                values: wide(&[0.5, 1.25, 3.0, 1.75, 0.5]),
+                injection_volume: None,
+            },
+        ),
+        (
+            "listed-only.cdf".to_owned(),
+            Channel {
+                detector: None,
+                unit: Some(Unit::Millivolt),
+                times: Times {
+                    unit: StoredUnit::Named(Unit::Second),
+                    delay: None,
+                    interval: None,
+                    run_length: None,
+                    listed: Some(vec![0.0, 0.5, 1.5, 1.5, 4.0]),
+                },
+                values: wide(&[2.0, 2.5, 7.0, 6.5, 2.25]),
+                injection_volume: None,
+            },
+        ),
     ]
 }
 
@@ -200,10 +231,8 @@ fn expected(c: &Channel) -> serde_json::Value {
         StoredUnit::Unnamed => None,
         u => panic!("no golden is in {u:?}"),
     };
-    let scalar = |v: Option<f64>| {
-        let v = v.unwrap();
-        serde_json::json!({"source_bits": v.to_bits(), "bits": s(v)})
-    };
+    let scalar =
+        |v: Option<f64>| v.map(|v| serde_json::json!({"source_bits": v.to_bits(), "bits": s(v)}));
     let times = serde_json::json!({
         "retention_unit": unit,
         "actual_delay_time": scalar(c.times.delay),

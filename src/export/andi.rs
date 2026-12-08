@@ -27,12 +27,31 @@
 //! `ordinate_values:_FillValue` declares, since the template sets none. An infinite point refuses the channel, and so
 //! does a point whose magnitude is at or above [`FILL_LIMIT`], 9.9e36, which readers take for a missing one.
 //!
-//! The time variables are written as the channel's source stores them: the writer derives none from another. The
-//! template requires `actual_run_time_length`, `actual_sampling_interval` and `actual_delay_time` (M12, lines 95 to
-//! 97), so a channel without one is withheld as [`Withheld::TimeAbsent`]. Listed times are written as listed. Times
-//! must increase: listed times that go back, or, with no listed times, a sampling interval that is not positive,
+//! The time variables are written as the channel's source stores them: the writer derives none from another, and
+//! [`axis`] alone decides which are written. A channel is written when its stored times place every point: either
+//! listed times, one per point, written as `raw_data_retention` with `uniform_sampling_flag` `N` (line 103: "M1 only
+//! if uniform_sampling_flag = N"), or a stored `actual_delay_time` and `actual_sampling_interval`, which place point
+//! `i` at delay + i × interval. Without either it is withheld as [`Withheld::TimeAbsent`]. A time variable the source
+//! does not store is left out, though the template marks `actual_run_time_length`, `actual_sampling_interval` and
+//! `actual_delay_time` M12 (lines 95 to 97), as `retention_unit` is when no unit is named:
+//! - `actual_run_time_length` has no definition in the template, and the sources that define or read it disagree. The
+//!   ANDI/MS specification (`andims/disk1/ANDI_1.ZIP`, `DOC/ANDI_S10.PS`, sections 4.6.22 and 4.6.23, in the same AIA
+//!   distribution) reads it as "the time between the injection and the acquisition of the last scan" and as "actual
+//!   delay time plus sampling period". OpenChrom at commit `fd4a9354259df3c7c7eab66c0d4d2d42c208d73c` reads it as the
+//!   last point's time, (run length − delay) / (n − 1) per point (`AbstractCDFChromatogramArrayReader.java`, lines 99
+//!   to 105), and uses the stored interval when it is absent (lines 93 to 98). chromConverter at commit
+//!   `2e039c76ac61f0a6927f7f12ed7ea6b4f7dfe068` reads it as n × interval, and only when the interval is not positive
+//!   (`R/read_cdf.R`, lines 106 to 111). A computed run length would be one of these readings, and one that OpenChrom
+//!   would read as a stretched axis, so the writer computes none.
+//! - With listed times, the template defines neither a delay nor an interval from them, so none is computed. OpenChrom
+//!   at that commit refuses a file without `actual_delay_time` or `actual_sampling_interval` (lines 69 to 79), so it
+//!   does not read a channel whose source lists its times and stores neither; chromConverter reads its listed times
+//!   (lines 97 to 100).
+//!
+//! Times must increase: listed times that go back, or, with no listed times, a sampling interval that is not positive,
 //! refuse the channel as [`Withheld::TimesNotIncreasing`]. Equal neighbouring listed times are written, as stored. A
-//! channel of one point has no interval to check.
+//! channel of one point has no interval to check. A stored run length is written as stored, and is not checked against
+//! the other times: the public files store it by several readings.
 //!
 //! The writer writes only names the template lists, and spells `detector_name` and `detector_unit` with the closed
 //! tables [`crate::andi`] reads them by, so a file this module writes reads back to the channel's detector and unit. A
@@ -194,9 +213,9 @@ pub enum Withheld {
     /// scaled time. Writing the channel without it would describe it in part, so it is withheld whole.
     #[error("the channel holds a value the ANDI template has no slot for")]
     NoTemplateSlot,
-    /// The channel has no `actual_delay_time`, `actual_sampling_interval` or `actual_run_time_length`, each of which
-    /// the template requires (M12, lines 95 to 97). The writer does not compute one from the others.
-    #[error("a time variable the template requires is absent")]
+    /// The channel's stored times do not place every point: it lists no times, and lacks `actual_delay_time` or
+    /// `actual_sampling_interval`. The writer does not compute one from the others.
+    #[error("the stored times do not place every point")]
     TimeAbsent,
     /// The `netcdf3` crate refused the data set, such as one too large for netCDF classic.
     #[error("netCDF classic cannot hold the channel")]
@@ -311,21 +330,46 @@ impl Seek for Buffer {
     }
 }
 
-/// The time variables' values as `float`s: the delay, the sampling interval, the run length, and each point's time
-/// when the times are listed, each in [`Times::unit`], as its source stores it, converted not at all. The writer
-/// derives none from another: `CHROM12.CDL` requires all three scalars (M12, lines 95 to 97), so a channel missing one
-/// is withheld as [`Withheld::TimeAbsent`]. Each must be exactly a `float`, or the channel is withheld as
-/// [`Withheld::NotF32Exact`].
+/// The time variables as written, as `float`s: the delay, the sampling interval and the run length, each `None` when
+/// the source does not store it and so the file leaves it out, and each point's time when the times are listed, each
+/// in [`Times::unit`], as its source stores it, converted not at all.
+#[derive(Debug, PartialEq)]
 struct Axis {
-    delay: f32,
-    interval: f32,
-    run_length: f32,
+    delay: Option<f32>,
+    interval: Option<f32>,
+    run_length: Option<f32>,
     listed: Option<Vec<f32>>,
 }
 
+impl Axis {
+    /// The value of scalar time variable `name`, when the file holds it.
+    fn scalar(&self, name: &str) -> Option<f32> {
+        match name {
+            "actual_delay_time" => self.delay,
+            "actual_sampling_interval" => self.interval,
+            "actual_run_time_length" => self.run_length,
+            _ => None,
+        }
+    }
+
+    /// Whether the file holds variable `name` of [`VARIABLES`].
+    fn holds(&self, name: &str) -> bool {
+        match name {
+            "ordinate_values" => true,
+            "raw_data_retention" => self.listed.is_some(),
+            _ => self.scalar(name).is_some(),
+        }
+    }
+}
+
+/// The one decision on a channel's times, for `n` points: which time variables the file holds, and their values, or
+/// why the channel is withheld. The stored times must place every point: listed times, one per point, that do not go
+/// back; or, with none, a delay and a positive interval. Otherwise the channel is withheld as
+/// [`Withheld::TimeAbsent`]. Each stored scalar is written as stored, and one not stored is left out: nothing is
+/// derived. Every value must be finite, or the channel is withheld as [`Withheld::NotFinite`], and exactly a `float`,
+/// or it is withheld as [`Withheld::NotF32Exact`].
 fn axis(times: &Times, n: usize) -> Result<Axis, Withheld> {
-    let stored = |v: Option<f64>| -> Result<f64, Withheld> {
-        let v = v.ok_or(Withheld::TimeAbsent)?;
+    let finite = |v: f64| -> Result<f64, Withheld> {
         if v.is_finite() {
             Ok(v)
         } else {
@@ -333,12 +377,14 @@ fn axis(times: &Times, n: usize) -> Result<Axis, Withheld> {
         }
     };
     let (delay, interval, run_length) = (
-        stored(times.delay)?,
-        stored(times.interval)?,
-        stored(times.run_length)?,
+        times.delay.map(finite).transpose()?,
+        times.interval.map(finite).transpose()?,
+        times.run_length.map(finite).transpose()?,
     );
     let listed = match &times.listed {
         None => {
+            let interval = interval.ok_or(Withheld::TimeAbsent)?;
+            delay.ok_or(Withheld::TimeAbsent)?;
             if n > 1 && interval <= 0.0 {
                 return Err(Withheld::TimesNotIncreasing);
             }
@@ -353,7 +399,7 @@ fn axis(times: &Times, n: usize) -> Result<Axis, Withheld> {
         Some(t) => {
             let t = t
                 .iter()
-                .map(|&v| stored(Some(v)))
+                .map(|&v| finite(v))
                 .collect::<Result<Vec<f64>, Withheld>>()?;
             if t.windows(2).any(|w| w[1] < w[0]) {
                 return Err(Withheld::TimesNotIncreasing);
@@ -366,9 +412,9 @@ fn axis(times: &Times, n: usize) -> Result<Axis, Withheld> {
         }
     };
     Ok(Axis {
-        delay: exact_f32(delay)?,
-        interval: exact_f32(interval)?,
-        run_length: exact_f32(run_length)?,
+        delay: delay.map(exact_f32).transpose()?,
+        interval: interval.map(exact_f32).transpose()?,
+        run_length: run_length.map(exact_f32).transpose()?,
         listed,
     })
 }
@@ -408,7 +454,7 @@ pub fn write(channel: &Channel, id: &ExportId) -> Result<Vec<u8>, Withheld> {
     let header = Header {
         id,
         n,
-        listed: axis.listed.is_some(),
+        axis: &axis,
         detector_name,
         detector_unit,
         retention_unit,
@@ -421,9 +467,15 @@ pub fn write(channel: &Channel, id: &ExportId) -> Result<Vec<u8>, Withheld> {
     let written = (|| -> Result<(), netcdf3::WriteError> {
         writer.set_def(&data_set, Version::Classic, 0)?;
         writer.write_var_f32("ordinate_values", &points)?;
-        writer.write_var_f32("actual_run_time_length", &[axis.run_length])?;
-        writer.write_var_f32("actual_sampling_interval", &[axis.interval])?;
-        writer.write_var_f32("actual_delay_time", &[axis.delay])?;
+        for name in [
+            "actual_run_time_length",
+            "actual_sampling_interval",
+            "actual_delay_time",
+        ] {
+            if let Some(v) = axis.scalar(name) {
+                writer.write_var_f32(name, &[v])?;
+            }
+        }
         if let Some(t) = &axis.listed {
             writer.write_var_f32("raw_data_retention", t)?;
         }
@@ -442,7 +494,7 @@ pub fn write(channel: &Channel, id: &ExportId) -> Result<Vec<u8>, Withheld> {
 struct Header<'a> {
     id: &'a ExportId,
     n: usize,
-    listed: bool,
+    axis: &'a Axis,
     detector_name: Option<&'static str>,
     detector_unit: &'static str,
     retention_unit: Option<&'static str>,
@@ -510,7 +562,7 @@ const GLOBALS: &[(&str, Source)] = &[
 /// A variable this module writes. Every one is `float`.
 struct Variable {
     name: &'static str,
-    /// Whether every file has it. `raw_data_retention` is written only for listed times.
+    /// Whether every file has it. The time variables are written only as [`axis`] decides.
     required: bool,
     /// Whether it runs over `point_number` rather than being a scalar.
     over_points: bool,
@@ -520,23 +572,23 @@ struct Variable {
 ///
 /// | Item | Section | Line | Mark |
 /// |---|---|---|---|
-/// | `actual_run_time_length`, `actual_sampling_interval`, `actual_delay_time`, each as stored | Raw-Data Information Class | 95 to 97 | M12 |
+/// | `actual_run_time_length`, `actual_sampling_interval`, `actual_delay_time`, each as stored, left out when not stored | Raw-Data Information Class | 95 to 97 | M12 |
 /// | `ordinate_values(point_number)`, with [`ORDINATE_ATTRS`] | Raw-Data Information Class | 98 | M1 |
 /// | `raw_data_retention(point_number)`, for listed times | Raw-Data Information Class | 102 | "M1 only if uniform_sampling_flag = N" |
 const VARIABLES: &[Variable] = &[
     Variable {
         name: "actual_run_time_length",
-        required: true,
+        required: false,
         over_points: false,
     },
     Variable {
         name: "actual_sampling_interval",
-        required: true,
+        required: false,
         over_points: false,
     },
     Variable {
         name: "actual_delay_time",
-        required: true,
+        required: false,
         over_points: false,
     },
     Variable {
@@ -590,7 +642,7 @@ fn data_set(h: &Header<'_>) -> Result<DataSet, netcdf3::InvalidDataSet> {
     }
 
     for v in VARIABLES {
-        if !v.required && !h.listed {
+        if !h.axis.holds(v.name) {
             continue;
         }
         let dims: &[&str] = if v.over_points { &[POINT_NUMBER] } else { &[] };
@@ -601,7 +653,11 @@ fn data_set(h: &Header<'_>) -> Result<DataSet, netcdf3::InvalidDataSet> {
                     OrdinateAttr::UniformSamplingFlag => ds.add_var_attr_string(
                         v.name,
                         attr,
-                        if h.listed { LISTED } else { UNIFORM },
+                        if h.axis.listed.is_some() {
+                            LISTED
+                        } else {
+                            UNIFORM
+                        },
                     )?,
                     OrdinateAttr::FillValue => {
                         ds.add_var_attr_f32(v.name, attr, vec![FILL_F32])?;
@@ -745,6 +801,12 @@ pub fn self_check(bytes: &[u8], id: &ExportId) -> Result<(), Withheld> {
         .any(|spec| spec.required && !vars.iter().any(|v| v.name == spec.name.as_bytes()))
     {
         return Err(SelfCheck("a required variable is missing"));
+    }
+    let has = |name: &str| vars.iter().any(|v| v.name == name.as_bytes());
+    if !listed && !(has("actual_delay_time") && has("actual_sampling_interval")) {
+        return Err(SelfCheck(
+            "evenly spaced points without a delay and a sampling interval",
+        ));
     }
     if end != bytes.len() {
         return Err(SelfCheck("bytes past the last variable"));
