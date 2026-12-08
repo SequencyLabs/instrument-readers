@@ -1,10 +1,11 @@
 //! The ANDI document on the shared contract: its dropped regions' names, the signal and its times, and its
 //! `Document` implementation, which builds one channel for the open writer.
 
+use super::decimal::Decimal;
 use super::document::{AndiDocument, CharValue, Chars, Meaning, Values, Variable};
-use super::vocabulary::{SIGNAL_UNITS, VARIABLES, entry, lookup};
+use super::vocabulary::{SIGNAL_UNITS, VARIABLES, entry, injection_volume, lookup};
 use crate::document::{AllowedDrop, Document, Dropped, Field, Measurement, Region, Text, Unit};
-use crate::export::andi::{Channel, Detector, Times};
+use crate::export::andi::{Channel, Detector, StoredUnit, Times};
 use crate::netcdf::DropKind;
 
 /// The name a dropped run of `kind` carries in the shared [`Dropped`], as [`AndiDocument::ALLOWED_DROPPED`] lists it.
@@ -81,18 +82,36 @@ impl AndiDocument {
         }
     }
 
-    /// The unit of time variable `var`: its `units` when it names one, else the global `retention_unit` when it names
-    /// one, as the template gives for `actual_run_time_length`, `actual_sampling_interval`, `actual_delay_time` and
-    /// the peak times, else seconds, the template's example. Each is seconds or minutes.
+    /// The unit time variable `var` is stored in, as the file names it, the one rule both the plot path and
+    /// [`Self::stored_times`] read by: its own `units` when that is given, else the global `retention_unit`, as the
+    /// template gives for the time variables ("in retention_unit", lines 95 to 97) and the peak times. Empty or blank
+    /// text is not given, so an empty `units` falls back to `retention_unit`. `Some(None)` when the one that applies
+    /// names no unit the vocabulary reads, and `None` when neither is given: the template states no default.
+    fn named_unit(&self, var: &Variable) -> Option<Option<Unit>> {
+        fn given(v: Option<&Values>) -> Option<&Values> {
+            v.filter(|v| {
+                !matches!(
+                    v,
+                    Values::Chars(Chars {
+                        value: CharValue::Empty | CharValue::Blank,
+                        ..
+                    })
+                )
+            })
+        }
+        let named =
+            given(var.attribute("units")).or_else(|| given(self.global("retention_unit")))?;
+        Some(match meaning(Some(named)) {
+            Some(Meaning::Unit(u)) => Some(u),
+            _ => None,
+        })
+    }
+
+    /// The unit of time variable `var` for a plot, by [`Self::named_unit`]: seconds when the file names none the
+    /// vocabulary reads, the template's example. The writer never takes this default: it reads [`Self::stored_times`].
     #[must_use]
     pub fn time_unit(&self, var: &Variable) -> Unit {
-        [var.attribute("units"), self.global("retention_unit")]
-            .into_iter()
-            .find_map(|v| match meaning(v)? {
-                Meaning::Unit(u) => Some(u),
-                _ => None,
-            })
-            .unwrap_or(Unit::Second)
+        self.named_unit(var).flatten().unwrap_or(Unit::Second)
     }
 
     /// Each value of time variable `name` in `unit`, seconds or minutes, through `Variable::values` and `time_unit`:
@@ -126,25 +145,91 @@ impl AndiDocument {
             .flatten()
     }
 
-    /// The first point's time and the interval between points, in minutes, for a signal of `points` points with no
-    /// listed times: the delay, or 0, and the sampling interval; or, without one, the run time spread over the points;
-    /// or else one second.
+    /// The signal's time variables, each as the file stores it, so no value is rounded, converted or derived:
+    /// `actual_delay_time`, `actual_sampling_interval` and `actual_run_time_length`, each `None` when the file has no
+    /// such variable or it holds no value, and `raw_data_retention` when the file lists the times, NaN where a time
+    /// holds no value. The unit, by [`Self::named_unit`] for each time variable present: [`StoredUnit::Scaled`] when
+    /// one has `scale_factor` or `add_offset`, [`StoredUnit::Named`] when every one names the same unit the vocabulary
+    /// reads, [`StoredUnit::Unnamed`] when none names a unit, and [`StoredUnit::Disagreeing`] otherwise: units that
+    /// differ, a unit beside none, or a unit the vocabulary does not read.
     #[must_use]
-    pub fn uniform_minutes(&self, points: usize) -> (f64, f64) {
-        let first = |name: &str| self.minutes(name)?.into_iter().next().flatten();
-        let delay = first("actual_delay_time").unwrap_or(0.0);
-        let step = if let Some(interval) = first("actual_sampling_interval").filter(|&v| v > 0.0) {
-            interval
-        } else if let Some(run) = first("actual_run_time_length").filter(|&v| v > 0.0) {
-            if points > 1 {
-                run / ((points - 1) as f64)
-            } else {
-                0.0
-            }
+    pub fn stored_times(&self) -> Times {
+        const NAMES: [&str; 4] = [
+            "actual_delay_time",
+            "actual_sampling_interval",
+            "actual_run_time_length",
+            "raw_data_retention",
+        ];
+        let vars: Vec<&Variable> = NAMES
+            .iter()
+            .filter(|n| {
+                entry(VARIABLES, n.as_bytes())
+                    .and_then(|e| e.numbers)
+                    .is_some_and(|n| n.time)
+            })
+            .filter_map(|n| self.variable(n))
+            .filter(|v| v.values().is_some())
+            .collect();
+        let units: Vec<Option<Option<Unit>>> = vars.iter().map(|v| self.named_unit(v)).collect();
+        let unit = if vars
+            .iter()
+            .any(|v| v.attribute("scale_factor").is_some() || v.attribute("add_offset").is_some())
+        {
+            StoredUnit::Scaled
         } else {
-            1.0 / 60.0
+            match units.split_first() {
+                None => StoredUnit::Unnamed,
+                Some((&first, rest)) if rest.iter().all(|&r| r == first) => match first {
+                    None => StoredUnit::Unnamed,
+                    Some(Some(u)) => StoredUnit::Named(u),
+                    Some(None) => StoredUnit::Disagreeing,
+                },
+                Some(_) => StoredUnit::Disagreeing,
+            }
         };
-        (delay, step)
+        let values = |name: &str| self.variable(name).and_then(Variable::values);
+        let first = |name: &str| values(name)?.into_iter().next().flatten();
+        Times {
+            unit,
+            delay: first("actual_delay_time"),
+            interval: first("actual_sampling_interval"),
+            run_length: first("actual_run_time_length"),
+            listed: values("raw_data_retention")
+                .map(|t| t.into_iter().map(|t| t.unwrap_or(f64::NAN)).collect()),
+        }
+    }
+
+    /// `sample_injection_volume` (line 75) as the file stores it: the decimal its text writes, or the one number it
+    /// stores when that number is exactly a decimal of at most 15 digits, as the template writes text (`"2.0"`). None
+    /// when the file has none, its text is empty or not a decimal, or its number is not exactly such a decimal. The
+    /// template has no unit for it, so the channel carries none.
+    #[must_use]
+    pub fn injection_volume(&self) -> Option<Decimal> {
+        match self.global("sample_injection_volume")? {
+            Values::Chars(Chars {
+                value: CharValue::Number(d),
+                ..
+            }) => Some(*d),
+            Values::Numbers(n) => {
+                let [v] = n.to_f64()[..] else {
+                    return None;
+                };
+                injection_volume(format!("{v}").as_bytes())
+                    .filter(|d| d.value().to_bits() == v.to_bits())
+            }
+            Values::Chars(_) => None,
+        }
+    }
+
+    /// The first point's time and the interval between points, in minutes, for a signal with no listed times: the
+    /// stored delay and sampling interval. None when the file lacks either: nothing is derived in their place.
+    #[must_use]
+    pub fn uniform_minutes(&self) -> Option<(f64, f64)> {
+        let first = |name: &str| self.minutes(name)?.into_iter().next().flatten();
+        Some((
+            first("actual_delay_time")?,
+            first("actual_sampling_interval")?,
+        ))
     }
 }
 
@@ -205,30 +290,18 @@ impl Document for AndiDocument {
     }
 
     /// One channel for the detector's signal, when the file has one: every point through `Variable::values`, with
-    /// NaN where a point holds no value; its unit from `signal_unit`; its detector from `detector`; and its times from
-    /// `raw_data_retention` when the file lists them, or else evenly spaced by `uniform_minutes`.
+    /// NaN where a point holds no value; its unit from `signal_unit`; its detector from `detector`; its times from
+    /// `stored_times`, in the unit the file stores them in; and its injection volume from `injection_volume`.
     fn measurements(&self) -> Vec<Measurement> {
         let Some(values) = self.signal().and_then(Variable::values) else {
             return Vec::new();
         };
-        let listed = self
-            .minutes("raw_data_retention")
-            .map(|t| t.into_iter().map(|t| t.unwrap_or(f64::NAN)).collect());
-        let times = listed.map_or_else(
-            || {
-                let (start_minutes, interval_minutes) = self.uniform_minutes(values.len());
-                Times::Uniform {
-                    start_minutes,
-                    interval_minutes,
-                }
-            },
-            Times::Listed,
-        );
         vec![Measurement::Channel(Channel {
             detector: self.detector(),
             unit: self.signal_unit(),
-            times,
+            times: self.stored_times(),
             values: values.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect(),
+            injection_volume: self.injection_volume(),
         })]
     }
 }

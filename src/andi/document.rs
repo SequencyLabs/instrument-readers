@@ -110,22 +110,7 @@ impl CharValue {
                 .map(u16::to_string)
                 .collect::<Vec<_>>()
                 .join("."),
-            Self::Timestamp(t) => {
-                let zone = match t.zone {
-                    Zone::Local => String::new(),
-                    Zone::Utc => "Z".to_owned(),
-                    Zone::UnknownOffset => "-0000".to_owned(),
-                    Zone::Offset(minutes) => {
-                        let sign = if minutes < 0 { '-' } else { '+' };
-                        let m = minutes.unsigned_abs();
-                        format!("{sign}{:02}{:02}", m / 60, m % 60)
-                    }
-                };
-                format!(
-                    "{:04}{:02}{:02}{:02}{:02}{:02}{zone}",
-                    t.year, t.month, t.day, t.hour, t.minute, t.second
-                )
-            }
+            Self::Timestamp(t) => t.text(),
             Self::Revision(Revision::Built {
                 month,
                 day,

@@ -37,6 +37,28 @@ pub struct Timestamp {
     pub zone: Zone,
 }
 
+impl Timestamp {
+    /// The stamp in the form the [`STAMP`] grammar reads, `CHROM12.CDL`'s `YYYYMMDDhhmmss` and its zone (lines 57 and
+    /// 58), so a stamp reads back as it was stored.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let zone = match self.zone {
+            Zone::Local => String::new(),
+            Zone::Utc => "Z".to_owned(),
+            Zone::UnknownOffset => "-0000".to_owned(),
+            Zone::Offset(minutes) => {
+                let sign = if minutes < 0 { '-' } else { '+' };
+                let m = minutes.unsigned_abs();
+                format!("{sign}{:02}{:02}", m / 60, m % 60)
+            }
+        };
+        format!(
+            "{:04}{:02}{:02}{:02}{:02}{:02}{zone}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+}
+
 /// The netCDF library revision a file names: a dotted version, or the build date a library stamps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Revision {

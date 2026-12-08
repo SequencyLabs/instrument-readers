@@ -7,7 +7,7 @@ use sequency_instruments::document::{
     Counts, Decoded, Document, FieldKind, FileIndex, Measurement, Region,
 };
 
-use super::{Files, Format, Tally, wholly_in, withheld_counts};
+use super::{Files, Format, Tally, count_gaps, wholly_in, withheld_counts, writer_gaps};
 
 /// A string a lab file could hold, and the encoding it is planted in.
 pub struct Probe {
@@ -107,6 +107,10 @@ pub fn injection<F: Format>(files: &Files) -> Result<Tally, String> {
                 let kept = withheld_counts(&doc, &planted).map_err(|e| {
                     format!("with a probe planted at offset {offset} of file {i}, {e}")
                 })?;
+                let gaps = writer_gaps(F::VENDOR, &doc).map_err(|e| {
+                    format!("with a probe planted at offset {offset} of file {i}, {e}")
+                })?;
+                count_gaps(&mut tally, F::VENDOR, &gaps);
                 let declared = F::declared(&planted);
                 if counted + kept != declared {
                     return Err(format!(

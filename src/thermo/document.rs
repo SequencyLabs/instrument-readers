@@ -22,6 +22,7 @@
 //! too. It also refuses any scan event constant the lab's files do not show. Chromeleon stores
 //! Thermo runs as standalone Finnigan `.raw` files, which this reads as is.
 
+use crate::binary::days_from_civil;
 use crate::error::{InstrumentError, Result};
 use crate::thermo::parser::parse_raw_document;
 pub use crate::thermo::types::Domain;
@@ -179,17 +180,6 @@ impl Timestamp {
             offset_minutes: i32::try_from(offset_minutes).ok()?,
         })
     }
-}
-
-/// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
-const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// An array of numbers as stored, with their unit.

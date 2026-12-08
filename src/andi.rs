@@ -13,7 +13,7 @@ pub mod document;
 mod grammar;
 mod name;
 mod values;
-mod vocabulary;
+pub(crate) mod vocabulary;
 
 use serde::{Deserialize, Serialize};
 
@@ -175,7 +175,9 @@ pub fn read_cdf(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// The detector trace, with its times in minutes by `AndiDocument::time_unit`.
+/// The detector trace, with its times in minutes by `AndiDocument::time_unit`: each point at its listed time, else at
+/// the stored delay plus its index times the stored sampling interval. A point with neither is left out: no time is
+/// derived in their place.
 fn build_chromatogram_trace(
     doc: &AndiDocument,
     detector_name: Option<&str>,
@@ -191,17 +193,21 @@ fn build_chromatogram_trace(
     }
 
     let explicit_times_min = minutes(doc, "raw_data_retention");
-    let (delay_min, step_min) = doc.uniform_minutes(ys.len());
+    let uniform_min = doc.uniform_minutes();
 
     let mut points = Vec::with_capacity(ys.len());
     for (idx, &y) in ys.iter().enumerate() {
         let Some(y) = y.filter(|y| y.is_finite()) else {
             continue;
         };
-        let x = explicit_times_min
+        let listed = explicit_times_min
             .as_ref()
-            .and_then(|times| times.get(idx).copied().flatten())
-            .unwrap_or_else(|| round_digits(delay_min + (idx as f64) * step_min, 6));
+            .and_then(|times| times.get(idx).copied().flatten());
+        let Some(x) = listed.or_else(|| {
+            uniform_min.map(|(delay, step)| round_digits(delay + (idx as f64) * step, 6))
+        }) else {
+            continue;
+        };
         points.push((x, y));
     }
 

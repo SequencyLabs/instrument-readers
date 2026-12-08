@@ -113,7 +113,8 @@ impl Variable {
     /// 2. An element that is not finite, equals `_FillValue` (or, with none, a short's or int's default fill as
     ///    written), is a float of the default fill's magnitude or more, equals a `missing_value`, or lies outside `valid_range` or `valid_min` and `valid_max`
     ///    holds no value. These attributes are in the stored numbers.
-    /// 3. Every other element is multiplied by `scale_factor`, then `add_offset` is added.
+    /// 3. Every other element is multiplied by `scale_factor`, then `add_offset` is added, each only when the
+    ///    variable has it, so with neither an element is its stored value, `-0.0` too.
     ///
     /// None for a `CHAR` variable.
     #[must_use]
@@ -145,8 +146,8 @@ impl Variable {
         };
         let float = self.nc_type == NcType::Float;
         let default = default_fill(self.nc_type);
-        let scale = self.number("scale_factor").unwrap_or(1.0);
-        let offset = self.number("add_offset").unwrap_or(0.0);
+        let scale = self.number("scale_factor");
+        let offset = self.number("add_offset");
         Some(
             stored
                 .into_iter()
@@ -163,7 +164,8 @@ impl Variable {
                         && !missing.contains(&v)
                         && low.is_none_or(|l| v >= l)
                         && high.is_none_or(|h| v <= h);
-                    held.then_some(v * scale + offset)
+                    let scaled = scale.map_or(v, |s| v * s);
+                    held.then_some(offset.map_or(scaled, |o| scaled + o))
                 })
                 .collect(),
         )

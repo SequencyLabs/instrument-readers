@@ -277,7 +277,7 @@ fn omnic_spa_holds_its_vendor_only_numbers_and_arrays() {
     assert_eq!(bench[5], Word::F32(2.5));
     assert_eq!(bench[6], Word::F32(15_798.0));
     assert!(doc.sample_interferogram.is_none());
-    let open = crate::harness::open_files(&doc).unwrap();
+    let open = crate::harness::open_files(Omnic::VENDOR, &doc).unwrap();
     let text = String::from_utf8(open[0].bytes.clone()).unwrap();
     assert!(!text.contains("1715.5") && !text.contains("15798"));
     let directory = 304..304 + 8 * 16;

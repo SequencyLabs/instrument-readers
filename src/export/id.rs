@@ -28,6 +28,19 @@ pub enum NamePart {
     Lot(u32),
     /// `-{n:02}`, an experiment's or analysis's number.
     Serial(u32),
+    /// `-C{n}`, a detector channel's number within its run, which names each channel's open file.
+    Channel(u32),
+}
+
+impl NamePart {
+    fn spell(self) -> String {
+        match self {
+            Self::Step(n) => format!("-S{n}"),
+            Self::Lot(n) => format!("-{n}"),
+            Self::Serial(n) => format!("-{n:02}"),
+            Self::Channel(n) => format!("-C{n}"),
+        }
+    }
 }
 
 const TYPEID_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
@@ -45,13 +58,15 @@ impl ExportId {
             name.push(char::from(TYPEID_ALPHABET[digit as usize]));
         }
         for part in parts {
-            name.push_str(&match part {
-                NamePart::Step(n) => format!("-S{n}"),
-                NamePart::Lot(n) => format!("-{n}"),
-                NamePart::Serial(n) => format!("-{n:02}"),
-            });
+            name.push_str(&part.spell());
         }
         Self(name)
+    }
+
+    /// This ID with `part` after it, such as a run's ID with a channel's number.
+    #[must_use]
+    pub fn with_part(&self, part: NamePart) -> Self {
+        Self(self.0.clone() + &part.spell())
     }
 
     /// The ID's text.

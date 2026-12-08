@@ -6,6 +6,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod andi;
+mod andi_writer;
 mod harness;
 mod omnic;
 mod toy;
+
+/// Each format `OPEN_WRITER_GAPS` names is one the registry places on the contract, so a format module runs it and no
+/// entry outlives its format.
+#[test]
+fn every_open_writer_gap_names_a_format_on_the_contract() {
+    assert_eq!(
+        harness::registry::off_contract_gap_formats(),
+        Vec::<sequency_instruments::types::VendorFormat>::new()
+    );
+}

@@ -7,6 +7,8 @@ use sequency_instruments::andi::{NcType, NetCdfVersion, parse_cdf, read_cdf};
 use sequency_instruments::document::Source;
 use sequency_instruments::{InstrumentError, Technique, VendorFormat, detect, read, read_files};
 
+#[path = "contract/andi_writer.rs"]
+mod andi_writer;
 #[path = "contract/harness/mod.rs"]
 #[allow(dead_code, clippy::panic)]
 mod harness;
@@ -250,6 +252,13 @@ fn parses_cdf2_record_variables_scaling_and_streaming_numrecs() {
         NcType::Float,
         f32_bytes(&[0.75]),
     );
+    b.add_var(
+        "actual_sampling_interval",
+        vec![],
+        vec![("units", AttrSpec::Chars("min"))],
+        NcType::Float,
+        f32_bytes(&[0.25]),
+    );
 
     b.add_var(
         "peak_retention_time",
@@ -429,6 +438,13 @@ fn signal_cdf(values: &[f32], attrs: Vec<(&'static str, AttrSpec<'static>)>) -> 
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
     let points = b.dim("point_number", u32::try_from(values.len()).unwrap());
     b.global_attr("detector_unit", AttrSpec::Chars("mV"));
+    b.add_var(
+        "actual_delay_time",
+        vec![],
+        vec![],
+        NcType::Float,
+        f32_bytes(&[0.0]),
+    );
     b.add_var(
         "actual_sampling_interval",
         vec![],
@@ -847,4 +863,47 @@ fn refuses_a_scaling_attribute_spelled_in_another_case() {
     assert!(read_document(&signal_cdf(&[1.0, 2.0], listed)).is_ok());
     let other = vec![("made_up_factor", AttrSpec::Doubles(&[2.0]))];
     assert!(read_document(&signal_cdf(&[1.0, 2.0], other)).is_ok());
+}
+
+/// A signal of `-0.0`, `0.0` and `1.0` with these attributes.
+fn signed_zeros(attrs: Vec<(&'static str, AttrSpec<'static>)>) -> Vec<u8> {
+    let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
+    let points = b.dim("point_number", 3);
+    b.add_var(
+        "ordinate_values",
+        vec![points],
+        attrs,
+        NcType::Float,
+        f32_bytes(&[-0.0, 0.0, 1.0]),
+    );
+    b.build()
+}
+
+/// A value keeps its sign when the variable has no `scale_factor` and no `add_offset`, so `-0.0` reads as `-0.0`.
+/// Each is applied only when the variable has it: `-0.0` scaled stays `-0.0`, and `-0.0` plus an offset of `0.0` is
+/// `0.0`, as IEEE 754 adds.
+#[test]
+fn negative_zero_reads_back_unless_an_offset_is_added() {
+    let bits = |attrs| -> Vec<u64> {
+        read_document(&signed_zeros(attrs))
+            .unwrap()
+            .signal()
+            .unwrap()
+            .values()
+            .unwrap()
+            .into_iter()
+            .map(|v| v.unwrap().to_bits())
+            .collect()
+    };
+    let neg = (-0.0_f64).to_bits();
+    let pos = 0.0_f64.to_bits();
+    assert_eq!(bits(vec![]), [neg, pos, 1.0_f64.to_bits()]);
+    assert_eq!(
+        bits(vec![("scale_factor", AttrSpec::Doubles(&[2.0]))]),
+        [neg, pos, 2.0_f64.to_bits()]
+    );
+    assert_eq!(
+        bits(vec![("add_offset", AttrSpec::Doubles(&[0.0]))]),
+        [pos, pos, 1.0_f64.to_bits()]
+    );
 }

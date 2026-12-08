@@ -1,6 +1,9 @@
 //! Where each vendor format stands on the contract.
 
+use sequency_instruments::export::{NotWritten, andi};
 use sequency_instruments::types::VendorFormat;
+
+use super::Tally;
 
 /// Where a vendor format stands on the contract.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,4 +40,56 @@ pub const fn contract(f: VendorFormat) -> Contract {
         | VendorFormat::UvText => Contract::NotYet,
         VendorFormat::Unknown => Contract::NotAFormat,
     }
+}
+
+/// Why an open writer withholds a measurement by its own design, a gap the writer names rather than a failure, with
+/// each format whose reader builds such measurements. [`super::open_files`] and [`super::fidelity`] skip these as they
+/// skip [`super::NO_OPEN_WRITER_YET`], and [`super::check_fixture`] and [`super::injection`] count each skip in
+/// [`Tally::writer_gaps`], by format and gap. [`super::run`] fails when a read hits a gap not listed for its format,
+/// and when no fixture or probe of a format hits a gap listed for it, so the list names exactly the gaps reads reach.
+///
+/// The same list as #1678's `OPEN_WRITER_GAPS`, which keeps it in `harness/open.rs`; whichever of the two lands second
+/// merges onto the other. Unlike #1678, a fixture as read may hit a listed gap, so each gap has a fixture that shows
+/// it.
+pub const OPEN_WRITER_GAPS: &[(VendorFormat, NotWritten)] = &[
+    (
+        VendorFormat::AndiCdf,
+        NotWritten::Channel(andi::Withheld::PointAtFill),
+    ),
+    (
+        VendorFormat::AndiCdf,
+        NotWritten::Channel(andi::Withheld::NotF32Exact),
+    ),
+    (
+        VendorFormat::AndiCdf,
+        NotWritten::Channel(andi::Withheld::TimesNotIncreasing),
+    ),
+    (
+        VendorFormat::AndiCdf,
+        NotWritten::Channel(andi::Withheld::TimeAbsent),
+    ),
+    (
+        VendorFormat::AndiCdf,
+        NotWritten::Channel(andi::Withheld::NoTemplateSlot),
+    ),
+];
+
+/// Each format [`OPEN_WRITER_GAPS`] names that [`contract`] does not place on the contract, so no `Format` runs it.
+pub fn off_contract_gap_formats() -> Vec<VendorFormat> {
+    OPEN_WRITER_GAPS
+        .iter()
+        .map(|&(f, _)| f)
+        .filter(|&f| contract(f) != Contract::On)
+        .collect()
+}
+
+/// Each gap [`OPEN_WRITER_GAPS`] lists for `format` that `tally` never counted.
+pub fn unhit_writer_gaps(format: VendorFormat, tally: &Tally) -> Vec<String> {
+    let name = format!("{format:?}");
+    OPEN_WRITER_GAPS
+        .iter()
+        .filter(|(f, _)| *f == format)
+        .map(|(_, gap)| gap.to_string())
+        .filter(|gap| !tally.writer_gaps.contains_key(&(name.clone(), gap.clone())))
+        .collect()
 }

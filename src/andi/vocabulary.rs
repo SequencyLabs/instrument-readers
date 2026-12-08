@@ -735,6 +735,66 @@ pub fn constants() -> Vec<(&'static str, &'static str, Source)> {
     out
 }
 
+/// The first spelling of `TIME_UNITS` that means `unit`, which reads back as `unit`, or None when the table has none:
+/// `time in seconds`, the template's own, for seconds, and `Minutes`, as Shimadzu's `CLASSVP.CDF` writes it, for
+/// minutes. The ANDI writer writes `retention_unit` with it.
+pub(crate) fn time_unit_spelling(unit: Unit) -> Option<&'static str> {
+    TIME_UNITS
+        .iter()
+        .find(|e| e.value.1 == Meaning::Unit(unit))
+        .map(|e| e.value.0)
+}
+
+/// The first spelling of `SIGNAL_UNITS` that means `unit`, which reads back as `unit`, or None when the table has none.
+/// The ANDI writer writes `detector_unit` with it.
+pub(crate) fn signal_unit_spelling(unit: Unit) -> Option<&'static str> {
+    SIGNAL_UNITS
+        .iter()
+        .find(|e| e.value.1 == Meaning::Unit(unit))
+        .map(|e| e.value.0)
+}
+
+/// The first spelling of `DETECTORS` that means `detector`, which reads back as `detector`, or None when the table has
+/// none. The ANDI writer writes `detector_name` with it.
+pub(crate) fn detector_spelling(detector: Detector) -> Option<&'static str> {
+    DETECTORS
+        .iter()
+        .find(|e| e.value.1 == Meaning::Detector(detector))
+        .map(|e| e.value.0)
+}
+
+/// Whether `text` is the spelling the ANDI writer gives some value of `table`: the table's first spelling of what
+/// `text` means, so a file the writer wrote reads back to that value.
+fn writes(table: Table, text: &[u8]) -> bool {
+    lookup(table, text).is_some_and(|e| {
+        table
+            .iter()
+            .find(|f| f.value.1 == e.value.1)
+            .is_some_and(|f| f.value.0.as_bytes() == text)
+    })
+}
+
+/// Whether the ANDI writer spells some detector `text`, by [`detector_spelling`].
+pub(crate) fn writes_detector(text: &[u8]) -> bool {
+    writes(DETECTORS, text)
+}
+
+/// Whether the ANDI writer spells some signal unit `text`, by [`signal_unit_spelling`].
+pub(crate) fn writes_signal_unit(text: &[u8]) -> bool {
+    writes(SIGNAL_UNITS, text)
+}
+
+/// Whether the ANDI writer spells some time unit `text`, by [`time_unit_spelling`].
+pub(crate) fn writes_time_unit(text: &[u8]) -> bool {
+    writes(TIME_UNITS, text)
+}
+
+/// The sample injection volume as a file stores it, a decimal [`AMOUNT`] admits, when `text` is the canonical text of
+/// one: what the ANDI writer writes as `sample_injection_volume`.
+pub(crate) fn injection_volume(text: &[u8]) -> Option<super::decimal::Decimal> {
+    super::decimal::Decimal::parse(text, AMOUNT.domain)
+}
+
 /// The entry of `table` spelled `text`.
 pub(super) fn lookup(table: Table, text: &[u8]) -> Option<&'static Closed> {
     table.iter().find(|e| e.value.0.as_bytes() == text)

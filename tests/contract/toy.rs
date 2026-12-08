@@ -5,6 +5,9 @@
 //! reader drops. The toy vendor writer leaves the trailer out. A toy measurement may have a second file, `notes.txt`,
 //! which is one text slot, so the harness runs on a file index other than 0.
 //!
+//! A toy measurement is the points twice: as a UV/Vis spectrum, written as JCAMP-DX, and as a 254 nm UV channel with
+//! listed times, written as ANDI netCDF, so fidelity runs on both kinds of open file.
+//!
 //! [`STRUCTURE_TERMINATOR`] and [`NUMBER_TERMINATOR`] end the 8-byte text slot at a NUL, with zero padding after it.
 //!
 //! Every variant passes the honesty check except the ones [`HONESTY_FAILS`] lists, each of which tags a byte whose flip
@@ -12,11 +15,12 @@
 //! [`DROPPED_READ`] and [`DROPPED_SLOT`], which read a byte they drop. Coverage fails the coder tails that are too long
 //! or do not follow a measured field in their file.
 
-use sequency_instruments::document::Points;
 use sequency_instruments::document::{
     AllowedDrop, AllowedWithheldMeasurement, Counts, Decoded, Document, Dropped, Encoding, Field,
     FieldKind, FileIndex, Measurement, Region, ReviewTexts, Text, WithheldMeasurement,
 };
+use sequency_instruments::document::{Points, Unit};
+use sequency_instruments::export::andi::{Channel, Detector, StoredUnit, Times};
 use sequency_instruments::export::jcamp_spectrum::{Ordinate, Spectrum1D, Technique};
 
 use sequency_instruments::types::VendorFormat;
@@ -426,17 +430,38 @@ impl<const BUG: u8> Document for ToyDoc<BUG> {
     }
 
     fn measurements(&self) -> Vec<Measurement> {
-        if matches!(BUG, WITHHELD | UNLISTED_WITHHELD | REPEATED_WITHHELD) {
-            return Vec::new();
-        }
-        vec![Measurement::Spectrum(Spectrum1D {
-            technique: Technique::UvVis,
-            ordinate: Ordinate::Absorbance,
-            first_x: 200.0,
-            last_x: 400.0,
-            y: Points::F32(self.points.clone()),
-            acquired_unix: None,
-        })]
+        let withheld = matches!(BUG, WITHHELD | UNLISTED_WITHHELD | REPEATED_WITHHELD);
+        let spectrum = (!withheld).then(|| {
+            Measurement::Spectrum(Spectrum1D {
+                technique: Technique::UvVis,
+                ordinate: Ordinate::Absorbance,
+                first_x: 200.0,
+                last_x: 400.0,
+                y: Points::F32(self.points.clone()),
+                acquired_unix: None,
+            })
+        });
+        spectrum
+            .into_iter()
+            .chain([Measurement::Channel(Channel {
+                detector: Some(Detector::Absorbance {
+                    wavelength_nm: None,
+                }),
+                unit: Some(Unit::MilliAbsorbanceUnit),
+                times: {
+                    let t: Vec<f64> = (0..self.points.len()).map(|i| i as f64 * 0.5).collect();
+                    Times {
+                        unit: StoredUnit::Named(Unit::Minute),
+                        delay: t.first().copied(),
+                        interval: Some(0.5),
+                        run_length: t.last().copied(),
+                        listed: Some(t),
+                    }
+                },
+                values: self.points.iter().map(|&p| f64::from(p)).collect(),
+                injection_volume: None,
+            })])
+            .collect()
     }
 }
 
@@ -495,9 +520,11 @@ impl<const BUG: u8> Format for Toy<BUG> {
     }
 
     fn declared(files: &Files) -> Counts {
+        let n = u32::from_le_bytes(files[0].1[4..8].try_into().unwrap()) as usize;
         Counts {
             spectra: 1,
-            points: u32::from_le_bytes(files[0].1[4..8].try_into().unwrap()) as usize,
+            chromatograms: 1,
+            points: 2 * n,
             ..Counts::default()
         }
     }
@@ -530,7 +557,7 @@ impl<const BUG: u8> Format for Toy<BUG> {
     }
 
     fn outputs(doc: &ToyDoc<BUG>) -> Result<Vec<Vec<u8>>, String> {
-        let mut out: Vec<Vec<u8>> = harness::open_files(doc)?
+        let mut out: Vec<Vec<u8>> = harness::open_files(Self::VENDOR, doc)?
             .into_iter()
             .map(|f| f.bytes)
             .collect();
@@ -610,24 +637,46 @@ fn injection_fails_when_the_fix_up_hook_makes_every_read_refuse() {
 #[test]
 fn fidelity_fails_a_reader_that_returns_fewer_points_than_the_file_declares() {
     let (doc, files) = fixture::<SHORT_READ>();
-    let e = harness::fidelity(&doc, &files, &Toy::<SHORT_READ>::declared(&files)).unwrap_err();
+    let e = harness::fidelity(
+        VendorFormat::Unknown,
+        &doc,
+        &files,
+        &Toy::<SHORT_READ>::declared(&files),
+    )
+    .unwrap_err();
     assert!(e.contains("declare"), "{e}");
 }
 
 #[test]
 fn fidelity_and_injection_count_withheld_data_only_by_a_listed_name() {
     let (doc, files) = fixture::<WITHHELD>();
-    harness::fidelity(&doc, &files, &Toy::<WITHHELD>::declared(&files)).unwrap();
+    harness::fidelity(
+        VendorFormat::Unknown,
+        &doc,
+        &files,
+        &Toy::<WITHHELD>::declared(&files),
+    )
+    .unwrap();
     harness::injection::<Toy<WITHHELD>>(&files).unwrap();
     let (doc, files) = fixture::<UNLISTED_WITHHELD>();
-    let e =
-        harness::fidelity(&doc, &files, &Toy::<UNLISTED_WITHHELD>::declared(&files)).unwrap_err();
+    let e = harness::fidelity(
+        VendorFormat::Unknown,
+        &doc,
+        &files,
+        &Toy::<UNLISTED_WITHHELD>::declared(&files),
+    )
+    .unwrap_err();
     assert!(e.contains("not named in ALLOWED_WITHHELD"), "{e}");
     let e = harness::injection::<Toy<UNLISTED_WITHHELD>>(&files).unwrap_err();
     assert!(e.contains("not named in ALLOWED_WITHHELD"), "{e}");
     let (doc, files) = fixture::<REPEATED_WITHHELD>();
-    let e =
-        harness::fidelity(&doc, &files, &Toy::<REPEATED_WITHHELD>::declared(&files)).unwrap_err();
+    let e = harness::fidelity(
+        VendorFormat::Unknown,
+        &doc,
+        &files,
+        &Toy::<REPEATED_WITHHELD>::declared(&files),
+    )
+    .unwrap_err();
     assert!(e.contains("is repeated or has no reason"), "{e}");
 }
 
@@ -651,7 +700,13 @@ fn withheld_data_must_lie_in_measured_fields_of_the_files() {
 #[test]
 fn injection_fails_a_reader_that_balances_its_counts_with_data_it_never_read() {
     let (doc, files) = fixture::<WITHHELD_PLUG>();
-    harness::fidelity(&doc, &files, &Toy::<WITHHELD_PLUG>::declared(&files)).unwrap();
+    harness::fidelity(
+        VendorFormat::Unknown,
+        &doc,
+        &files,
+        &Toy::<WITHHELD_PLUG>::declared(&files),
+    )
+    .unwrap();
     let e = harness::injection::<Toy<WITHHELD_PLUG>>(&files).unwrap_err();
     assert!(e.contains("not wholly in measured fields"), "{e}");
 }
@@ -659,7 +714,13 @@ fn injection_fails_a_reader_that_balances_its_counts_with_data_it_never_read() {
 #[test]
 fn injection_fails_a_reader_that_sizes_its_points_by_the_file_length() {
     let (doc, files) = fixture::<SIZED_BY_LENGTH>();
-    harness::fidelity(&doc, &files, &Toy::<SIZED_BY_LENGTH>::declared(&files)).unwrap();
+    harness::fidelity(
+        VendorFormat::Unknown,
+        &doc,
+        &files,
+        &Toy::<SIZED_BY_LENGTH>::declared(&files),
+    )
+    .unwrap();
     let e = harness::injection::<Toy<SIZED_BY_LENGTH>>(&files).unwrap_err();
     assert!(e.contains("declare"), "{e}");
 }
@@ -885,4 +946,223 @@ fn the_review_store_check_fails_a_reader_that_stores_the_wrong_bytes() {
     let decoded = read_toy::<WRONG_REVIEW_BYTES>(&files).unwrap();
     let e = harness::review_store(&decoded, &files).unwrap_err();
     assert!(e.contains("is not the file's bytes there"), "{e}");
+}
+
+/// The channel check fails an ANDI file written from a channel that differs from the one it is checked against, in
+/// any field it checks, with evenly spaced and listed times.
+#[test]
+fn channel_fidelity_fails_a_file_that_differs_from_its_channel() {
+    use sequency_instruments::export::andi;
+    let uniform = Channel {
+        detector: Some(Detector::Absorbance {
+            wavelength_nm: None,
+        }),
+        unit: Some(Unit::MilliAbsorbanceUnit),
+        times: Times {
+            unit: StoredUnit::Named(Unit::Minute),
+            delay: Some(0.5),
+            interval: Some(0.25),
+            run_length: Some(1.25),
+            listed: None,
+        },
+        values: vec![1.0, -0.0, 3.5],
+        injection_volume: None,
+    };
+    let listed = Channel {
+        detector: None,
+        unit: Some(Unit::Microvolt),
+        times: Times {
+            unit: StoredUnit::Named(Unit::Second),
+            delay: Some(125.0),
+            interval: Some(125.0),
+            run_length: Some(625.0),
+            listed: Some(vec![125.0, 250.0, 500.0]),
+        },
+        values: vec![1.0, f64::NAN, f64::from(1.0e-45_f32)],
+        injection_volume: None,
+    };
+    for good in [uniform, listed] {
+        let bytes = andi::write(&good, &harness::id()).unwrap();
+        crate::andi_writer::channel_fidelity(&good, &bytes).unwrap();
+        let mut changed = Vec::new();
+        let mut c = good.clone();
+        c.unit = Some(Unit::Millivolt);
+        changed.push(c);
+        let mut c = good.clone();
+        c.detector = Some(Detector::RefractiveIndex);
+        changed.push(c);
+        let mut c = good.clone();
+        c.detector = match good.detector {
+            Some(_) => None,
+            None => Some(Detector::Absorbance {
+                wavelength_nm: None,
+            }),
+        };
+        changed.push(c);
+        let mut c = good.clone();
+        c.unit = None;
+        changed.push(c);
+        let t = &good.times;
+        let scaled = |v: Option<f64>| v.map(|v| v * 60.0);
+        for times in [
+            Times {
+                delay: scaled(t.delay),
+                ..t.clone()
+            },
+            Times {
+                interval: scaled(t.interval),
+                ..t.clone()
+            },
+            Times {
+                run_length: scaled(t.run_length),
+                ..t.clone()
+            },
+            Times {
+                listed: match &t.listed {
+                    Some(l) => Some(l.iter().map(|v| v * 60.0).collect()),
+                    None => Some(vec![0.5, 0.75, 1.0]),
+                },
+                ..t.clone()
+            },
+            Times {
+                listed: None,
+                ..t.clone()
+            },
+        ] {
+            let mut c = good.clone();
+            c.times = times;
+            if c != good {
+                changed.push(c);
+            }
+        }
+        let mut c = good.clone();
+        c.times.unit = match good.times.unit {
+            StoredUnit::Named(Unit::Minute) => StoredUnit::Named(Unit::Second),
+            _ => StoredUnit::Named(Unit::Minute),
+        };
+        changed.push(c);
+        for c in changed {
+            assert!(
+                crate::andi_writer::channel_fidelity(&c, &bytes).is_err(),
+                "{c:?} passed against a file written from {good:?}"
+            );
+        }
+    }
+}
+
+/// The ANDI check reads the run length bit for bit, and refuses extremes: a file whose `actual_run_time_length` differs
+/// from the channel's in its last bit fails on the run length, and a file that carries `detector_minimum_value` fails
+/// on that, and on no earlier check.
+#[test]
+fn channel_fidelity_fails_a_file_whose_run_length_differs_or_that_carries_extremes() {
+    use sequency_instruments::andi::document::read_document;
+    use sequency_instruments::export::andi;
+    let good = Channel {
+        detector: None,
+        unit: None,
+        times: Times {
+            unit: StoredUnit::Named(Unit::Minute),
+            delay: Some(0.5),
+            interval: Some(0.25),
+            run_length: Some(1.25),
+            listed: None,
+        },
+        values: vec![0.0, 2.5, -0.0],
+        injection_volume: None,
+    };
+    let bytes = andi::write(&good, &harness::id()).unwrap();
+    crate::andi_writer::channel_fidelity(&good, &bytes).unwrap();
+    let doc = read_document(&bytes).unwrap().document;
+    let v = doc.variable("actual_run_time_length").unwrap();
+    let last = usize::try_from(v.begin + u64::from(v.vsize)).unwrap() - 1;
+    let mut bad = bytes.clone();
+    bad[last] ^= 1;
+    assert_eq!(
+        crate::andi_writer::channel_fidelity(&good, &bad),
+        Err("an ANDI file's run length differs from the channel's".to_owned())
+    );
+    let renamed = bytes
+        .windows(22)
+        .position(|w| w == b"actual_run_time_length")
+        .unwrap();
+    let mut extremes = bytes.clone();
+    extremes[renamed..renamed + 22].copy_from_slice(b"detector_minimum_value");
+    assert_eq!(
+        crate::andi_writer::channel_fidelity(&good, &extremes),
+        Err("an ANDI file carries extremes or an injection time".to_owned())
+    );
+}
+
+/// A gap `OPEN_WRITER_GAPS` lists for a format is unhit until a fixture or probe of that format counts it.
+#[test]
+fn a_listed_writer_gap_nothing_hits_fails() {
+    let mut tally = harness::Tally::default();
+    let unhit = harness::unhit_writer_gaps(VendorFormat::AndiCdf, &tally);
+    assert_eq!(
+        unhit.len(),
+        harness::OPEN_WRITER_GAPS
+            .iter()
+            .filter(|(f, _)| *f == VendorFormat::AndiCdf)
+            .count()
+    );
+    for gap in &unhit {
+        tally.writer_gaps.insert(("toy".to_owned(), gap.clone()), 1);
+    }
+    assert_eq!(
+        harness::unhit_writer_gaps(VendorFormat::AndiCdf, &tally),
+        unhit
+    );
+    for gap in &unhit {
+        tally
+            .writer_gaps
+            .insert(("AndiCdf".to_owned(), gap.clone()), 1);
+    }
+    assert!(harness::unhit_writer_gaps(VendorFormat::AndiCdf, &tally).is_empty());
+    assert!(
+        harness::unhit_writer_gaps(VendorFormat::Unknown, &harness::Tally::default()).is_empty()
+    );
+}
+
+/// A writer refusal `OPEN_WRITER_GAPS` does not list for a format fails the harness, though it lists it for another.
+#[test]
+fn a_writer_gap_not_listed_for_its_format_fails() {
+    let (doc, _) = fixture::<GOOD>();
+    let mut channel = doc
+        .measurements()
+        .into_iter()
+        .find_map(|m| match m {
+            Measurement::Channel(c) => Some(c),
+            _ => None,
+        })
+        .unwrap();
+    channel.values[0] = f64::INFINITY;
+    let gap =
+        sequency_instruments::export::write(&Measurement::Channel(channel.clone()), &harness::id())
+            .unwrap_err();
+    assert!(
+        !harness::OPEN_WRITER_GAPS.contains(&(VendorFormat::Unknown, gap)),
+        "{gap}"
+    );
+    #[derive(PartialEq)]
+    struct One(Channel);
+    impl Document for One {
+        const ALLOWED_DROPPED: &'static [AllowedDrop] = &[];
+        fn fields(&self) -> Vec<Field> {
+            Vec::new()
+        }
+        fn text_slots(&self) -> Vec<Text> {
+            Vec::new()
+        }
+        fn dropped(&self) -> Vec<Dropped> {
+            Vec::new()
+        }
+        fn measurements(&self) -> Vec<Measurement> {
+            vec![Measurement::Channel(self.0.clone())]
+        }
+    }
+    let e = harness::writer_gaps(VendorFormat::Unknown, &One(channel)).unwrap_err();
+    assert!(
+        e.contains("which OPEN_WRITER_GAPS does not list for Unknown"),
+        "{e}"
+    );
 }

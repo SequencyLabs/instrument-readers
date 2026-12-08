@@ -58,6 +58,18 @@ impl NcType {
         }
     }
 
+    /// The type's code in a netCDF header.
+    pub(crate) const fn code(self) -> u32 {
+        match self {
+            Self::Byte => 1,
+            Self::Char => 2,
+            Self::Short => 3,
+            Self::Int => 4,
+            Self::Float => 5,
+            Self::Double => 6,
+        }
+    }
+
     pub(crate) const fn byte_size(self) -> usize {
         match self {
             Self::Byte | Self::Char => 1,
@@ -254,6 +266,8 @@ pub(crate) struct Walk<'a> {
     /// Every header field read, each `(start, end, part)`: all of the header but the attribute values, which
     /// `globals` and each variable's `attrs` place, and the padding, which `dropped` places.
     pub header: Vec<(usize, usize, HeaderPart)>,
+    /// Where the header ends: the byte after the last variable's header entry.
+    pub header_end: usize,
 }
 
 struct Walker<'a> {
@@ -654,7 +668,81 @@ impl<'a> Walk<'a> {
             vars,
             dropped,
             header: w.header,
+            header_end,
         })
+    }
+
+    /// The header that encodes what the walk read, by the grammar of the netCDF classic and 64-bit offset format
+    /// specification (<https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html>): the magic,
+    /// `numrecs` as written, then the dimension, global attribute and variable lists, each a tag and a count, or two
+    /// zero words when empty. A name is its byte length and its bytes; an attribute is its name, type code, count and
+    /// values; a variable is its name, rank, dimension IDs, attributes, type code, `vsize` and `begin`, 4 bytes in a
+    /// classic file and 8 in a 64-bit offset one. Each name and value is padded to 4 bytes with zeros.
+    ///
+    /// A file's bytes up to [`Walk::header_end`] equal this exactly when its header holds nothing the walk does not
+    /// read: every padding byte zero, and every list tag the one its count calls for. The walk keeps every entry in
+    /// order, a name written twice included.
+    pub(crate) fn encode_header(&self) -> Vec<u8> {
+        fn word(out: &mut Vec<u8>, v: u32) {
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        fn count(out: &mut Vec<u8>, n: usize) {
+            word(out, u32::try_from(n).unwrap_or(u32::MAX));
+        }
+        fn padded(out: &mut Vec<u8>, bytes: &[u8]) {
+            out.extend_from_slice(bytes);
+            out.resize(
+                out.len() + (bytes.len().next_multiple_of(4) - bytes.len()),
+                0,
+            );
+        }
+        fn name(out: &mut Vec<u8>, name: &[u8]) {
+            count(out, name.len());
+            padded(out, name);
+        }
+        fn list(out: &mut Vec<u8>, tag: u32, n: usize) {
+            word(out, if n == 0 { TAG_ABSENT } else { tag });
+            count(out, n);
+        }
+        fn attrs(out: &mut Vec<u8>, attrs: &[WalkedAttr<'_>]) {
+            list(out, TAG_ATTRIBUTE, attrs.len());
+            for a in attrs {
+                name(out, a.name);
+                word(out, a.nc_type.code());
+                count(out, a.value.len() / a.nc_type.byte_size());
+                padded(out, a.value);
+            }
+        }
+        let mut out = match self.version {
+            NetCdfVersion::Classic => MAGIC_CDF1,
+            NetCdfVersion::Offset64 => MAGIC_CDF2,
+        }
+        .to_vec();
+        word(&mut out, self.declared_numrecs.unwrap_or(STREAMING_NUMRECS));
+        list(&mut out, TAG_DIMENSION, self.dims.len());
+        for (n, len) in &self.dims {
+            name(&mut out, n);
+            word(&mut out, len.unwrap_or(0));
+        }
+        attrs(&mut out, &self.globals);
+        list(&mut out, TAG_VARIABLE, self.vars.len());
+        for v in &self.vars {
+            name(&mut out, v.name);
+            count(&mut out, v.dim_ids.len());
+            for &id in &v.dim_ids {
+                count(&mut out, id);
+            }
+            attrs(&mut out, &v.attrs);
+            word(&mut out, v.nc_type.code());
+            word(&mut out, v.vsize);
+            match self.version {
+                NetCdfVersion::Classic => {
+                    word(&mut out, u32::try_from(v.begin).unwrap_or(u32::MAX))
+                }
+                NetCdfVersion::Offset64 => out.extend_from_slice(&v.begin.to_be_bytes()),
+            }
+        }
+        out
     }
 }
 

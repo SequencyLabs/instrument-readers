@@ -6,10 +6,11 @@
 
 mod honesty;
 mod injection;
-mod registry;
+pub mod registry;
 
 use std::collections::BTreeMap;
 
+use sequency_instruments::andi::document::{Data, Numbers, read_document};
 use sequency_instruments::document::Points;
 use sequency_instruments::document::{
     Counts, Decoded, Document, Encoding, FieldKind, FileIndex, Measurement, Region,
@@ -22,7 +23,9 @@ use sequency_instruments::types::VendorFormat;
 pub use honesty::{dropped_flips, honesty};
 pub use injection::injection;
 
-pub use registry::{Contract, contract};
+pub use registry::{Contract, OPEN_WRITER_GAPS, contract, unhit_writer_gaps};
+
+use crate::andi_writer::{NC_FILL_FLOAT, channel_fidelity};
 
 /// A measurement's files as its reader takes them, each with its name in the folder or archive: `files[i]` is
 /// [`FileIndex`] `i`. The names are the fixtures' own, never a lab's.
@@ -34,7 +37,7 @@ pub const NO_VENDOR_WRITER_YET: &[&str] = &["ANDI .cdf", "OMNIC .spa", "toy"];
 
 /// Measurements whose open writer is not built yet. [`open_files`] and [`fidelity`] skip exactly these, and fail if
 /// one of them is written or another is not.
-pub const NO_OPEN_WRITER_YET: &[&str] = &["ANDI channel"];
+pub const NO_OPEN_WRITER_YET: &[&str] = &[];
 
 /// A measurement's kind, as [`NO_OPEN_WRITER_YET`] lists it.
 fn kind(m: &Measurement) -> &'static str {
@@ -47,13 +50,24 @@ fn kind(m: &Measurement) -> &'static str {
     }
 }
 
-/// The measurement's open files, `None` for a kind [`NO_OPEN_WRITER_YET`] lists, or why the writer and the list
-/// disagree or the writer withheld it.
-fn write_open(m: &Measurement) -> Result<Option<Vec<OpenFile>>, String> {
+/// What the open writer made of one measurement.
+pub enum Written {
+    /// Its open files.
+    Files(Vec<OpenFile>),
+    /// Nothing: [`NO_OPEN_WRITER_YET`] lists its kind.
+    NoWriterYet,
+    /// Nothing: the writer withheld it for a gap [`OPEN_WRITER_GAPS`] lists for its format.
+    Gap(export::NotWritten),
+}
+
+/// What the open writer made of measurement `m` of `format`, titled `m_id`, or why the writer and the lists disagree: a
+/// writer for a kind [`NO_OPEN_WRITER_YET`] lists, none for a kind it does not, or a gap [`OPEN_WRITER_GAPS`] does not
+/// list for `format`.
+fn write_open(format: VendorFormat, m: &Measurement, m_id: &ExportId) -> Result<Written, String> {
     let listed = NO_OPEN_WRITER_YET.contains(&kind(m));
-    match (export::write(m, &id()), listed) {
-        (Ok(files), false) => Ok(Some(files)),
-        (Err(export::NotWritten::NoWriterYet), true) => Ok(None),
+    match (export::write(m, m_id), listed) {
+        (Ok(files), false) => Ok(Written::Files(files)),
+        (Err(export::NotWritten::NoWriterYet), true) => Ok(Written::NoWriterYet),
         (Ok(_), true) => Err(format!(
             "{} has an open writer, so remove it from NO_OPEN_WRITER_YET",
             kind(m)
@@ -62,7 +76,10 @@ fn write_open(m: &Measurement) -> Result<Option<Vec<OpenFile>>, String> {
             "{} has no open writer, and NO_OPEN_WRITER_YET does not list it",
             kind(m)
         )),
-        (Err(e), _) => Err(format!("the open writer withheld a measurement: {e}")),
+        (Err(e), false) if OPEN_WRITER_GAPS.contains(&(format, e)) => Ok(Written::Gap(e)),
+        (Err(e), _) => Err(format!(
+            "the open writer withheld a measurement for {e}, which OPEN_WRITER_GAPS does not list for {format:?}"
+        )),
     }
 }
 
@@ -98,7 +115,10 @@ pub trait Format {
 
     /// Every file either writer makes from the document. A real format keeps this default.
     fn outputs(doc: &Self::Doc) -> Result<Vec<Vec<u8>>, String> {
-        let mut out: Vec<Vec<u8>> = open_files(doc)?.into_iter().map(|f| f.bytes).collect();
+        let mut out: Vec<Vec<u8>> = open_files(Self::VENDOR, doc)?
+            .into_iter()
+            .map(|f| f.bytes)
+            .collect();
         out.extend(
             Self::vendor_write(doc)
                 .unwrap_or_default()
@@ -118,13 +138,43 @@ pub fn id() -> ExportId {
     )
 }
 
-/// Every open file of every measurement of `doc`. A measurement [`NO_OPEN_WRITER_YET`] lists writes nothing.
-pub fn open_files<D: Document>(doc: &D) -> Result<Vec<OpenFile>, String> {
+/// Every open file of every measurement of `doc`, a document of `format`. A measurement [`NO_OPEN_WRITER_YET`] or
+/// [`OPEN_WRITER_GAPS`] lists writes nothing.
+pub fn open_files<D: Document>(format: VendorFormat, doc: &D) -> Result<Vec<OpenFile>, String> {
+    let measurements = doc.measurements();
     let mut out = Vec::new();
-    for m in doc.measurements() {
-        out.extend(write_open(&m)?.unwrap_or_default());
+    for (m, m_id) in measurements.iter().zip(export::ids(&measurements, &id())) {
+        if let Written::Files(files) = write_open(format, m, &m_id)? {
+            out.extend(files);
+        }
     }
     Ok(out)
+}
+
+/// The gap of each measurement of `doc`, a document of `format`, that the open writer withheld for one
+/// [`OPEN_WRITER_GAPS`] lists for `format`.
+pub fn writer_gaps<D: Document>(
+    format: VendorFormat,
+    doc: &D,
+) -> Result<Vec<export::NotWritten>, String> {
+    let measurements = doc.measurements();
+    let mut out = Vec::new();
+    for (m, m_id) in measurements.iter().zip(export::ids(&measurements, &id())) {
+        if let Written::Gap(gap) = write_open(format, m, &m_id)? {
+            out.push(gap);
+        }
+    }
+    Ok(out)
+}
+
+/// Counts each of `gaps`, gaps of `format`, in `tally`.
+pub fn count_gaps(tally: &mut Tally, format: VendorFormat, gaps: &[export::NotWritten]) {
+    for gap in gaps {
+        *tally
+            .writer_gaps
+            .entry((format!("{format:?}"), gap.to_string()))
+            .or_default() += 1;
+    }
 }
 
 /// What one fixture's checks saw.
@@ -147,6 +197,9 @@ pub struct Tally {
     pub dropped_flipped: usize,
     /// Coder-tail flips the honesty check found left the document equal.
     pub coder_slack: usize,
+    /// Measurements of fixtures, as read and with accepted probes, that the open writer withheld for a gap
+    /// [`OPEN_WRITER_GAPS`] lists, by format and gap.
+    pub writer_gaps: BTreeMap<(String, String), usize>,
 }
 
 impl Tally {
@@ -161,12 +214,16 @@ impl Tally {
         self.flipped += other.flipped;
         self.dropped_flipped += other.dropped_flipped;
         self.coder_slack += other.coder_slack;
+        for (k, v) in other.writer_gaps {
+            *self.writer_gaps.entry(k).or_default() += v;
+        }
     }
 }
 
 /// Runs every check on every fixture of `F`, and fails on the first failure. It also fails when no probe was read in
 /// a measured value, or in a text slot when the fixtures have one, since a fix-up hook that breaks every read would
-/// otherwise pass injection. Returns what injection and the flip checks saw, summed over the fixtures.
+/// otherwise pass injection; and when no fixture or probe hits a gap [`OPEN_WRITER_GAPS`] lists for `F`. Returns what
+/// injection and the flip checks saw, and the writer gaps the fixtures and probes hit, summed over the fixtures.
 ///
 /// It fails first unless the exhaustive match in [`contract`] places [`Format::VENDOR`] on the contract, so a
 /// format cannot run the harness while that match still says it is not on the contract yet.
@@ -216,6 +273,12 @@ fn run_checks<F: Format>() -> Tally {
         "{}: no probe was read in a held value",
         F::NAME
     );
+    let unhit = unhit_writer_gaps(F::VENDOR, &total);
+    assert!(
+        unhit.is_empty(),
+        "{}: no fixture or probe hit {unhit:?}, which OPEN_WRITER_GAPS lists for it",
+        F::NAME
+    );
     total
 }
 
@@ -234,10 +297,12 @@ pub fn check_fixture<F: Format>(files: &Files) -> Result<FixtureChecks, (&'stati
     let decoded = F::read(files).map_err(|e| ("read", e))?;
     review_store(&decoded, files).map_err(|e| ("review store", e))?;
     let doc = decoded.document;
+    let gaps = writer_gaps(F::VENDOR, &doc).map_err(|e| ("open writer", e))?;
     coverage(&doc, files).map_err(|e| ("coverage", e))?;
     read_back::<F>(&doc).map_err(|e| ("read-back", e))?;
-    fidelity(&doc, files, &F::declared(files)).map_err(|e| ("fidelity", e))?;
+    fidelity(F::VENDOR, &doc, files, &F::declared(files)).map_err(|e| ("fidelity", e))?;
     let mut tally = injection::<F>(files).map_err(|e| ("injection", e))?;
+    count_gaps(&mut tally, F::VENDOR, &gaps);
     tally.add(honesty::<F>(files).map_err(|e| ("honesty", e))?);
     tally.add(dropped_flips::<F>(files).map_err(|e| ("dropped flips", e))?);
     Ok(FixtureChecks {
@@ -418,7 +483,12 @@ pub fn read_back<F: Format>(doc: &F::Doc) -> Result<(), String> {
 /// measurements' counts equal the open files', and every point of every measurement is
 /// in its open file bit for bit, as an independent parser here reads it: an `f32` point parsed as an `f32`, an `f64`
 /// as an `f64`. A spectrum's units, factor, x axis and acquisition time are in its file as the measurement holds them.
-pub fn fidelity<D: Document>(doc: &D, files: &Files, declared: &Counts) -> Result<(), String> {
+pub fn fidelity<D: Document>(
+    format: VendorFormat,
+    doc: &D,
+    files: &Files,
+    declared: &Counts,
+) -> Result<(), String> {
     let measurements = doc.measurements();
     let counted: Counts = measurements.iter().map(Measurement::counts).sum();
     let kept = withheld_counts(doc, files)?;
@@ -429,8 +499,8 @@ pub fn fidelity<D: Document>(doc: &D, files: &Files, declared: &Counts) -> Resul
     }
     let mut open = Counts::default();
     let mut written = Counts::default();
-    for m in &measurements {
-        let Some(files) = write_open(m)? else {
+    for (m, m_id) in measurements.iter().zip(export::ids(&measurements, &id())) {
+        let Written::Files(files) = write_open(format, m, &m_id)? else {
             continue;
         };
         let (counts, pages) = parse_open(&files)?;
@@ -439,6 +509,9 @@ pub fn fidelity<D: Document>(doc: &D, files: &Files, declared: &Counts) -> Resul
         let want = arrays_of(m);
         if pages.len() != want.len() || pages.iter().zip(&want).any(|(p, w)| !p.holds(w)) {
             return Err("an open file's points differ from the measurement's".to_owned());
+        }
+        if let Measurement::Channel(c) = m {
+            channel_fidelity(c, &files[0].bytes)?;
         }
         if let Measurement::Spectrum(spectrum) = m {
             let text = std::str::from_utf8(&files[0].bytes).map_err(|e| e.to_string())?;
@@ -513,7 +586,7 @@ fn y_unit(o: Ordinate) -> (&'static str, f64) {
 
 /// A `##LONGDATE` value, `YYYY/MM/DD HH:MM:SS +0000`, as Unix seconds, by Howard Hinnant's `days_from_civil`: the
 /// inverse of the writer's conversion, so a slip in either shows.
-fn parse_longdate(text: &str) -> Result<i64, String> {
+pub fn parse_longdate(text: &str) -> Result<i64, String> {
     let bad = || format!("a LONGDATE that is not YYYY/MM/DD HH:MM:SS +0000: {text:?}");
     let rest = text.strip_suffix(" +0000").ok_or_else(bad)?;
     let (date, time) = rest.split_once(' ').ok_or_else(bad)?;
@@ -539,9 +612,11 @@ enum Array {
     F64(Vec<f64>),
 }
 
-/// One array of an open file, as the harness reads it: mzML's binary `f64`s, or a JCAMP-DX page's numbers as text.
+/// One array of an open file, as the harness reads it: binary `f64`s from mzML or netCDF, binary `f32`s from netCDF, or
+/// a JCAMP-DX page's numbers as text.
 enum Page {
     Binary(Vec<f64>),
+    BinaryF32(Vec<f32>),
     Text(Vec<String>),
 }
 
@@ -553,6 +628,7 @@ impl Page {
         }
         match (self, want) {
             (Self::Binary(got), Array::F64(want)) => bits(got, want, f64::to_bits),
+            (Self::BinaryF32(got), Array::F32(want)) => bits(got, want, f32::to_bits),
             (Self::Text(got), Array::F64(want)) => got
                 .iter()
                 .map(|t| t.parse::<f64>())
@@ -563,7 +639,7 @@ impl Page {
                 .map(|t| t.parse::<f32>())
                 .collect::<Result<Vec<f32>, _>>()
                 .is_ok_and(|got| bits(&got, want, f32::to_bits)),
-            (Self::Binary(_), Array::F32(_)) => false,
+            (Self::Binary(_), Array::F32(_)) | (Self::BinaryF32(_), Array::F64(_)) => false,
         }
     }
 
@@ -571,7 +647,7 @@ impl Page {
     fn first_text(&self) -> Option<&str> {
         match self {
             Self::Text(v) => v.first().map(String::as_str),
-            Self::Binary(_) => None,
+            Self::Binary(_) | Self::BinaryF32(_) => None,
         }
     }
 }
@@ -627,7 +703,22 @@ fn arrays_of(m: &Measurement) -> Vec<Array> {
             Points::F32(v) => Array::F32(v.clone()),
             Points::F64(v) => Array::F64(v.clone()),
         }],
-        Measurement::Channel(c) => vec![Array::F64(c.values.clone())],
+        Measurement::Channel(c) => {
+            #[allow(clippy::cast_possible_truncation)]
+            let values = Array::F32(
+                c.values
+                    .iter()
+                    .map(|&p| if p.is_nan() { NC_FILL_FLOAT } else { p as f32 })
+                    .collect(),
+            );
+            #[allow(clippy::cast_possible_truncation)]
+            let listed = c
+                .times
+                .listed
+                .as_ref()
+                .map(|t| Array::F32(t.iter().map(|&v| v as f32).collect()));
+            std::iter::once(values).chain(listed).collect()
+        }
     }
 }
 
@@ -644,11 +735,35 @@ fn row(points: &Points, k: usize, n: usize) -> Array {
     }
 }
 
-/// Reads open files back without the writers' code: mzML spectra, chromatograms and arrays, and JCAMP-DX data pages.
+/// Reads open files back without the writers' code: mzML spectra, chromatograms and arrays, JCAMP-DX data pages, and
+/// ANDI netCDF `ordinate_values` and `raw_data_retention`, with the crate's ANDI reader.
 fn parse_open(files: &[OpenFile]) -> Result<(Counts, Vec<Page>), String> {
     let mut counts = Counts::default();
     let mut arrays = Vec::new();
     for f in files {
+        if f.name.ends_with(".cdf") {
+            let doc = read_document(&f.bytes)
+                .map_err(|e| format!("{}: {e}", f.name))?
+                .document;
+            let mut floats = |name: &str| -> Result<(), String> {
+                match doc.variable(name).map(|v| &v.data) {
+                    Some(Data::Numbers(Numbers::Floats(v))) => {
+                        arrays.push(Page::BinaryF32(v.clone()));
+                        Ok(())
+                    }
+                    Some(_) => Err(format!("{}: {name} is not float", f.name)),
+                    None => Err(format!("{}: no {name}", f.name)),
+                }
+            };
+            floats("ordinate_values")?;
+            if doc.variable("raw_data_retention").is_some() {
+                floats("raw_data_retention")?;
+            }
+            let n = doc.signal().map_or(0, |v| v.data.len());
+            counts.chromatograms += 1;
+            counts.points += n;
+            continue;
+        }
         let text = std::str::from_utf8(&f.bytes).map_err(|_| format!("{} is not UTF-8", f.name))?;
         if f.name.ends_with(".mzML") {
             let doc = roxmltree::Document::parse(text).map_err(|e| e.to_string())?;

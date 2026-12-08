@@ -130,4 +130,11 @@ def test_a_golden_holds_a_value_near_1e_minus_7():
                 raw = bytes.fromhex(b.rjust(width, "0"))
                 v = struct.unpack(">f" if width == 8 else ">d", raw)[0]
                 near += [name] if 0.5e-7 < abs(v) < 2e-7 else []
-    assert {"ir-absorbance-f32.jdx", "ir-transmittance-f32.jdx", "uv-absorbance-f64.jdx", "fid-2.jdx", "float-ser.jdx", "float-spectrum-1-rr.jdx"} <= set(near)
+    assert {
+        "ir-absorbance-f32.jdx",
+        "ir-transmittance-f32.jdx",
+        "uv-absorbance-f64.jdx",
+        "fid-2.jdx",
+        "float-ser.jdx",
+        "float-spectrum-1-rr.jdx",
+    } <= set(near)

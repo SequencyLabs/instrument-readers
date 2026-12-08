@@ -1,0 +1,378 @@
+{
+  "conductivity-missing.cdf": {
+    "detector_name": null,
+    "detector_unit": "uS",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 4,
+    "sample_injection_volume": null,
+    "times": {
+      "actual_delay_time": {
+        "bits": 0,
+        "source_bits": 0
+      },
+      "actual_run_time_length": {
+        "bits": 1065353216,
+        "source_bits": 4607182418800017408
+      },
+      "actual_sampling_interval": {
+        "bits": 0,
+        "source_bits": 0
+      },
+      "raw_data_retention": {
+        "bits": [
+          0,
+          1048576000,
+          1056964608,
+          1065353216
+        ],
+        "source_bits": [
+          0,
+          4598175219545276416,
+          4602678819172646912,
+          4607182418800017408
+        ]
+      },
+      "retention_unit": "Minutes"
+    },
+    "values": {
+      "f32_bits": [
+        2096103424,
+        1040187392,
+        1051372203,
+        2096103424
+      ],
+      "missing": [
+        true,
+        false,
+        false,
+        true
+      ]
+    }
+  },
+  "listed-from-half-minute.cdf": {
+    "detector_name": null,
+    "detector_unit": "pA",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 4,
+    "sample_injection_volume": null,
+    "times": {
+      "actual_delay_time": {
+        "bits": 1056964608,
+        "source_bits": 4602678819172646912
+      },
+      "actual_run_time_length": {
+        "bits": 1073741824,
+        "source_bits": 4611686018427387904
+      },
+      "actual_sampling_interval": {
+        "bits": 1048576000,
+        "source_bits": 4598175219545276416
+      },
+      "raw_data_retention": {
+        "bits": [
+          1056964608,
+          1061158912,
+          1065353216,
+          1069547520
+        ],
+        "source_bits": [
+          4602678819172646912,
+          4604930618986332160,
+          4607182418800017408,
+          4609434218613702656
+        ]
+      },
+      "retention_unit": "Minutes"
+    },
+    "values": {
+      "f32_bits": [
+        1109393408,
+        1109419622,
+        1109367194,
+        1109393409
+      ],
+      "missing": [
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "listed-seconds.cdf": {
+    "detector_name": "UV-VIS",
+    "detector_unit": "uV",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 5,
+    "sample_injection_volume": "10",
+    "times": {
+      "actual_delay_time": {
+        "bits": 0,
+        "source_bits": 0
+      },
+      "actual_run_time_length": {
+        "bits": 1083179008,
+        "source_bits": 4616752568008179712
+      },
+      "actual_sampling_interval": {
+        "bits": 1065484288,
+        "source_bits": 4607252787544195072
+      },
+      "raw_data_retention": {
+        "bits": [
+          0,
+          1065353216,
+          1074266112,
+          1077936128,
+          1082261504
+        ],
+        "source_bits": [
+          0,
+          4607182418800017408,
+          4611967493404098560,
+          4613937818241073152,
+          4616259986798936064
+        ]
+      },
+      "retention_unit": "time in seconds"
+    },
+    "values": {
+      "f32_bits": [
+        1092616192,
+        1095237632,
+        869711765,
+        1092354048,
+        0
+      ],
+      "missing": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "missing-points.cdf": {
+    "detector_name": null,
+    "detector_unit": "mV",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 8,
+    "sample_injection_volume": null,
+    "times": {
+      "actual_delay_time": {
+        "bits": 0,
+        "source_bits": 0
+      },
+      "actual_run_time_length": {
+        "bits": 1080033280,
+        "source_bits": 4615063718147915776
+      },
+      "actual_sampling_interval": {
+        "bits": 1056964608,
+        "source_bits": 4602678819172646912
+      },
+      "raw_data_retention": null,
+      "retention_unit": "time in seconds"
+    },
+    "values": {
+      "f32_bits": [
+        1069547520,
+        2096103424,
+        1074790400,
+        2096103424,
+        2096103424,
+        0,
+        2147483648,
+        0
+      ],
+      "missing": [
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "unknown-detector-no-unit.cdf": {
+    "detector_name": null,
+    "detector_unit": "",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 5,
+    "sample_injection_volume": null,
+    "times": {
+      "actual_delay_time": {
+        "bits": 1040187392,
+        "source_bits": 4593671619917905920
+      },
+      "actual_run_time_length": {
+        "bits": 1066401792,
+        "source_bits": 4607745368753438720
+      },
+      "actual_sampling_interval": {
+        "bits": 998803593,
+        "source_bits": 4571453862006751232
+      },
+      "raw_data_retention": null,
+      "retention_unit": null
+    },
+    "values": {
+      "f32_bits": [
+        0,
+        2147483648,
+        1080033280,
+        3221225472,
+        1061158912
+      ],
+      "missing": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "uv-absorbance.cdf": {
+    "detector_name": "UV-VIS",
+    "detector_unit": "mAU",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 32,
+    "sample_injection_volume": "2.0",
+    "times": {
+      "actual_delay_time": {
+        "bits": 0,
+        "source_bits": 0
+      },
+      "actual_run_time_length": {
+        "bits": 1090519040,
+        "source_bits": 4620693217682128896
+      },
+      "actual_sampling_interval": {
+        "bits": 1048576000,
+        "source_bits": 4598175219545276416
+      },
+      "raw_data_retention": null,
+      "retention_unit": "Minutes"
+    },
+    "values": {
+      "f32_bits": [
+        869711765,
+        1036831949,
+        2147483648,
+        1056964608,
+        7136238,
+        1,
+        2095994229,
+        3242983424,
+        1048576000,
+        1053369490,
+        1057563794,
+        1059960540,
+        1062357285,
+        1064754030,
+        1066251996,
+        1067450368,
+        1068648741,
+        1069847113,
+        1071045486,
+        1072243858,
+        1073442231,
+        1074191214,
+        1074790400,
+        1075389586,
+        1075988773,
+        1076587959,
+        1077187145,
+        1077786331,
+        1078385518,
+        1078984704,
+        1079583890,
+        1080183077
+      ],
+      "missing": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "volts-uniform-seconds.cdf": {
+    "detector_name": null,
+    "detector_unit": "Volts",
+    "experiment_title": "prod_000000000000000000000018ph-01",
+    "npoints": 8,
+    "sample_injection_volume": null,
+    "times": {
+      "actual_delay_time": {
+        "bits": 1086324736,
+        "source_bits": 4618441417868443648
+      },
+      "actual_run_time_length": {
+        "bits": 1104674816,
+        "source_bits": 4628293042053316608
+      },
+      "actual_sampling_interval": {
+        "bits": 1077936128,
+        "source_bits": 4613937818241073152
+      },
+      "raw_data_retention": null,
+      "retention_unit": "time in seconds"
+    },
+    "values": {
+      "f32_bits": [
+        1137590272,
+        1051372203,
+        2147483648,
+        1,
+        14272477,
+        1678214776,
+        1137608704,
+        1137180672
+      ],
+      "missing": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  }
+}

@@ -10,7 +10,7 @@ use netcdf_builder::{AttrSpec, NetCdfBuilder, f32_bytes};
 use sequency_instruments::andi::document::{self, AndiDocument, VENDOR_FILES};
 use sequency_instruments::andi::{NcType, NetCdfVersion, parse_cdf};
 use sequency_instruments::document::{Document, Measurement, Source, Unit};
-use sequency_instruments::export::andi::Times;
+use sequency_instruments::export::andi::{StoredUnit, Times};
 
 /// Every entry that cites an AIA test file cites one a named vendor wrote, and none cites another lab's file.
 #[test]
@@ -82,9 +82,12 @@ fn reads_each_time_in_the_retention_unit() {
     };
     assert_eq!(
         c.times,
-        Times::Uniform {
-            start_minutes: 0.0,
-            interval_minutes: interval
+        Times {
+            unit: StoredUnit::Named(Unit::Minute),
+            delay: Some(0.0),
+            interval: Some(interval),
+            run_length: Some(6.0),
+            listed: None,
         }
     );
     assert_eq!(c.unit, Some(Unit::Volt));
