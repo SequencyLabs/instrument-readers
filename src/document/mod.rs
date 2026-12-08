@@ -92,9 +92,16 @@ pub enum FieldKind {
     /// checks it or places data by it: a flipped bit refuses, or resizes or misplaces what it counts or points to,
     /// which may be a text slot: the slots then differ. A string's terminator is structure because flipping it resizes
     /// its slot. Padding is
-    /// structure only when the reader requires it to be zero or a fixed value. Bytes the reader neither checks nor
-    /// holds are a [`Dropped`] region.
+    /// structure only when the reader requires it to be zero or a fixed value. Bytes the reader does not hold are a
+    /// [`Dropped`] region, whether or not it checks them.
     Structure,
+    /// At most the last two bytes of an arithmetic-coded segment of measured data, directly after the segment's
+    /// [`FieldKind::Measured`] field, such as an MQ coder's termination bytes in JPEG 2000 (T.800 Annex C). A flipped
+    /// bit changes the measured values, refuses, or leaves the document and its text slots equal, because the coder may
+    /// not use every bit of its final bytes. A flip that changes only the text slots fails. The harness counts the
+    /// equal flips as coder slack, and its injection check still searches these bytes, since the document does not
+    /// hold them. A format tags bytes this kind only when its README cites the coder's standard.
+    CoderTail,
 }
 
 /// A decoded field's bytes and what they are. Text slots and dropped regions are not fields.
@@ -105,6 +112,11 @@ pub struct Field {
 }
 
 /// Bytes the reader could not type and does not carry. No writer writes them.
+///
+/// A dropped byte is never read into the document. The reader may check it and refuse the file, but nothing it
+/// decodes may depend on it. The harness's dropped-flip check flips each bit of every dropped byte: the read must
+/// refuse, or give a document and text slots equal to the unflipped read's. A dropped byte that changes the document is
+/// a channel no writer is told about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dropped {
     pub region: Region,

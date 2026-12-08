@@ -152,7 +152,7 @@ impl<'a> Cursor<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DropKind {
     /// The bytes netCDF alignment reserves to pad a name, a value or a variable to a 4-byte boundary, at most 3 per
-    /// slot, whatever their values; or zero bytes that fill a fixed-width string after its terminator.
+    /// slot, whatever their values.
     Padding,
     /// Zero bytes between the header and the first variable, or between two variables, where a netCDF library aligns
     /// the next variable or reserves room for the header to grow. A non-zero byte there is something the header does

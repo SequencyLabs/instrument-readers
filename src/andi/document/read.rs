@@ -41,8 +41,8 @@ impl Placed {
 
 /// The text of the `width` bytes at `at` in `raw`, typed as `kind` under `role`. The text is a field of kind `held`
 /// when it is a number, a timestamp or a revision, a constant when it is from a table, and a text slot when it is the
-/// lab's. Its terminator is structure. The bytes after the terminator are dropped as padding when they are all zero,
-/// and are a text slot otherwise.
+/// lab's. Its terminator is structure. The bytes after the terminator are structure when they are all zero, and a
+/// text slot otherwise: the reader holds which, so a flipped zero byte turns the tail into a slot.
 fn chars(
     role: Name,
     kind: Kind,
@@ -59,12 +59,8 @@ fn chars(
         let tail = &raw[n + 1..];
         if tail.iter().any(|&b| b != 0) {
             after = Some(placed.lab(tail, at + n + 1));
-        } else if !tail.is_empty() {
-            placed.dropped.push(DroppedRun {
-                start: at + n + 1,
-                end: at + raw.len(),
-                kind: DropKind::Padding,
-            });
+        } else {
+            placed.field(at + n + 1, at + raw.len(), FieldKind::Structure);
         }
     }
     let end = at + text.len();

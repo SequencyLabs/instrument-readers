@@ -100,7 +100,8 @@ enum_file_free!(FieldKind {
     Measured,
     Number,
     Constant,
-    Structure
+    Structure,
+    CoderTail
 });
 enum_file_free!(Encoding {
     Ascii,

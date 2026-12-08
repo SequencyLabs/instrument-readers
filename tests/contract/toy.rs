@@ -8,7 +8,9 @@
 //! [`STRUCTURE_TERMINATOR`] and [`NUMBER_TERMINATOR`] end the 8-byte text slot at a NUL, with zero padding after it.
 //!
 //! Every variant passes the honesty check except the ones [`HONESTY_FAILS`] lists, each of which tags a byte whose flip
-//! does not do what [`FieldKind`] says for its kind.
+//! does not do what [`FieldKind`] says for its kind. Every variant passes the dropped-flip check except
+//! [`DROPPED_READ`] and [`DROPPED_SLOT`], which read a byte they drop. Coverage fails the coder tails that are too long
+//! or do not follow a measured field in their file.
 
 use sequency_instruments::document::Points;
 use sequency_instruments::document::{
@@ -22,13 +24,13 @@ use sequency_instruments::types::VendorFormat;
 use crate::harness::{self, Files, Format};
 
 /// Declares each variant as a `u8` const numbered by its place in the list, and [`VARIANTS`]: each variant's id,
-/// name and honesty check. A variant is declared here or nowhere, so none can be left out of [`VARIANTS`], and
-/// [`read_toy`] refuses to compile for an id past its end.
+/// name, honesty check and dropped-flip check. A variant is declared here or nowhere, so none can be left out of
+/// [`VARIANTS`], and [`read_toy`] refuses to compile for an id past its end.
 macro_rules! variants {
     ($($(#[doc = $doc:literal])* $bug:ident,)*) => {
         variants!(@number 0u8; $($(#[doc = $doc])* $bug,)*);
-        const VARIANTS: [(u8, &str, Honesty); [$(stringify!($bug)),*].len()] =
-            [$(($bug, stringify!($bug), honesty::<$bug> as Honesty)),*];
+        const VARIANTS: [(u8, &str, FlipCheck, FlipCheck); [$(stringify!($bug)),*].len()] =
+            [$(($bug, stringify!($bug), honesty::<$bug> as FlipCheck, dropped_flips::<$bug> as FlipCheck)),*];
     };
     (@number $n:expr; $(#[doc = $doc:literal])* $bug:ident, $($rest:tt)*) => {
         $(#[doc = $doc])*
@@ -38,8 +40,8 @@ macro_rules! variants {
     (@number $n:expr;) => {};
 }
 
-/// A variant's honesty check: how many bits it flipped, or why it failed.
-type Honesty = fn() -> Result<usize, String>;
+/// A variant's honesty or dropped-flip check: how many bits it flipped, or why it failed.
+type FlipCheck = fn() -> Result<usize, String>;
 
 variants! {
     GOOD,
@@ -89,6 +91,27 @@ variants! {
     /// Ends its text slot at a NUL, as [`STRUCTURE_TERMINATOR`] does, but tags the terminator a number, which the
     /// document does not hold: a flipped terminator only moves the slot.
     NUMBER_TERMINATOR,
+    /// Drops the trailer, yet folds its first byte into the first point: a hidden channel only the dropped-flip check
+    /// catches.
+    DROPPED_READ,
+    /// Drops the trailer and refuses a file whose trailer is not zero.
+    DROPPED_CHECKED,
+    /// Drops the trailer and ignores it, as [`GOOD`] does.
+    DROPPED_IGNORED,
+    /// Tags the trailer's first two bytes a coder tail and folds all but the lowest bit of the first into the last
+    /// point, so that bit and the second byte are slack. It drops the trailer's other two bytes.
+    CODER_TAIL,
+    /// Tags three bytes a coder tail, as [`CODER_TAIL`] tags two.
+    CODER_TAIL_LONG,
+    /// Tags the trailer's last two bytes a coder tail, after the dropped first two rather than a measured field.
+    CODER_TAIL_STRAY,
+    /// Drops the trailer, yet sizes its text slot by bit 0 of the trailer's first byte.
+    DROPPED_SLOT,
+    /// Tags the trailer's first two bytes a coder tail, folds the first into the last point as [`CODER_TAIL`] does, and
+    /// sizes its text slot by bit 0 of the second.
+    CODER_TAIL_SLOT,
+    /// Tags the last two bytes of `notes.txt` a coder tail, at the offset where the points end in the data file.
+    CODER_TAIL_OTHER_FILE,
 }
 
 struct ToyDoc<const BUG: u8> {
@@ -97,6 +120,10 @@ struct ToyDoc<const BUG: u8> {
     points: Vec<f32>,
     points_end: usize,
     trailer: Option<Region>,
+    /// The coder-tail variants' tail, inside the 4 trailing bytes.
+    coder_tail: Option<Region>,
+    /// [`CODER_TAIL_OTHER_FILE`]'s tail, the last two bytes of `notes.txt`.
+    notes_tail: Option<Region>,
     /// The terminated variants' NUL and the zero padding after it, up to byte 16.
     terminator: Option<Region>,
     /// Bytes of the file the leaking variants keep and write: four, so only a four-byte probe catches them.
@@ -138,18 +165,25 @@ fn read_toy<const BUG: u8>(files: &Files) -> Result<Decoded<ToyDoc<BUG>>, String
     let mut review = ReviewTexts::new();
     let (data, notes) = match files.as_slice() {
         [(_, data)] => (data, None),
-        [(_, data), (_, notes)] if !notes.is_empty() => (
-            data,
-            Some(review.slot(
-                Region {
-                    file: FileIndex(1),
-                    offset: 0,
-                    length: notes.len(),
-                },
-                notes,
-                Encoding::Utf8,
-            )),
-        ),
+        [(_, data), (_, notes)] if !notes.is_empty() => {
+            let length = if BUG == CODER_TAIL_OTHER_FILE {
+                notes.len() - 2
+            } else {
+                notes.len()
+            };
+            (
+                data,
+                Some(review.slot(
+                    Region {
+                        file: FileIndex(1),
+                        offset: 0,
+                        length,
+                    },
+                    &notes[..length],
+                    Encoding::Utf8,
+                )),
+            )
+        }
         _ => return Err("one or two files".to_owned()),
     };
     let magic: &[u8] = if BUG == UNHELD_CONSTANT {
@@ -179,10 +213,46 @@ fn read_toy<const BUG: u8>(files: &Files) -> Result<Decoded<ToyDoc<BUG>>, String
     if points.iter().any(|p| !p.is_finite()) {
         return Err("a point is not finite".to_owned());
     }
+    let coder_tail = (data.len() > points_end)
+        .then(|| match BUG {
+            CODER_TAIL => Some(Region::single(points_end, 2)),
+            CODER_TAIL_LONG => Some(Region::single(points_end, 3)),
+            CODER_TAIL_STRAY => Some(Region::single(points_end + 2, 2)),
+            CODER_TAIL_SLOT => Some(Region::single(points_end, 2)),
+            _ => None,
+        })
+        .flatten();
+    let notes_tail = notes
+        .filter(|_| BUG == CODER_TAIL_OTHER_FILE)
+        .map(|t| Region {
+            file: FileIndex(1),
+            offset: t.region().end(),
+            length: 2,
+        });
+    if let Some(tail) = coder_tail {
+        let last = points.last_mut().unwrap();
+        *last = f32::from_bits(last.to_bits() ^ u32::from(data[tail.offset] >> 1));
+    }
+    if data.len() > points_end {
+        if BUG == DROPPED_READ {
+            points[0] = f32::from_bits(points[0].to_bits() ^ u32::from(data[points_end]));
+        }
+        if BUG == DROPPED_CHECKED && data[points_end..].iter().any(|&b| b != 0) {
+            return Err("a toy trailer that is not zero".to_owned());
+        }
+    }
     if BUG == SHORT_READ {
         points.pop();
     }
     let mut text_len = if BUG == OVERLAP { 9 } else { 8 };
+    let slot_bit = match BUG {
+        DROPPED_SLOT => Some(points_end),
+        CODER_TAIL_SLOT => Some(points_end + 1),
+        _ => None,
+    };
+    if slot_bit.is_some_and(|at| data.len() > at && data[at] & 1 == 1) {
+        text_len = 7;
+    }
     let mut terminator = None;
     if matches!(BUG, STRUCTURE_TERMINATOR | NUMBER_TERMINATOR) {
         let nul = data[8..16].iter().position(|&b| b == 0).unwrap_or(8);
@@ -206,7 +276,13 @@ fn read_toy<const BUG: u8>(files: &Files) -> Result<Decoded<ToyDoc<BUG>>, String
         notes,
         points,
         points_end,
-        trailer: (data.len() > points_end).then(|| Region::single(points_end, 4)),
+        trailer: (data.len() > points_end).then(|| match coder_tail {
+            Some(t) if t.offset == points_end => Region::single(t.end(), points_end + 4 - t.end()),
+            Some(t) => Region::single(points_end, t.offset - points_end),
+            None => Region::single(points_end, 4),
+        }),
+        coder_tail,
+        notes_tail,
         leak: match BUG {
             LEAK => data[8..12].to_vec(),
             LEAK_SPAN => data[14..18].to_vec(),
@@ -269,6 +345,15 @@ impl<const BUG: u8> Document for ToyDoc<BUG> {
                 });
             }
         }
+        fields.extend(
+            self.coder_tail
+                .into_iter()
+                .chain(self.notes_tail)
+                .map(|region| Field {
+                    region,
+                    kind: FieldKind::CoderTail,
+                }),
+        );
         if BUG == UNHELD_STRUCTURE {
             fields.extend(self.trailer.map(|region| Field {
                 region,
@@ -387,7 +472,11 @@ impl<const BUG: u8> Format for Toy<BUG> {
         if matches!(BUG, STRUCTURE_TERMINATOR | NUMBER_TERMINATOR) {
             data.1[8..16].copy_from_slice(b"made\0\0\0\0");
         }
-        let notes = ("notes.txt".to_owned(), b"made-up notes".to_vec());
+        let mut notes = ("notes.txt".to_owned(), b"made-up notes".to_vec());
+        if BUG == CODER_TAIL_OTHER_FILE {
+            notes.1.resize(40, b' ');
+            notes.1.extend_from_slice(&[0, 0]);
+        }
         vec![vec![data.clone()], vec![data, notes]]
     }
 
@@ -619,32 +708,61 @@ fn injection_catches_a_writer_that_decodes_and_re_encodes_text() {
 fn honesty<const BUG: u8>() -> Result<usize, String> {
     let mut flipped = 0;
     for files in Toy::<BUG>::fixtures() {
-        flipped += harness::honesty::<Toy<BUG>>(&files)?;
+        flipped += harness::honesty::<Toy<BUG>>(&files)?.flipped;
     }
     Ok(flipped)
 }
 
-/// The variants the honesty check fails, in the order [`variants!`] declares them, with the kind and byte it names.
-const HONESTY_FAILS: [(u8, &str); 6] = [
-    (SIZED_BY_LENGTH, "byte 4 of file 0, tagged Structure"),
-    (TEXT_AS_MEASURED, "byte 8 of file 0, tagged Measured"),
-    (WITHHELD_PLUG, "byte 4 of file 0, tagged Structure"),
-    (UNHELD_CONSTANT, "byte 3 of file 0, tagged Constant"),
-    (UNHELD_STRUCTURE, "byte 40 of file 0, tagged Structure"),
-    (NUMBER_TERMINATOR, "byte 12 of file 0, tagged Number"),
+/// Runs the dropped-flip check on every fixture of one variant.
+fn dropped_flips<const BUG: u8>() -> Result<usize, String> {
+    let mut flipped = 0;
+    for files in Toy::<BUG>::fixtures() {
+        flipped += harness::dropped_flips::<Toy<BUG>>(&files)?.dropped_flipped;
+    }
+    Ok(flipped)
+}
+
+/// The variants the honesty check fails, in the order [`variants!`] declares them, with the byte, kind and outcome it
+/// names.
+const HONESTY_FAILS: [(u8, &str); 7] = [
+    (
+        SIZED_BY_LENGTH,
+        "byte 4 of file 0, tagged Structure, reads back to an equal document",
+    ),
+    (
+        TEXT_AS_MEASURED,
+        "byte 8 of file 0, tagged Measured, reads back to an equal document",
+    ),
+    (
+        WITHHELD_PLUG,
+        "byte 4 of file 0, tagged Structure, reads back to an equal document",
+    ),
+    (
+        UNHELD_CONSTANT,
+        "byte 3 of file 0, tagged Constant, reads back to an equal document",
+    ),
+    (
+        UNHELD_STRUCTURE,
+        "byte 40 of file 0, tagged Structure, reads back to an equal document",
+    ),
+    (
+        NUMBER_TERMINATOR,
+        "byte 12 of file 0, tagged Number, reads back to an equal document",
+    ),
+    (
+        CODER_TAIL_SLOT,
+        "bit 0 of byte 41 of file 0, tagged CoderTail, changes only the text slots",
+    ),
 ];
 
 #[test]
 fn the_honesty_check_fails_exactly_the_variants_that_tag_bytes_they_do_not_hold() {
     let mut failed = Vec::new();
-    for (bug, name, honesty) in VARIANTS {
+    for (bug, name, honesty, _) in VARIANTS {
         let result = honesty();
         if let Some((_, want)) = HONESTY_FAILS.iter().find(|(b, _)| *b == bug) {
             let e = result.expect_err(name);
-            assert!(
-                e.contains(&format!("{want}, reads back to an equal document")),
-                "{name}: {e}"
-            );
+            assert!(e.contains(want), "{name}: {e}");
             failed.push(bug);
         } else {
             let flipped = result.unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -671,6 +789,94 @@ fn only_the_honesty_check_catches_an_unheld_constant_structure_or_number_byte() 
     assert_eq!(first_failure::<UNHELD_CONSTANT>(), ["honesty", "honesty"]);
     assert_eq!(first_failure::<UNHELD_STRUCTURE>(), ["honesty", "honesty"]);
     assert_eq!(first_failure::<NUMBER_TERMINATOR>(), ["honesty", "honesty"]);
+}
+
+#[test]
+fn the_dropped_flip_check_fails_exactly_the_readers_that_read_a_byte_they_drop() {
+    let prefix = "toy: toy.dat: in dropped region \"trailer\", flipping bit 0 of byte 40 of file 0";
+    for (bug, name, _, dropped_flips) in VARIANTS {
+        let result = dropped_flips();
+        if bug == DROPPED_READ {
+            let e = result.expect_err(name);
+            assert_eq!(e, format!("{prefix}, changes the document"));
+        } else if bug == DROPPED_SLOT {
+            let e = result.expect_err(name);
+            assert_eq!(e, format!("{prefix}, changes the text slots"));
+        } else {
+            result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+    for (bug, name, _, dropped_flips) in VARIANTS {
+        if matches!(bug, DROPPED_CHECKED | DROPPED_IGNORED | GOOD) {
+            assert!(
+                dropped_flips().unwrap() > 0,
+                "{name} flipped no dropped bit"
+            );
+        }
+    }
+}
+
+/// A reader that folds a dropped byte into the document passes every check before this one: coverage sees the byte
+/// dropped, and honesty flips only fields.
+#[test]
+fn only_the_dropped_flip_check_catches_a_reader_that_reads_a_byte_it_drops() {
+    let failures: Vec<&str> = Toy::<DROPPED_READ>::fixtures()
+        .iter()
+        .map(|files| {
+            harness::check_fixture::<Toy<DROPPED_READ>>(files)
+                .unwrap_err()
+                .0
+        })
+        .collect();
+    assert_eq!(failures, ["dropped flips", "dropped flips"]);
+    harness::run_toy::<Toy<DROPPED_CHECKED>>();
+    harness::run_toy::<Toy<DROPPED_IGNORED>>();
+}
+
+/// [`CODER_TAIL`] has 9 slack bits per fixture: bit 0 of the first tail byte and all 8 bits of the second.
+#[test]
+fn the_coder_tail_check_passes_two_bytes_after_a_measured_field_and_counts_their_slack() {
+    let tally = harness::run_toy::<Toy<CODER_TAIL>>();
+    assert_eq!(tally.coder_slack, 2 * 9);
+    assert!(
+        tally
+            .searched_outside_text
+            .keys()
+            .any(|k| k.contains("CoderTail")),
+        "injection must still search coder tails: {tally:?}"
+    );
+    fn failures<const BUG: u8>() -> Vec<(&'static str, String)> {
+        Toy::<BUG>::fixtures()
+            .iter()
+            .map(|files| harness::check_fixture::<Toy<BUG>>(files).unwrap_err())
+            .collect()
+    }
+    for (check, e) in failures::<CODER_TAIL_LONG>() {
+        assert_eq!(check, "coverage");
+        assert!(e.contains("is longer than 2 bytes"), "{e}");
+    }
+    for (check, e) in failures::<CODER_TAIL_STRAY>() {
+        assert_eq!(check, "coverage");
+        assert!(
+            e.contains("does not directly follow a measured field"),
+            "{e}"
+        );
+    }
+}
+
+/// A coder tail in `notes.txt` at offset 40, where the points end in `toy.dat`, follows no measured field in its own
+/// file.
+#[test]
+fn coverage_fails_a_coder_tail_after_a_measured_field_in_another_file() {
+    let files = Toy::<CODER_TAIL_OTHER_FILE>::fixtures().remove(1);
+    let doc = read_toy::<CODER_TAIL_OTHER_FILE>(&files).unwrap().document;
+    let e = harness::coverage(&doc, &files).unwrap_err();
+    assert!(
+        e.contains(
+            "file: FileIndex(1), offset: 40, length: 2 } does not directly follow a measured field"
+        ),
+        "{e}"
+    );
 }
 
 #[test]

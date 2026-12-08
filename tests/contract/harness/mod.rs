@@ -19,7 +19,7 @@ use sequency_instruments::export::jcamp_spectrum::{Ordinate, Technique};
 use sequency_instruments::export::{self, OpenFile};
 use sequency_instruments::types::VendorFormat;
 
-pub use honesty::honesty;
+pub use honesty::{dropped_flips, honesty};
 pub use injection::injection;
 
 pub use registry::{Contract, contract};
@@ -143,6 +143,10 @@ pub struct Tally {
     pub searched_outside_text: BTreeMap<String, usize>,
     /// Bits the honesty check flipped, in fields of every kind.
     pub flipped: usize,
+    /// Bits the dropped-flip check flipped, in dropped regions.
+    pub dropped_flipped: usize,
+    /// Coder-tail flips the honesty check found left the document equal.
+    pub coder_slack: usize,
 }
 
 impl Tally {
@@ -155,12 +159,14 @@ impl Tally {
             *self.searched_outside_text.entry(k).or_default() += v;
         }
         self.flipped += other.flipped;
+        self.dropped_flipped += other.dropped_flipped;
+        self.coder_slack += other.coder_slack;
     }
 }
 
 /// Runs every check on every fixture of `F`, and fails on the first failure. It also fails when no probe was read in
 /// a measured value, or in a text slot when the fixtures have one, since a fix-up hook that breaks every read would
-/// otherwise pass injection. Returns what injection and honesty saw, summed over the fixtures.
+/// otherwise pass injection. Returns what injection and the flip checks saw, summed over the fixtures.
 ///
 /// It fails first unless the exhaustive match in [`contract`] places [`Format::VENDOR`] on the contract, so a
 /// format cannot run the harness while that match still says it is not on the contract yet.
@@ -216,14 +222,14 @@ fn run_checks<F: Format>() -> Tally {
 /// What every check saw on one fixture that passed them all.
 #[derive(Debug)]
 pub struct FixtureChecks {
-    /// What injection and honesty saw.
+    /// What injection and the flip checks saw.
     pub tally: Tally,
     /// Whether the document has a text slot, so [`run`] can require that some probe was read in one.
     pub has_text_slot: bool,
 }
 
-/// Runs every check on one fixture, in order: the read, the review store, coverage, read-back, fidelity, injection and
-/// honesty. Returns what they saw, or the name of the first check that failed and why.
+/// Runs every check on one fixture, in order: the read, the review store, coverage, read-back, fidelity, injection,
+/// honesty and dropped flips. Returns what they saw, or the name of the first check that failed and why.
 pub fn check_fixture<F: Format>(files: &Files) -> Result<FixtureChecks, (&'static str, String)> {
     let decoded = F::read(files).map_err(|e| ("read", e))?;
     review_store(&decoded, files).map_err(|e| ("review store", e))?;
@@ -232,7 +238,8 @@ pub fn check_fixture<F: Format>(files: &Files) -> Result<FixtureChecks, (&'stati
     read_back::<F>(&doc).map_err(|e| ("read-back", e))?;
     fidelity(&doc, files, &F::declared(files)).map_err(|e| ("fidelity", e))?;
     let mut tally = injection::<F>(files).map_err(|e| ("injection", e))?;
-    tally.flipped += honesty::<F>(files).map_err(|e| ("honesty", e))?;
+    tally.add(honesty::<F>(files).map_err(|e| ("honesty", e))?);
+    tally.add(dropped_flips::<F>(files).map_err(|e| ("dropped flips", e))?);
     Ok(FixtureChecks {
         tally,
         has_text_slot: !doc.text_slots().is_empty(),
@@ -282,7 +289,8 @@ fn decode(raw: &[u8], encoding: Encoding) -> String {
 }
 
 /// Every byte of every file maps to exactly one field, text slot or dropped region, and a dropped region whose bytes
-/// are not all zero is named in `ALLOWED_DROPPED`.
+/// are not all zero is named in `ALLOWED_DROPPED`. A [`FieldKind::CoderTail`] is at most 2 bytes, and the region before
+/// it in its file is a [`FieldKind::Measured`] field, so a reader cannot excuse other bytes as coder slack.
 pub fn coverage<D: Document>(doc: &D, files: &Files) -> Result<(), String> {
     let mut allowed = BTreeMap::new();
     for a in D::ALLOWED_DROPPED {
@@ -293,12 +301,16 @@ pub fn coverage<D: Document>(doc: &D, files: &Files) -> Result<(), String> {
             ));
         }
     }
-    let mut regions: Vec<(Region, &str)> = Vec::new();
-    regions.extend(doc.fields().into_iter().map(|f| (f.region, "a field")));
+    let mut regions: Vec<(Region, &str, Option<FieldKind>)> = Vec::new();
+    regions.extend(
+        doc.fields()
+            .into_iter()
+            .map(|f| (f.region, "a field", Some(f.kind))),
+    );
     regions.extend(
         doc.text_slots()
             .into_iter()
-            .map(|t| (t.region(), "a text slot")),
+            .map(|t| (t.region(), "a text slot", None)),
     );
     for d in doc.dropped() {
         let bytes = slice(files, d.region)?;
@@ -308,16 +320,17 @@ pub fn coverage<D: Document>(doc: &D, files: &Files) -> Result<(), String> {
                 d.name, d.region
             ));
         }
-        regions.push((d.region, "a dropped region"));
+        regions.push((d.region, "a dropped region", None));
     }
-    if let Some((r, what)) = regions.iter().find(|(r, _)| r.length == 0) {
+    if let Some((r, what, _)) = regions.iter().find(|(r, _, _)| r.length == 0) {
         return Err(format!("{what} at {r:?} is empty"));
     }
-    regions.sort_by_key(|(r, _)| *r);
+    regions.sort_by_key(|(r, _, _)| *r);
     for (i, (_, file)) in files.iter().enumerate() {
         let file_index = FileIndex(u32::try_from(i).map_err(|e| e.to_string())?);
         let mut at = 0;
-        for (r, what) in regions.iter().filter(|(r, _)| r.file == file_index) {
+        let mut previous = None;
+        for &(r, what, kind) in regions.iter().filter(|(r, _, _)| r.file == file_index) {
             if r.offset < at {
                 return Err(format!(
                     "{what} at {r:?} overlaps bytes already mapped, up to {at}"
@@ -326,7 +339,18 @@ pub fn coverage<D: Document>(doc: &D, files: &Files) -> Result<(), String> {
             if r.offset > at {
                 return Err(format!("file {i} bytes {at}..{} map to nothing", r.offset));
             }
+            if kind == Some(FieldKind::CoderTail) {
+                if r.length > 2 {
+                    return Err(format!("coder tail {r:?} is longer than 2 bytes"));
+                }
+                if previous != Some(FieldKind::Measured) {
+                    return Err(format!(
+                        "coder tail {r:?} does not directly follow a measured field"
+                    ));
+                }
+            }
             at = r.end();
+            previous = kind;
         }
         if at != file.len() {
             return Err(format!(
@@ -335,9 +359,9 @@ pub fn coverage<D: Document>(doc: &D, files: &Files) -> Result<(), String> {
             ));
         }
     }
-    if let Some((r, what)) = regions
+    if let Some((r, what, _)) = regions
         .iter()
-        .find(|(r, _)| r.file.0 as usize >= files.len())
+        .find(|(r, _, _)| r.file.0 as usize >= files.len())
     {
         return Err(format!(
             "{what} at {r:?} names a file the reader was not given"
