@@ -486,40 +486,28 @@ fn detect_handles_non_ascii_zip_member_names_without_panicking() {
 
 #[test]
 fn utf16le_masking_in_shared_cleaner_never_produces_u5858() {
-    use sequency_instruments::written::{Cleaner, Words, measure};
-    use std::collections::HashMap;
+    use sequency_instruments::written::{self, measure};
 
     let encode_utf16le =
         |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
-    let xml = r#"<?xml version="1.0" encoding="utf-16"?><Root><SampleName>张伟的样品</SampleName></Root>"#;
+    let xml = "<?xml version=\"1.0\" encoding=\"utf-16\"?><Root><RunOperator>\u{5f20}\u{4f1f}</RunOperator></Root>";
     let mut xml_bytes = b"\xff\xfe".to_vec();
     xml_bytes.extend_from_slice(&encode_utf16le(xml));
     let zip = build_zip(&[("method.xml", &xml_bytes, false)]);
-    let cleaner = Cleaner(HashMap::from([
-        ("utf-8", Words::new(Vec::new())),
-        ("latin-1", Words::new(Vec::new())),
-        ("utf-16-le", Words::new(Vec::new())),
-        ("utf-16-be", Words::new(Vec::new())),
-        ("gbk", Words::new(Vec::new())),
-    ]));
-    let result = cleaner
-        .files(&[("run.rslt/S1.amx", zip.as_slice())])
+    let result = written::clean(&[("run.rslt/S1.amx", zip.as_slice())])
         .expect("OpenLab UTF-16LE XML should clean");
     let cleaned = result[0]
         .changed
         .as_deref()
-        .expect("UTF-16LE sample name should be masked");
-    let expected = encode_utf16le("<SampleName>XXXXX</SampleName>");
+        .expect("UTF-16LE operator should be masked");
+    let expected = encode_utf16le("<RunOperator>XX</RunOperator>");
     assert!(cleaned.windows(expected.len()).any(|w| w == expected));
-    let han_5858 = encode_utf16le("塘");
+    let han_5858 = encode_utf16le("\u{5858}");
     assert!(!cleaned.windows(han_5858.len()).any(|w| w == han_5858));
     let diffs = measure::changed(&[measure::Shipped {
         path: "run.rslt/S1.amx",
-        lab_path: "run.rslt/S1.amx",
         lab: zip.as_slice(),
-        input: zip.as_slice(),
         copy: Some(cleaned),
-        translated: Vec::new(),
     }])
     .expect("measure::changed should succeed on UTF-16LE masked output");
     assert!(diffs.is_empty(), "unexpected measure diffs: {diffs:?}");

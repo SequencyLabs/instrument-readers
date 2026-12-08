@@ -25,7 +25,7 @@ mod schema;
 mod types;
 
 pub use document::{ThermoRawDocument, read_raw_document};
-pub use mask::{MaskedField, classify_strings, select_fields_to_mask};
+pub use mask::{MaskedField, select_fields_to_mask};
 pub use parser::{parse_document, parse_raw_document, parse_sld_document};
 pub use types::{
     ByteSpan, Domain, FILE_HEADER_LEN, FILE_TYPE_METHOD, FILE_TYPE_RAW, FILE_TYPE_SLD, FieldKind,

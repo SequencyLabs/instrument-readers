@@ -2,7 +2,6 @@
 
 use crate::document::contains_han;
 use crate::error::{InstrumentError, Result};
-use crate::written::{Encoding, Kept, Kind};
 
 /// Encoding of a string or raw payload span inside a MassHunter file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,9 +94,6 @@ pub struct ParsedFile {
     pub len: usize,
     pub spans: Vec<ByteSpan>,
     pub mask_spans: Vec<MaskSpan>,
-    /// Kept localized text fields as `(start, end, xml_escape_depth)` byte offsets in the file,
-    /// where `xml_escape_depth` is 1 for outer XML and 2 for embedded escaped XML.
-    pub text_spans: Vec<(usize, usize, u8)>,
 }
 
 impl ParsedFile {
@@ -137,66 +133,4 @@ impl ParsedFile {
         }
         Ok(())
     }
-}
-
-impl ParsedFile {
-    /// What each string span is, for the cleaner's check of the strings it keeps (`written::kept`): masked where
-    /// a mask span covers it, and a number where it is a numeric peak label the parser read by its grammar. A
-    /// vendor constant is a string the parser refuses the file for unless it is in a closed table: a vendor code
-    /// (`is_valid_qual_vendor_value`, or the XML schema's vendor values), an assembly name (`KNOWN_LIBRARIES`), a
-    /// class name (`KNOWN_CLASSES`, or `KNOWN_SYSTEM_TYPES` and `KNOWN_TYPES` where a member's type names it), a
-    /// member name (`KNOWN_CLASS_MEMBERS`, or a dictionary entry's numbered grammar), or a localized vendor label.
-    /// Any other string left unmasked is text.
-    #[must_use]
-    pub(crate) fn classify_strings(&self, xml: bool) -> Vec<Kept> {
-        self.spans
-            .iter()
-            .filter_map(|s| match s.kind {
-                FieldKind::String(_, role) if s.start < s.end => Some((s, role)),
-                _ => None,
-            })
-            .map(|(s, role)| {
-                let masked = self
-                    .mask_spans
-                    .iter()
-                    .any(|m| m.start <= s.start && s.end <= m.end);
-                let kind = match role {
-                    _ if masked => Kind::Masked,
-                    StringRole::NumericLabel => Kind::Number,
-                    StringRole::VendorCode
-                    | StringRole::AssemblyName
-                    | StringRole::ClassName
-                    | StringRole::LocalizedVendor
-                    | StringRole::MemberName => Kind::Constant,
-                    StringRole::LabTyped
-                    | StringRole::Path
-                    | StringRole::TrailingSlack
-                    | StringRole::Person => Kind::Text,
-                };
-                Kept {
-                    xml,
-                    ..Kept::new(format!("{role:?}"), s.start, s.end, Encoding::Utf8).of(kind)
-                }
-            })
-            .collect()
-    }
-}
-
-/// Whether `s` contains a Windows drive path (`C:\...`) or UNC path (`\\server\...`).
-#[must_use]
-pub fn contains_windows_path(s: &str) -> bool {
-    if s.contains("\\\\") {
-        return true;
-    }
-    let b = s.as_bytes();
-    for i in 0..b.len().saturating_sub(2) {
-        if b[i].is_ascii_alphabetic()
-            && b[i + 1] == b':'
-            && b[i + 2] == b'\\'
-            && (i == 0 || !b[i - 1].is_ascii_alphabetic())
-        {
-            return true;
-        }
-    }
-    false
 }

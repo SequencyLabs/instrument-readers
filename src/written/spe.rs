@@ -1,5 +1,5 @@
-//! By-field cleaning adapter for UV quantitation files (`.spe`, `.sp2`, `.sp3`, `.sp4`), backed
-//! by the byte-complete [`crate::uvspe`] parser.
+//! The person fields of UV quantitation files (`.spe`, `.sp2`, `.sp3`, `.sp4`), read through the
+//! [`crate::uvspe`] parser.
 use super::Error;
 use crate::uvspe;
 use std::ops::Range;
@@ -7,45 +7,26 @@ use std::ops::Range;
 pub const HEADER: usize = uvspe::HEADER_LEN;
 pub const RECORD: usize = uvspe::RECORD_LEN;
 
-/// Where each value a person types sits: personal operator fields (`operators`) and lab-typed
-/// sample names, descriptions, and stale buffer copies (`samples`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Spe {
-    pub operators: Vec<Range<usize>>,
-    pub samples: Vec<Range<usize>>,
-}
-
-/// Reads the full byte-complete layout of `data`, refusing any truncated file, overrun Pascal slot,
-/// non-zero unused slot, or malformed numeric/date field.
-pub fn read(data: &[u8]) -> Result<Spe, Error> {
+/// Where each operator, a person field, sits in `data`, read through the [`crate::uvspe`] parser,
+/// which refuses a truncated file, an overrun Pascal slot, a non-zero unused slot, or a malformed
+/// numeric or date field. Sample names and descriptions are not person fields, so the cleaner
+/// leaves them as the lab wrote them.
+pub fn operators(data: &[u8]) -> Result<Vec<Range<usize>>, Error> {
     let doc = uvspe::parse_document(data)?;
-    let fields = uvspe::select_fields_to_mask(data, &doc);
-    let mut operators = Vec::new();
-    let mut samples = Vec::new();
-    for f in fields {
-        if f.personal {
-            operators.push(f.start..f.end);
-        } else {
-            samples.push(f.start..f.end);
-        }
-    }
-    Ok(Spe { operators, samples })
+    Ok(uvspe::select_fields_to_mask(data, &doc)
+        .into_iter()
+        .filter(|f| f.personal)
+        .map(|f| f.start..f.end)
+        .collect())
 }
 
-/// What the file measures: every byte except the maskable fields (`read`), so a mask written
+/// What the file measures: every byte except its operators (`operators`), so a mask written
 /// anywhere else, or a slot it moved, changes it.
 pub fn measured(data: &[u8]) -> Result<Vec<u8>, Error> {
-    let spe = read(data)?;
-    let mut typed: Vec<_> = spe.operators.iter().chain(&spe.samples).cloned().collect();
-    typed.sort_by_key(|r| r.start);
-    let mut out = Vec::with_capacity(data.len());
-    let mut at = 0;
-    for r in typed {
-        out.extend(&data[at..r.start.max(at)]);
-        out.extend((r.start..r.end).map(|_| 0));
-        at = at.max(r.end);
+    let mut out = data.to_vec();
+    for r in operators(data)? {
+        out[r].fill(0);
     }
-    out.extend(&data[at..]);
     Ok(out)
 }
 
@@ -90,55 +71,33 @@ mod tests {
     }
 
     #[test]
-    fn a_file_gives_its_operators_and_sample_names_and_measures_the_rest() {
+    fn a_file_gives_its_operators_and_measures_the_rest() {
         let data = spe(b"wangwu", &[b"TBP-1", b"TBP-2"]);
-        let found = read(&data).unwrap();
-        let typed: Vec<_> = found.operators.iter().map(|r| &data[r.clone()]).collect();
+        let found = operators(&data).unwrap();
+        let typed: Vec<_> = found.iter().map(|r| &data[r.clone()]).collect();
         assert_eq!(typed, [&b"wangwu"[..]; 3]);
-        assert_eq!(
-            found
-                .samples
-                .iter()
-                .map(|r| &data[r.clone()])
-                .collect::<Vec<_>>(),
-            [b"TBP-1", b"TBP-2"]
-        );
         let mut masked = data.clone();
-        for r in found.operators.iter().chain(&found.samples) {
+        for r in &found {
             masked[r.clone()].fill(b'X');
         }
         assert_eq!(measured(&masked).unwrap(), measured(&data).unwrap());
+        let mut renamed = data.clone();
+        renamed[HEADER + SLOT + 1] = b'X';
+        assert_ne!(measured(&renamed).unwrap(), measured(&data).unwrap());
         let mut moved = data.clone();
         moved[HEADER + 42 + 1] = b'1';
         assert_ne!(measured(&moved).unwrap(), measured(&data).unwrap());
         let mut corrupt = data.clone();
         corrupt[HEADER + 42 + 1] = b'X';
-        assert!(read(&corrupt).is_err());
-    }
-
-    #[test]
-    fn a_missing_sample_name_reads_without_refusal_and_masks_stale_tail() {
-        let mut data = spe(b"wangwu", &[b""]);
-        let sample_slot = HEADER + SLOT;
-        data[sample_slot] = 1;
-        data[sample_slot + 1..sample_slot + 7].copy_from_slice(b" B-ACN");
-        let found = read(&data).unwrap();
-        assert_eq!(
-            found
-                .samples
-                .iter()
-                .map(|r| &data[r.clone()])
-                .collect::<Vec<_>>(),
-            [b"B-ACN"]
-        );
+        assert!(operators(&corrupt).is_err());
     }
 
     #[test]
     fn a_file_of_a_part_record_or_an_overrun_slot_is_refused() {
         let data = spe(b"wangwu", &[b"TBP-1"]);
-        assert!(read(&data[..data.len() - 1]).is_err());
+        assert!(operators(&data[..data.len() - 1]).is_err());
         let mut long = data.clone();
         long[HEADER + 63] = 30;
-        assert!(read(&long).is_err());
+        assert!(operators(&long).is_err());
     }
 }

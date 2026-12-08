@@ -212,17 +212,17 @@ fn parse_file_inner(path: &str, data: &[u8]) -> Result<ParsedBrukerFile> {
     )))
 }
 
-/// Selects every string field whose semantic role requires masking.
+/// Selects every person field (`StringRole::is_personal`).
 #[must_use]
 pub fn select_fields_to_mask(parsed: &ParsedBrukerFile) -> Vec<MaskedField> {
     parsed
         .strings
         .iter()
-        .filter(|s| s.role.is_masked() && s.start < s.end)
+        .filter(|s| s.role.is_personal() && s.start < s.end)
         .map(|s| MaskedField {
             start: s.start,
             end: s.end,
-            personal: s.role.is_personal(),
+            personal: true,
             role: s.role,
         })
         .collect()

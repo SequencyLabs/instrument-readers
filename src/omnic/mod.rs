@@ -1,4 +1,4 @@
-//! Pure-Rust reader and byte-complete masker for Thermo Nicolet OMNIC `.spa` infrared spectra.
+//! Pure-Rust reader for Thermo Nicolet OMNIC `.spa` infrared spectra.
 //!
 //! Reads the 16-byte block directory at offset 304 (key 2 = spectrum header, key 3 = float32
 //! points, key 27 = history text, keys 100–103 = interferograms, key 104 = peak labels,
@@ -7,11 +7,9 @@
 //! since 1899-12-31T00:00:00Z).
 
 pub mod document;
-pub mod mask;
 pub mod parser;
 pub mod types;
 
-pub use mask::{MaskedField, select_fields_to_mask};
 pub use parser::parse_document;
 pub use types::{
     ByteSpan, FieldKind, Number, NumberRole, NumberType, ParsedSpa, SpaBlock, StringEncoding,

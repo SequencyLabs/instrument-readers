@@ -639,7 +639,7 @@ fn parse_cal_params(b: &mut SpanBuilder, key: &str, base: usize, val: &str) -> R
 }
 
 /// Parses a UTF-8 Waters MassLynx `_extern.inf` file byte-for-byte against its closed key and
-/// section schema. The cleaner decodes raw GBK files to UTF-8 via `written::text::as_utf8` first.
+/// section schema. A lab's file is GBK, which a caller decodes first.
 fn parse_extern_file(data: &[u8]) -> Result<ParsedWatersFile> {
     if data.is_empty() {
         return Err(err(0, "empty _extern.inf"));
@@ -926,8 +926,7 @@ fn is_extern_calibration(val: &str) -> bool {
 }
 
 /// Parses a UTF-8 Waters MassLynx `_inlet.inf` (ACE Experimental Record) byte-for-byte against its
-/// closed vendor template schema. The cleaner decodes raw Windows-1252 files to UTF-8 via
-/// `written::text::as_utf8` first.
+/// closed vendor template schema. A lab's file is Windows-1252, which a caller decodes first.
 fn parse_inlet_file(data: &[u8]) -> Result<ParsedWatersFile> {
     if data.is_empty() {
         return Err(err(0, "empty _inlet.inf"));

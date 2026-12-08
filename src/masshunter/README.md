@@ -1,6 +1,6 @@
 # Agilent MassHunter binary format specification
 
-This document describes the byte layouts of Agilent MassHunter binary files covered by `masshunter/cd.rs`, `masshunter/stg.rs`, `masshunter.rs`, and `written/signal.rs`. It covers chromatogram directories (`*.cd`), chromatogram data files (`*.cg`), centroid peak files (`MSPeak.bin`), two-block scan indices (`MSScan.bin`), and OLE2 acquisition method files (`*.stg`).
+This document describes the byte layouts of Agilent MassHunter binary files covered by `masshunter/cd.rs`, `masshunter/stg.rs`, and `masshunter.rs`. It covers chromatogram directories (`*.cd`), chromatogram data files (`*.cg`), centroid peak files (`MSPeak.bin`), two-block scan indices (`MSScan.bin`), and OLE2 acquisition method files (`*.stg`).
 
 Each reader accounts for every byte from byte 0 to EOF. Unknown constants, unknown string slots, invalid encodings, non-zero stream slack, or trailing bytes cause the reader to refuse the file.
 
@@ -49,7 +49,7 @@ axis_flags_3    [u32; 2]      Constant [6, 2]
 
 ### Masking rules for chromatogram directories
 
-Chinese installations of MassHunter write localized vendor strings in `signal_id`, `description`, and `unit` (for example `" 压力"`, `" 流量"`, `"VWD: 板温度"`, and `"计数"`). The reader validates every string against the closed vendor set and masks any string containing Han characters in place with ASCII `X` bytes. Byte lengths, UTF-8 validity, channel offsets, and sample counts stay unchanged. Any string outside the closed vendor set is refused.
+Chinese installations of MassHunter write localized vendor strings in `signal_id`, `description`, and `unit`. The reader validates every string against the closed vendor set and refuses any string outside it. None of these strings is a person field, so the cleaner ships them as the lab wrote them.
 
 ## Chromatogram data files
 
@@ -64,7 +64,7 @@ Offset in block  Size             Type             Field
 16               8 * point_count  [f64; count]     Channel intensity values
 ```
 
-A channel with `point_count == 0` occupies 0 bytes. `written/signal.rs` validates the header and confirms that every channel declared by the sibling `*.cd` file tiles `*.cg` from byte 68 to EOF.
+A channel with `point_count == 0` occupies 0 bytes. Every channel declared by the sibling `*.cd` file tiles `*.cg` from byte 68 to EOF.
 
 ## Centroid peak files and two-block scan indices
 
@@ -87,7 +87,7 @@ Offset in span   Size            Type             Field
 8 * PointCount   4 * PointCount  [f32; count]     Peak intensities
 ```
 
-`written/signal.rs` validates the 68-byte header (`03 01`) and confirms that every non-empty centroid scan block in `MSScan.bin` satisfies `ByteCount == PointCount * 12` and tiles `MSPeak.bin` from byte 68 to EOF.
+The 68-byte header is `03 01`, and every non-empty centroid scan block in `MSScan.bin` satisfies `ByteCount == PointCount * 12` and tiles `MSPeak.bin` from byte 68 to EOF.
 
 ## Acquisition method files
 
@@ -155,7 +155,7 @@ All non-zero 2-byte pairs in unallocated (`FREESECT`) OLE2 sectors are masked in
 
 This document specifies the Agilent MassHunter XML metadata files and `QualResult.bin` files parsed by `xml_schema.rs` and `qual_result.rs`. Both readers assign every byte in a file to a typed `FieldKind` span, verify 100% non-overlapping byte coverage from offset zero to EOF, and fail closed on unknown structure, unknown namespaces, or unplaced text.
 
-Binary signal files in a MassHunter `.d` folder (`MSScan.bin`, `MSProfile.bin`, `MSPeriodicActuals.bin`, `MSPeak.bin`, `MSScan.xsd`, `*.stg`, `*.cg`, and `*.cd`) are validated separately by `written/signal.rs`.
+Binary signal files in a MassHunter `.d` folder (`MSScan.bin`, `MSProfile.bin`, `MSPeriodicActuals.bin`, `MSPeak.bin`, `MSScan.xsd`, `*.stg`, `*.cg`, and `*.cd`) hold no person field, so the cleaner ships them as the lab wrote them.
 
 ### Byte accounting and masking roles
 
@@ -163,17 +163,16 @@ Both readers emit a `ParsedFile` (`types.rs`) containing three span lists:
 
 - `spans`: a complete, gap-free, non-overlapping partition of `[0..len)` using `FieldKind::Fixed`, `FieldKind::Number`, `FieldKind::NumericArray`, or `FieldKind::String(StringEncoding, StringRole)`
 - `mask_spans`: exact byte ranges overwritten in place with ASCII `X` bytes (keeping NUL bytes and exact file length)
-- `text_spans`: exact byte ranges of kept localized XML text fields with their XML escape depth (`1` for outer XML, `2` for embedded escaped XML), returned through `written::texts`
 
-String roles decide masking without any fallback name scan: every MassHunter XML and `QualResult.bin` entry in `written/registry.rs` is marked `.byte_complete(...)` with a classifier that types each string it keeps.
+The cleaner masks only the `mask_spans` whose role is `Person` (`written::clean`, `crates/sequency-instruments/WRITERS.md`, "Vendor files"). The rest of a file ships as the lab wrote it.
 
-| Role | Masked | Meaning |
+| Role | In `mask_spans` | Meaning |
 | --- | --- | --- |
-| `Person` | Always (`personal = true`) | Operator or workstation login such as `OperatorName`, `ConfiguredBy`, or `XYProcessingHistory.m_userName` |
+| `Person` | Always (`personal = true`), and the cleaner masks it | Operator or workstation login such as `OperatorName`, `ConfiguredBy`, or `XYProcessingHistory.m_userName` |
 | `Path` | Always | Windows drive or UNC file or folder path |
 | `LabTyped` | Always | Sample name, method name, instrument name or ID, device display name, valve label, solvent label, rack code, signal or axis label, annotation, data-directory title, or an identifier: serial number, IP address, GUID in a numeric field, or checksum hash |
 | `TrailingSlack` | Always | Stale bytes left after the final MS-NRBF `MessageEnd` by a shorter overwrite |
-| `LocalizedVendor` | Translated in XML via `written::texts` | Vendor UI label that Agilent localizes on Chinese Windows workstations; both English and Chinese values must match the closed per-field vocabularies in `xml_vocab.rs` |
+| `LocalizedVendor` | Never | Vendor UI label that Agilent localizes on Chinese Windows workstations; both English and Chinese values must match the closed per-field vocabularies in `xml_vocab.rs` |
 | `VendorCode` | Never | Fixed vendor enum token, model number, or firmware revision matched against a closed allowlist or exact syntax |
 | `NumericLabel` | Never | Formatted numeric peak label such as `192.9861` or `* 12.400` |
 | `AssemblyName`, `ClassName`, `MemberName` | Never | .NET MS-NRBF library and type metadata checked against closed allowlists |
@@ -219,7 +218,7 @@ MassHunter `.d` folders store acquisition metadata, instrument configuration, LC
 
 MassHunter serializes inner XML documents as XML-escaped text inside `RCDevicesXml`, `SCICDevicesXml`, `ConfigurationXml`, and `ConfigXML`. The reader unescapes entities (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;`, decimal, and hexadecimal character references) while recording the exact raw byte span in the outer file for every unescaped byte.
 
-Inner `.NET StringWriter` headers that declare `encoding="utf-16"` inside a UTF-8 outer document (as in `QTOFConfig`) are skipped as `FieldKind::Fixed` before strict inner parsing. Every inner value, localized text field, and mask span maps directly back to outer raw byte offsets, so in-place `X` masking never alters file length or breaks outer XML escaping. Kept Chinese device labels carry escape depth `2` through `written::texts` so `sequency_engine.masking` double-escapes their English translations (`connector.translation`) without guessing from surrounding bytes.
+Inner `.NET StringWriter` headers that declare `encoding="utf-16"` inside a UTF-8 outer document (as in `QTOFConfig`) are skipped as `FieldKind::Fixed` before strict inner parsing. Every inner value, localized text field, and mask span maps directly back to outer raw byte offsets, so in-place `X` masking never alters file length or breaks outer XML escaping.
 
 The nine allowed embedded root schemas are:
 

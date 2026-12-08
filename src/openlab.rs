@@ -1,7 +1,6 @@
 //! Agilent OpenLab CDS reader: `.acaml` XML metadata and zipped `.dx`/`.rx` container inspection.
 
 mod fields;
-pub mod report;
 pub use fields::*;
 
 use std::collections::{BTreeMap, BTreeSet};

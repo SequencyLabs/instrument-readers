@@ -1711,7 +1711,7 @@ pub(super) const VENDOR_EXACT_VALUES: &[(&str, &str, &[&str])] = &[
 ];
 
 /// Exact closed English vendor UI strings for `ValueRule::Localized` XML fields.
-/// Chinese text in these fields routes through `written::texts`; any other ASCII fails closed.
+/// Chinese text in these fields is checked against `LOCALIZED_ZH_VALUES`; any other ASCII fails closed.
 pub(super) const LOCALIZED_ASCII_VALUES: &[(&str, &str, &[&str])] = &[
     (
         "DSRdlReport",
@@ -3249,7 +3249,7 @@ pub(super) const METHOD_PARAM_ENUMS: &[(&str, &[&str])] = &[
 ];
 
 /// Closed zh-CN vendor strings for Agilent-localized XML fields (sorted for `binary_search`).
-/// Chinese values in this set route through `written::texts`; any other Chinese text fails closed.
+/// Chinese values in this set are kept; any other Chinese text fails closed.
 pub(super) const LOCALIZED_ZH_VALUES: &[(&str, &str, &[&str])] = &[
     (
         "DSRdlReport",

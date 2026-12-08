@@ -1,10 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::HashMap;
-
-use sequency_instruments::written::{
-    self, BINARY, Cleaner, Error as WrittenError, TEXT, Words, measure,
-};
+use sequency_instruments::written::{self, BINARY, TEXT, measure};
 
 const HISTORY_HEADER_LEN: usize = 2052;
 const HISTORY_RECORD_LEN: usize = 123;
@@ -201,26 +197,8 @@ fn build_history(record_count: u16, slack_payload: &[u8], with_populated_record:
     buf
 }
 
-fn cleaner_with_words(words: &[&str]) -> Cleaner {
-    let utf8_pats: Vec<_> = words
-        .iter()
-        .map(|w| (w.as_bytes().to_vec(), w.is_ascii()))
-        .collect();
-    let utf16_pats: Vec<_> = words
-        .iter()
-        .map(|w| {
-            let bytes: Vec<u8> = w.encode_utf16().flat_map(u16::to_le_bytes).collect();
-            (bytes, w.is_ascii())
-        })
-        .collect();
-    let mut map = HashMap::new();
-    map.insert("utf-8", Words::new(utf8_pats));
-    map.insert("utf-16-le", Words::new(utf16_pats));
-    Cleaner(map)
-}
-
-fn clean_and_verify(cleaner: &Cleaner, bundle: &[(&str, &[u8])]) -> Vec<Vec<u8>> {
-    let cleaned = cleaner.files(bundle).unwrap();
+fn clean_and_verify(bundle: &[(&str, &[u8])]) -> Vec<Vec<u8>> {
+    let cleaned = written::clean(bundle).unwrap();
     let shipped: Vec<_> = bundle
         .iter()
         .enumerate()
@@ -230,12 +208,9 @@ fn clean_and_verify(cleaner: &Cleaner, bundle: &[(&str, &[u8])]) -> Vec<Vec<u8>>
                 .find(|c| c.index == idx)
                 .and_then(|c| c.changed.as_deref());
             measure::Shipped {
-                lab_path: p,
                 lab: orig,
                 path: p,
-                input: orig,
                 copy,
-                translated: Vec::new(),
             }
         })
         .collect();
@@ -273,8 +248,7 @@ fn header_txt_cleans_by_role_preserves_measurements_and_round_trips() {
     let values = written::read("waters", "run.raw/_HEADER.TXT", &raw).unwrap();
     assert_eq!(values.iter().filter(|v| v.personal).count(), 2);
 
-    let cleaner = cleaner_with_words(&["analyst_alice", "chemist-a", "alice"]);
-    let out = clean_and_verify(&cleaner, &[("run.raw/_HEADER.TXT", &raw)]);
+    let out = clean_and_verify(&[("run.raw/_HEADER.TXT", &raw)]);
     let text = std::str::from_utf8(&out[0]).unwrap();
     assert_eq!(out[0].len(), raw.len());
     assert!(text.contains("$$ Version: 01.00\r\n"));
@@ -282,27 +256,26 @@ fn header_txt_cleans_by_role_preserves_measurements_and_round_trips() {
     assert!(text.contains("$$ Acquired Date: 16-Apr-2025\r\n"));
     assert!(text.contains("$$ Acquired Time: 11:10:56\r\n"));
     assert!(text.contains("$$ Cal StdDev Function 2: -1.#IND00000000000e0\r\n"));
-    for secret in [
+    for person in ["analyst_alice", "chemist-a"] {
+        assert!(!text.contains(person), "leaked {person:?} in masked header");
+    }
+    for kept in [
         "20250416-SYN-01",
-        "analyst_alice",
         "JOB-001",
-        "TASK-2",
         "Synthetic Lab",
-        "合成样品",
-        "chemist-a",
         "SID-9",
-        "Plate-1",
-        "extra-note",
         "alice.PRO",
         "cal.cal",
     ] {
-        assert!(!text.contains(secret), "leaked {secret:?} in masked header");
+        assert!(
+            text.contains(kept),
+            "{kept:?} is no person field and ships as written"
+        );
     }
 }
 
 #[test]
 fn header_txt_refuses_unknown_keys_versions_instruments_and_malformed_lines() {
-    let cleaner = cleaner_with_words(&[]);
     let cases: &[(&str, &[u8])] = &[
         ("empty", b""),
         ("whitespace only", b"   \r\n\t\r\n"),
@@ -337,31 +310,30 @@ fn header_txt_refuses_unknown_keys_versions_instruments_and_malformed_lines() {
             "expected read refusal for {label}"
         );
         assert!(
-            cleaner.files(&[("run.raw/_HEADER.TXT", bytes)]).is_err(),
+            written::clean(&[("run.raw/_HEADER.TXT", bytes)]).is_err(),
             "expected cleaner refusal for {label}"
         );
     }
 }
 
 #[test]
-fn extern_inf_cleans_gbk_via_cleaner_and_refuses_unknown_keys_or_raw_non_utf8() {
+fn extern_inf_has_no_person_field_so_ships_in_gbk_as_written_even_malformed() {
     let raw = build_extern_gbk("D:\\data\\chemist.PRO\\ACQUDB");
-    assert!(written::read("waters", "run.raw/_extern.inf", &raw).is_err());
+    assert!(
+        written::read("waters", "run.raw/_extern.inf", &raw)
+            .unwrap()
+            .is_empty()
+    );
 
     let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-    let cleaner = cleaner_with_words(&["chemist", "Polarity", "Dynamic"]);
-    let out = clean_and_verify(
-        &cleaner,
-        &[
-            ("run.raw/_HEADER.TXT", &hdr[..]),
-            ("run.raw/_extern.inf", &raw[..]),
-        ],
+    let out = clean_and_verify(&[
+        ("run.raw/_HEADER.TXT", &hdr[..]),
+        ("run.raw/_extern.inf", &raw[..]),
+    ]);
+    assert_eq!(
+        out[1], raw,
+        "an _extern.inf with no person field ships in GBK as it is"
     );
-    let ext_text = std::str::from_utf8(&out[1]).unwrap();
-    assert!(ext_text.contains("Source Temperature (°C)\t120\t120"));
-    assert!(ext_text.contains("Polarity\tES+\r\n"));
-    assert!(ext_text.contains("Cone Gas Flow (L/Hr)\tOFF\r\n"));
-    assert!(!ext_text.contains("chemist"));
 
     for bad in [
         b"Unknown Key\t123\r\n".as_slice(),
@@ -369,38 +341,34 @@ fn extern_inf_cleans_gbk_via_cleaner_and_refuses_unknown_keys_or_raw_non_utf8() 
         b"Capillary (kV)\tabc\r\n".as_slice(),
         b"Source Temperature (\xa1\xe3C)\t120\xff\r\n".as_slice(),
     ] {
-        assert!(
-            cleaner
-                .files(&[
-                    ("run.raw/_HEADER.TXT", &hdr[..]),
-                    ("run.raw/_extern.inf", bad),
-                ])
-                .is_err()
-        );
+        let cleaned = written::clean(&[
+            ("run.raw/_HEADER.TXT", &hdr[..]),
+            ("run.raw/_extern.inf", bad),
+        ])
+        .unwrap();
+        assert!(cleaned.iter().all(|c| c.changed.is_none()));
     }
 }
 
 #[test]
-fn inlet_inf_cleans_cp1252_via_cleaner_and_refuses_unknown_lines_or_raw_non_utf8() {
+fn inlet_inf_has_no_person_field_so_ships_in_cp1252_as_written_even_malformed() {
     let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-    let cleaner = cleaner_with_words(&["chemist", "Solvent", "Normal", "Waters"]);
     for (degasser, postrun) in [("Normal", true), ("Off", false)] {
         let raw = build_inlet_cp1252("d:\\data\\chemist.pro\\acqudb\\lc50-98", degasser, postrun);
-        assert!(written::read("waters", "run.raw/_inlet.inf", &raw).is_err());
-
-        let out = clean_and_verify(
-            &cleaner,
-            &[
-                ("run.raw/_HEADER.TXT", &hdr[..]),
-                ("run.raw/_inlet.inf", &raw[..]),
-            ],
+        assert!(
+            written::read("waters", "run.raw/_inlet.inf", &raw)
+                .unwrap()
+                .is_empty()
         );
-        let inlet_text = std::str::from_utf8(&out[1]).unwrap();
-        assert!(inlet_text.contains("Column Temperature (°C)"));
-        assert!(inlet_text.contains("Pre-column Volume (µl)"));
-        assert!(inlet_text.contains("Waters 2487 UV"));
-        assert!(!inlet_text.contains("chemist"));
-        assert!(!inlet_text.contains("lc50-98"));
+
+        let out = clean_and_verify(&[
+            ("run.raw/_HEADER.TXT", &hdr[..]),
+            ("run.raw/_inlet.inf", &raw[..]),
+        ]);
+        assert_eq!(
+            out[1], raw,
+            "an _inlet.inf with no person field ships in Windows-1252 as it is"
+        );
     }
 
     for bad in [
@@ -408,23 +376,20 @@ fn inlet_inf_cleans_cp1252_via_cleaner_and_refuses_unknown_lines_or_raw_non_utf8
         b"Flow (\x81l/min)\t0.4\r\n".as_slice(),
         b"Flow (ml/min)\tfast\r\n".as_slice(),
     ] {
-        assert!(
-            cleaner
-                .files(&[
-                    ("run.raw/_HEADER.TXT", &hdr[..]),
-                    ("run.raw/_inlet.inf", bad),
-                ])
-                .is_err()
-        );
+        let cleaned = written::clean(&[
+            ("run.raw/_HEADER.TXT", &hdr[..]),
+            ("run.raw/_inlet.inf", bad),
+        ])
+        .unwrap();
+        assert!(cleaned.iter().all(|c| c.changed.is_none()));
     }
 }
 
 #[test]
-fn history_inf_is_binary_masks_heap_slack_and_keeps_bounded_records() {
+fn history_inf_is_binary_and_ships_as_written() {
     let format = written::format_named("waters").unwrap();
     assert_eq!(format.content("a.raw/_history.inf"), Some(BINARY));
     assert_eq!(format.content("a.raw/_header.txt"), Some(TEXT));
-    assert!(format.classify("run.raw/_history.inf").is_some());
 
     let raw = build_history(
         2,
@@ -432,34 +397,17 @@ fn history_inf_is_binary_masks_heap_slack_and_keeps_bounded_records() {
         true,
     );
     let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-    let cleaner = cleaner_with_words(&["chemist"]);
-    let out = clean_and_verify(
-        &cleaner,
-        &[
-            ("run.raw/_HEADER.TXT", &hdr[..]),
-            ("run.raw/_HISTORY.INF", &raw[..]),
-        ],
-    );
-    let hist_clean = &out[1];
-    assert_eq!(hist_clean.len(), raw.len());
-    assert_eq!(
-        &hist_clean[..HISTORY_SLACK_START],
-        &raw[..HISTORY_SLACK_START]
-    );
-    assert_eq!(&hist_clean[HISTORY_SLACK_END..], &raw[HISTORY_SLACK_END..]);
-    assert!(
-        hist_clean[HISTORY_SLACK_START..HISTORY_SLACK_END]
-            .iter()
-            .all(|&b| b == 0 || b == b'X')
-    );
-    assert!(!hist_clean.windows(7).any(|w| w == b"chemist"));
+    let out = clean_and_verify(&[
+        ("run.raw/_HEADER.TXT", &hdr[..]),
+        ("run.raw/_HISTORY.INF", &raw[..]),
+    ]);
+    assert_eq!(out[1], raw);
 }
 
 #[test]
-fn history_inf_refuses_corrupt_headers_trailing_bytes_and_out_of_range_record_fields() {
+fn history_inf_has_no_person_field_so_ships_as_written_even_corrupt() {
     let valid = build_history(1, b"\\SAMPLE.RAW\\_FUNC003.DAT", true);
     let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-    let cleaner = cleaner_with_words(&[]);
 
     let mut bad_cap = valid.clone();
     bad_cap[0..2].copy_from_slice(&256u16.to_le_bytes());
@@ -530,49 +478,14 @@ fn history_inf_refuses_corrupt_headers_trailing_bytes_and_out_of_range_record_fi
         ("Wang at 117..121", bad_f32_wang),
         ("out-of-range f32", bad_f32_range),
     ] {
+        let cleaned = written::clean(&[
+            ("run.raw/_HEADER.TXT", &hdr[..]),
+            ("run.raw/_HISTORY.INF", &case),
+        ])
+        .unwrap();
         assert!(
-            written::read("waters", "run.raw/_HISTORY.INF", &case).is_err(),
-            "expected read refusal for {label}"
-        );
-        assert!(
-            matches!(
-                cleaner.files(&[
-                    ("run.raw/_HEADER.TXT", &hdr[..]),
-                    ("run.raw/_HISTORY.INF", &case),
-                ]),
-                Err(WrittenError::Refused(written::UNREADABLE))
-            ),
-            "expected cleaner UNREADABLE refusal for {label}"
+            cleaned.iter().all(|c| c.changed.is_none()),
+            "{label} ships as written"
         );
     }
-}
-
-#[test]
-fn waters_skips_roster_name_scan_because_format_is_byte_complete() {
-    let waters = written::format_named("waters").unwrap();
-    for name in ["_header.txt", "_extern.inf", "_inlet.inf", "_history.inf"] {
-        assert!(
-            waters.classify(&format!("run.raw/{name}")).is_some(),
-            "{name}"
-        );
-    }
-    assert!(waters.classify("run.raw/_chroms.inf").is_none());
-
-    let hdr = b"$$ Version: 01.00\r\n   \r\n$$ Instrument: ACQUITY QDa\r\n";
-    let cleaner = cleaner_with_words(&["ACQUITY", "QDa"]);
-    let cleaned = cleaner.files(&[("run.raw/_HEADER.TXT", hdr)]).unwrap();
-    assert_eq!(cleaned.len(), 1);
-    assert!(cleaned[0].changed.is_none());
-
-    let hdr = b"$$ Version: 01.00\r\n$$ Instrument: SQ Detector 2\r\n";
-    let cleaner = cleaner_with_words(&["Detector"]);
-    let cleaned = cleaner.files(&[("run.raw/_HEADER.TXT", hdr)]).unwrap();
-    assert_eq!(cleaned.len(), 1);
-    assert!(cleaned[0].changed.is_none());
-
-    let bad = b"$$ Version: 01.00\r\n$$ Surprise Field: hello\r\n";
-    assert!(matches!(
-        cleaner.files(&[("run.raw/_HEADER.TXT", bad)]),
-        Err(WrittenError::Refused(written::UNREADABLE))
-    ));
 }

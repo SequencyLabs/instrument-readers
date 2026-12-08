@@ -1,18 +1,15 @@
-//! Pure-Rust reader and byte-complete masker for plain-text UV-Vis exports
+//! Pure-Rust reader for plain-text UV-Vis exports
 //! (`.all`, `.sca`, `.xls`, and `.txt`).
 //!
 //! Each export format is parsed line by line and column by column from byte `0` to `EOF`,
 //! assigning every byte to a typed [`ByteSpan`]. Unknown headers, mismatched column counts,
 //! non-numeric measurement cells, invalid UTF-8 bytes, or trailing garbage fail closed with
-//! the exact byte offset. Raw GBK `.sca` and `.xls` exports are decoded to UTF-8 by
-//! `written::Cleaner` before calling [`parse_document`].
-
-use std::collections::HashSet;
+//! the exact byte offset. Raw GBK `.sca` and `.xls` exports must be decoded to UTF-8 before
+//! calling [`parse_document`].
 
 use crate::binary::decode_text_auto;
 use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentReading, Technique, Trace, VendorFormat};
-use crate::written::{Encoding, Kept, Kind};
 
 /// Parsed tabular UV-Vis export with ascending wavelengths and one absorbance column per scan.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +38,7 @@ pub enum UvTextKind {
 pub enum StringEncoding {
     /// Pure 7-bit ASCII text.
     Ascii,
-    /// UTF-8 text (for example after `written::as_utf8` decodes a GBK `.sca` or `.xls`).
+    /// UTF-8 text (for example a GBK `.sca` or `.xls` once decoded).
     Utf8,
 }
 
@@ -106,14 +103,6 @@ impl ParsedUvText {
             None => Ok(()),
         }
     }
-}
-
-/// One byte span selected for in-place masking in a UV text export.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MaskedField {
-    pub start: usize,
-    pub end: usize,
-    pub personal: bool,
 }
 
 fn err(offset: usize, msg: impl std::fmt::Display) -> InstrumentError {
@@ -742,59 +731,6 @@ fn parse_txt(
     Ok(point_count)
 }
 
-/// Selects every byte span to mask in a parsed UV text export: lab-typed sample names
-/// (`.xls` column 1 and `.txt` line 1). Kept vendor column headers (`.sca` and `.xls` row 0)
-/// are returned by [`kept_text_fields`] for English translation through `written::texts`.
-#[must_use]
-pub fn select_fields_to_mask(data: &[u8], doc: &ParsedUvText) -> Vec<MaskedField> {
-    let mut out = Vec::new();
-    let mut seen: HashSet<(usize, usize)> = HashSet::new();
-    let mut push = |start: usize, end: usize, personal: bool| {
-        if start < end && end <= data.len() && seen.insert((start, end)) {
-            out.push(MaskedField {
-                start,
-                end,
-                personal,
-            });
-        }
-    };
-
-    for sf in &doc.strings {
-        if sf.role == StringRole::SampleName {
-            let slice = &data[sf.start..sf.end];
-            if !slice.iter().all(|&b| b == b' ') {
-                push(sf.start, sf.end, false);
-            }
-        }
-    }
-
-    out.sort_unstable_by_key(|f| (f.start, f.end));
-    out
-}
-
-/// Returns trimmed `(start, end)` byte spans of kept vendor column header cells in UTF-8 `.sca`
-/// and `.xls` exports, for translation through `written::texts`.
-pub fn kept_text_fields(kind: UvTextKind, data: &[u8]) -> Result<Vec<(usize, usize)>> {
-    let doc = parse_document(kind, data)?;
-    let mut out = Vec::new();
-    for sf in &doc.strings {
-        if sf.role != StringRole::ColumnHeader {
-            continue;
-        }
-        let cell = &data[sf.start..sf.end];
-        let lead = cell.iter().take_while(|b| b" \r".contains(b)).count();
-        let trail = cell[lead..]
-            .iter()
-            .rev()
-            .take_while(|b| b" \r".contains(b))
-            .count();
-        if lead + trail < cell.len() {
-            out.push((sf.start + lead, sf.end - trail));
-        }
-    }
-    Ok(out)
-}
-
 /// Parses a plain-text UV-Vis export into a [`UvTextTable`].
 pub fn parse_uvtext(data: &[u8]) -> Result<UvTextTable> {
     let text = decode_text_auto(data);
@@ -876,26 +812,4 @@ pub fn read_uvtext(data: &[u8]) -> Result<InstrumentReading> {
         traces,
         ..InstrumentReading::default()
     })
-}
-
-/// What each string of a parsed UV text export is, for the cleaner's check of the strings it keeps
-/// (`written::kept`): a sample name is masked unless blank, a timestamp is a number, and a column header or a
-/// keyword is a vendor constant, as the parser accepts only its fixed header lines and keywords.
-#[must_use]
-pub fn classify_strings(data: &[u8], doc: &ParsedUvText) -> Vec<Kept> {
-    doc.strings
-        .iter()
-        .map(|sf| {
-            let kind = match sf.role {
-                StringRole::SampleName if !data[sf.start..sf.end].iter().all(|&b| b == b' ') => {
-                    Kind::Masked
-                }
-                StringRole::Timestamp => Kind::Number,
-                StringRole::SampleName | StringRole::ColumnHeader | StringRole::Keyword => {
-                    Kind::Constant
-                }
-            };
-            Kept::new(format!("{:?}", sf.role), sf.start, sf.end, Encoding::Utf8).of(kind)
-        })
-        .collect()
 }

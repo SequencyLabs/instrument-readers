@@ -147,13 +147,10 @@ fn a_cleaned_document_keeps_its_records_spectra_and_fids_where_they_were() {
         .into_iter()
         .flat_map(|e| e.text)
         .collect();
-    let wide: Vec<u8> = "zhangsan"
-        .encode_utf16()
-        .flat_map(u16::to_be_bytes)
-        .collect();
-    for (haystack, needle) in [(&embedded, &b"zhangsan"[..]), (&clean, &wide)] {
-        assert!(!haystack.windows(needle.len()).any(|w| w == needle));
-    }
+    let owner = qt("XXXXXXXX");
+    assert!(clean.windows(owner.len()).any(|w| w == owner));
+    let line = b"##OWNER= XXXXXXXX\n";
+    assert!(embedded.windows(line.len()).any(|w| w == line));
     let solvent = qt("DMSO");
     assert!(clean.windows(solvent.len()).any(|w| w == solvent));
 }
@@ -180,33 +177,48 @@ fn a_mestrenova_6_row_reads_its_label_key_and_formula() {
     );
 }
 
-/// Every path a document holds is masked whole, wherever its record sits, whatever its path names.
-#[test]
-fn every_path_a_document_holds_is_masked() {
-    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_be_bytes).collect() };
-    let head = [&b"Mestrelab Research S.L."[..], &[0; 64]].concat();
-    let records = [
-        (
-            qt("C:/Users/\u{6837}\u{54c1}/T.mnova"),
-            "C:/Users/\u{6837}\u{54c1}/T.mnova",
-        ),
-        (
-            qt("D:/nmr_data/zhangsan/T.mnova"),
-            "D:/nmr_data/zhangsan/T.mnova",
-        ),
-    ];
-    for (record, text) in records {
-        let doc = [&head[..], &record].concat();
-        let needle = wide(text);
-        let at = doc.windows(needle.len()).position(|w| w == needle).unwrap();
-        let values = written::read("mnova", "d.mnova", &doc).unwrap();
-        assert!(
-            values
+fn row_document(rows: &[Vec<u8>]) -> Vec<u8> {
+    [
+        &b"Mestrelab Research S.L.\xf1\xe2\xd3\xc4"[..],
+        &[0; 64],
+        &rows.concat(),
+    ]
+    .concat()
+}
+
+fn person_values(doc: &[u8]) -> Vec<String> {
+    written::read("mnova", "d.mnova", doc)
+        .unwrap()
+        .iter()
+        .map(|v| {
+            let units: Vec<u16> = v
+                .value
+                .as_chunks::<2>()
+                .0
                 .iter()
-                .any(|v| v.at == Some(at) && v.value.len() == needle.len()),
-            "{text}"
-        );
-    }
-    let kept = [&head[..], &row("Solvent", "DMSO", "$SOLVENT", "", 1001, 14)].concat();
-    assert!(written::read("mnova", "d.mnova", &kept).unwrap().is_empty());
+                .map(|&c| u16::from_be_bytes(c))
+                .collect();
+            String::from_utf16_lossy(&units)
+        })
+        .collect()
+}
+
+#[test]
+fn bruker_masks_usera1_in_an_acqus() {
+    let acqus = b"##TITLE= Parameter file, TopSpin 4.5.0\n##$USERA1= <zhangsan>\n##END=\n";
+    let found = written::read("bruker", "1/acqus", acqus).unwrap();
+    assert!(found.iter().any(|v| v.value == b"zhangsan"));
+}
+
+#[test]
+fn a_user_parameter_row_is_masked_as_bruker_masks_it_and_a_name_or_title_row_is_not() {
+    let d = row_document(&[
+        row("Owner", "zhangsan", "OWNER", "", 1001, 14),
+        row("USERA1", "lisi", "USERA1", "", 1001, 14),
+        row("USER", "wangwu", "USER", "", 1001, 14),
+        row("USERP2", "zhaoliu", "USERP2", "", 1001, 14),
+        row("Name", "SAMPLE-01", "NAME", "", 1001, 14),
+        row("Title", "proton", "TITLE", "", 1001, 14),
+    ]);
+    assert_eq!(person_values(&d), ["zhangsan", "lisi", "wangwu", "zhaoliu"]);
 }

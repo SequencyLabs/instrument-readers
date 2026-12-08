@@ -3,15 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
-
 use sequency_instruments::masshunter::{parse_cd, parse_stg};
 use sequency_instruments::ole::OLE_MAGIC;
-use sequency_instruments::written::{
-    self, Cleaner, PARSED, SIGNAL, Words,
-    measure::{Shipped, changed},
-    signal::{misfit, needs},
-};
+use sequency_instruments::written::{self, PARSED, SIGNAL};
 
 const AGILENT_HEADER_LEN: usize = 68;
 const CD_TYPE: [u8; 2] = [0x00, 0x02];
@@ -28,52 +22,6 @@ const COMP_OBJ_BYTES: [u8; 92] = [
 ];
 const SAMPLE_INFO: &[u8] =
     b"<SampleInfo><Field><Name>Sample Name</Name><Value>S1</Value></Field></SampleInfo>";
-
-const SYNTHETIC_XSD: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
-<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <xs:complexType name="ScanRecordType">
-    <xs:sequence>
-      <xs:element name="ScanID" type="xs:int"/>
-      <xs:element name="ScanTime" type="xs:double"/>
-      <xs:element name="MSLevel" type="xs:int"/>
-      <xs:element name="TIC" type="xs:double"/>
-      <xs:element name="CalibrationID" type="xs:int"/>
-      <xs:element name="IonPolarity" type="xs:int"/>
-      <xs:element name="SpectrumParamValues" type="SpectrumParamsType"/>
-    </xs:sequence>
-  </xs:complexType>
-  <xs:complexType name="SpectrumParamsType">
-    <xs:sequence>
-      <xs:element name="SpectrumFormatID" type="xs:int"/>
-      <xs:element name="SpectrumOffset" type="xs:long"/>
-      <xs:element name="ByteCount" type="xs:int"/>
-      <xs:element name="PointCount" type="xs:int"/>
-    </xs:sequence>
-  </xs:complexType>
-</xs:schema>"#;
-
-fn contains_han(s: &str) -> bool {
-    sequency_instruments::document::contains_han(s)
-}
-
-fn cleaner_with(words: &[&str]) -> Cleaner {
-    let mut map = HashMap::new();
-    for enc in ["utf-8", "utf-16-le"] {
-        let mut patterns = Vec::new();
-        for &w in words {
-            let bytes = if enc == "utf-16-le" {
-                w.encode_utf16()
-                    .flat_map(u16::to_le_bytes)
-                    .collect::<Vec<_>>()
-            } else {
-                w.as_bytes().to_vec()
-            };
-            patterns.push((bytes, false));
-        }
-        map.insert(enc, Words::new(patterns));
-    }
-    Cleaner(map)
-}
 
 fn push_7bit_str(buf: &mut Vec<u8>, s: &str) {
     let mut n = s.len();
@@ -130,57 +78,6 @@ fn synthetic_cd_and_cg(channels: &[(&str, &str, u32, usize, &str)]) -> (Vec<u8>,
         }
     }
     (cd, cg)
-}
-
-fn synthetic_msscan_and_mspeak(
-    scans: &[Vec<(f64, f32)>],
-    two_blocks: bool,
-) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-    let mut peak = vec![0u8; AGILENT_HEADER_LEN];
-    peak[..2].copy_from_slice(&[0x03, 0x01]);
-
-    let mut scan = vec![0u8; 0x60];
-    scan[..2].copy_from_slice(&[0x01, 0x01]);
-    scan[0x4C..0x50].copy_from_slice(&(if two_blocks { 2u32 } else { 1u32 }).to_le_bytes());
-    scan[0x58..0x5C].copy_from_slice(&0x60u32.to_le_bytes());
-
-    for (i, pts) in scans.iter().enumerate() {
-        let (off, bc) = if pts.is_empty() {
-            (0i64, 0i32)
-        } else {
-            let start = peak.len() as i64;
-            for &(x, _) in pts {
-                peak.extend_from_slice(&x.to_le_bytes());
-            }
-            for &(_, y) in pts {
-                peak.extend_from_slice(&y.to_le_bytes());
-            }
-            (start, (pts.len() * 12) as i32)
-        };
-        scan.extend_from_slice(&(i as i32).to_le_bytes());
-        scan.extend_from_slice(&(i as f64 * 0.1).to_le_bytes());
-        scan.extend_from_slice(&1i32.to_le_bytes());
-        scan.extend_from_slice(&1000.0f64.to_le_bytes());
-        scan.extend_from_slice(&1i32.to_le_bytes());
-        scan.extend_from_slice(&0i32.to_le_bytes());
-        if two_blocks {
-            scan.extend_from_slice(&1i32.to_le_bytes());
-            scan.extend_from_slice(&68i64.to_le_bytes());
-            scan.extend_from_slice(&24i32.to_le_bytes());
-            scan.extend_from_slice(&4i32.to_le_bytes());
-        }
-        scan.extend_from_slice(&2i32.to_le_bytes());
-        scan.extend_from_slice(&off.to_le_bytes());
-        scan.extend_from_slice(&bc.to_le_bytes());
-        scan.extend_from_slice(&(pts.len() as i32).to_le_bytes());
-    }
-
-    let msts = format!(
-        "<TimeSegments><TimeSegment><NumOfScans>{}</NumOfScans></TimeSegment></TimeSegments>",
-        scans.len()
-    )
-    .into_bytes();
-    (scan, peak, msts)
 }
 
 fn push_valid_stg_slot(buf: &mut Vec<u8>, section: &str, slot: usize, tune_file: &str) {
@@ -514,262 +411,61 @@ fn synthetic_stg(tune_file: &str, free_payload: Option<&[u8]>) -> Vec<u8> {
 }
 
 #[test]
-fn registry_classifies_masshunter_binary_files_and_marks_cd_and_stg_byte_complete() {
+fn registry_marks_cd_and_stg_parsed_and_cg_and_mspeak_signal() {
     let fmt = written::format_named("masshunter").unwrap();
     assert_eq!(fmt.kind("r.d/acqdata/test.m/191_1.stg"), Some(PARSED));
     assert_eq!(fmt.kind("r.d/acqdata/vwd1.cd"), Some(PARSED));
     assert_eq!(fmt.kind("r.d/acqdata/vwd1.cg"), Some(SIGNAL));
     assert_eq!(fmt.kind("r.d/acqdata/mspeak.bin"), Some(SIGNAL));
-    assert!(fmt.classify("r.d/acqdata/test.m/191_1.stg").is_some());
-    assert!(fmt.classify("r.d/acqdata/vwd1.cd").is_some());
-    assert!(fmt.classify("r.d/acqdata/sample_info.xml").is_some());
-    assert!(fmt.classify("r.d/results/qual/qualresult.bin").is_some());
 }
 
+/// Verifies that `written::clean` reads `*.stg` and `*.cd`, which hold no person field, and leaves
+/// them unchanged, and still refuses a MassHunter XML file with an unknown element.
 #[test]
-fn cg_signal_layout_validates_against_both_original_and_cleaned_cd() {
-    let (cd, cg) = synthetic_cd_and_cg(&[
-        ("A", " 压力", 2, 10, "bar"),
-        ("B", "Wavelength=254 nm", 1, 25, "mAU"),
-    ]);
-    assert_eq!(
-        needs("masshunter", "R.d/AcqData/VWD1.cg"),
-        ["r.d/acqdata/vwd1.cd"]
-    );
-    assert_eq!(
-        misfit(
-            "masshunter",
-            "R.d/AcqData/VWD1.cg",
-            &cg,
-            &[("R.d/AcqData/VWD1.cd", &cd)]
-        ),
-        None
-    );
-
-    let cleaner = cleaner_with(&[]);
-    let cleaned = cleaner
-        .files(&[
-            ("R.d/AcqData/sample_info.xml", SAMPLE_INFO),
-            ("R.d/AcqData/VWD1.cd", cd.as_slice()),
-        ])
-        .unwrap();
-    let cd_clean = cleaned[1].changed.as_deref().unwrap();
-    let reparsed_cd = parse_cd(cd_clean).unwrap();
-    assert!(reparsed_cd.string_texts().all(|s| !contains_han(s)));
-    assert_eq!(
-        misfit(
-            "masshunter",
-            "R.d/AcqData/VWD1.cg",
-            &cg,
-            &[("R.d/AcqData/VWD1.cd", cd_clean)]
-        ),
-        None
-    );
-
-    let trailing = [&cg[..], &[0u8]].concat();
-    let m = misfit(
-        "masshunter",
-        "R.d/AcqData/VWD1.cg",
-        &trailing,
-        &[("R.d/AcqData/VWD1.cd", &cd)],
-    )
-    .unwrap();
-    assert_eq!((m.class, m.at), ("*.cg", cg.len()));
-
-    let mut bad_hdr = cg.clone();
-    bad_hdr[1] = 0x09;
-    let m = misfit(
-        "masshunter",
-        "R.d/AcqData/VWD1.cg",
-        &bad_hdr,
-        &[("R.d/AcqData/VWD1.cd", &cd)],
-    )
-    .unwrap();
-    assert_eq!((m.class, m.at), ("*.cg", 1));
-
-    let m = misfit("masshunter", "R.d/AcqData/VWD1.cg", &cg, &[]).unwrap();
-    assert_eq!((m.class, m.at), ("*.cg", 68));
-}
-
-#[test]
-fn mspeak_signal_layout_validates_one_and_two_block_indexes_including_empty_scans() {
-    for two_blocks in [false, true] {
-        let (scan, peak, msts) = synthetic_msscan_and_mspeak(
-            &[
-                vec![(100.5, 10.0), (200.25, 25.0)],
-                vec![],
-                vec![(350.0, 50.0)],
-            ],
-            two_blocks,
-        );
-        let beside = [
-            ("r.d/AcqData/MSScan.bin", scan.as_slice()),
-            ("r.d/AcqData/MSScan.xsd", SYNTHETIC_XSD),
-            ("r.d/AcqData/MSTS.xml", msts.as_slice()),
-        ];
-        assert_eq!(
-            needs("masshunter", "r.d/AcqData/MSPeak.bin"),
-            [
-                "r.d/acqdata/msscan.bin",
-                "r.d/acqdata/msscan.xsd",
-                "r.d/acqdata/msts.xml",
-            ]
-        );
-        assert_eq!(
-            misfit("masshunter", "r.d/AcqData/MSPeak.bin", &peak, &beside),
-            None
-        );
-
-        let extra = [&peak[..], &[0u8; 12]].concat();
-        let m = misfit("masshunter", "r.d/AcqData/MSPeak.bin", &extra, &beside).unwrap();
-        assert_eq!((m.class, m.at), ("MSPeak.bin", peak.len()));
-
-        let mut bad_hdr = peak.clone();
-        bad_hdr[0] = 0x02;
-        let m = misfit("masshunter", "r.d/AcqData/MSPeak.bin", &bad_hdr, &beside).unwrap();
-        assert_eq!((m.class, m.at), ("MSPeak.bin", 0));
-    }
-}
-
-/// Verifies that `Cleaner` masks Chinese `TuneFile` strings and stale UTF-16LE Chinese bytes in
-/// unallocated `*.stg` sectors using UTF-16LE `X\0` code units (never `58 58` / U+5858), passes
-/// `measure::changed`, and is idempotent on a second pass.
-#[test]
-fn cleaner_masks_chinese_tune_file_and_free_sector_without_u5858() {
-    let stale_han_utf16: Vec<u8> = "测试人员王伟调谐文件"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    let stg = synthetic_stg("测试方法一.tun", Some(&stale_han_utf16));
-    let cleaner = cleaner_with(&["测试方法一", "王伟"]);
-    let files = [
-        ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
-        ("r.d/AcqData/test.m/191_1.stg", stg.as_slice()),
-    ];
-    let cleaned = cleaner.files(&files).unwrap();
-    let stg_clean = cleaned[1].changed.as_deref().unwrap();
-
-    let reparsed = parse_stg(stg_clean).unwrap();
-    let tune_files: Vec<&str> = reparsed.tune_files().collect();
-    assert_eq!(tune_files, ["XXXXXXXXX"]);
-    assert!(reparsed.string_texts().all(|s| !contains_han(s)));
-
-    let free_sector = &stg_clean[stg_clean.len() - 512..];
-    for &[lo, hi] in free_sector.as_chunks::<2>().0 {
-        assert_eq!(hi, 0);
-        assert!(lo == b'X' || lo == 0);
-    }
-    assert!(free_sector.starts_with(b"X\0X\0X\0X\0"));
-
-    let shipped = vec![
-        Shipped {
-            lab_path: files[0].0,
-            lab: files[0].1,
-            path: files[0].0,
-            input: files[0].1,
-            copy: cleaned[0].changed.as_deref(),
-            translated: Vec::new(),
-        },
-        Shipped {
-            lab_path: files[1].0,
-            lab: files[1].1,
-            path: files[1].0,
-            input: files[1].1,
-            copy: Some(stg_clean),
-            translated: Vec::new(),
-        },
-    ];
-    assert!(changed(&shipped).unwrap().is_empty());
-
-    let second = cleaner
-        .files(&[
-            ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
-            ("r.d/AcqData/test.m/191_1.stg", stg_clean),
-        ])
-        .unwrap();
-    assert!(second[1].changed.is_none());
-}
-
-/// Verifies that `Cleaner` masks `*.stg` and `*.cd` by field without running `UNLOCATED`, passes
-/// `measure::changed`, and still enforces `UNLOCATED` on MassHunter XML files.
-#[test]
-fn cleaner_masks_stg_and_cd_without_name_scan_and_passes_measure_changed() {
+fn clean_leaves_stg_and_cd_unchanged_and_refuses_unknown_xml() {
     let (cd, _cg) = synthetic_cd_and_cg(&[
-        ("A", " 压力", 2, 10, "bar"),
-        ("VWD: 样品强度", " 样品强度", 2, 5, "计数"),
+        ("A", " \u{538b}\u{529b}", 2, 10, "bar"),
+        (
+            "VWD: \u{6837}\u{54c1}",
+            " \u{6837}\u{54c1}",
+            2,
+            5,
+            "\u{8ba1}\u{6570}",
+        ),
     ]);
     let stg = synthetic_stg(
         "TOFMassCalibration-3200mzRange.tun",
         Some(b"stale deleted operator bytes"),
     );
-
-    let cleaner = cleaner_with(&["TOFMassCalibration", "bar", "G6530A"]);
     let files = [
         ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
         ("r.d/AcqData/VWD1.cd", cd.as_slice()),
         ("r.d/AcqData/test.m/191_1.stg", stg.as_slice()),
     ];
-    let cleaned = cleaner.files(&files).unwrap();
-    let cd_clean = cleaned[1].changed.as_deref().unwrap();
-    let stg_clean = cleaned[2].changed.as_deref().unwrap();
-
-    assert!(parse_cd(cd_clean).is_ok());
-    assert!(parse_stg(stg_clean).is_ok());
-
-    let shipped = vec![
-        Shipped {
-            lab_path: files[0].0,
-            lab: files[0].1,
-            path: files[0].0,
-            input: files[0].1,
-            copy: cleaned[0].changed.as_deref(),
-            translated: Vec::new(),
-        },
-        Shipped {
-            lab_path: files[1].0,
-            lab: files[1].1,
-            path: files[1].0,
-            input: files[1].1,
-            copy: Some(cd_clean),
-            translated: Vec::new(),
-        },
-        Shipped {
-            lab_path: files[2].0,
-            lab: files[2].1,
-            path: files[2].0,
-            input: files[2].1,
-            copy: Some(stg_clean),
-            translated: Vec::new(),
-        },
-    ];
-    assert!(changed(&shipped).unwrap().is_empty());
+    let cleaned = written::clean(&files).unwrap();
+    assert!(cleaned[1].changed.is_none());
+    assert!(cleaned[2].changed.is_none());
+    assert!(cleaned[1].taken.is_empty());
+    assert!(cleaned[2].taken.is_empty());
 
     let xml_with_name = b"<SampleInfo><Extra>TOFMassCalibration</Extra></SampleInfo>";
-    let Err(err) = cleaner.files(&[("r.d/AcqData/sample_info.xml", xml_with_name.as_slice())])
+    let Err(err) = written::clean(&[("r.d/AcqData/sample_info.xml", xml_with_name.as_slice())])
     else {
         panic!("expected UNREADABLE error for unknown XML element");
     };
     assert!(matches!(err, written::Error::Refused(written::UNREADABLE)));
 }
 
-/// Verifies that `Cleaner` fails closed on every OLE2 smuggling probe in `*.stg` files.
+/// Verifies that the `*.stg` parser fails closed on every OLE2 smuggling probe.
 #[test]
-fn cleaner_refuses_stg_ole_smuggling_probes() {
+fn stg_parser_refuses_ole_smuggling_probes() {
     let base = synthetic_stg("TOFMassCalibration-3200mzRange.tun", None);
     let sec = 512usize;
     let dir_off = 2 * sec;
     let mf_off = 3 * sec;
-    let cleaner = cleaner_with(&["WangWei"]);
 
     let assert_refused = |probe: &[u8]| {
         assert!(parse_stg(probe).is_err());
-        let Err(err) = cleaner.files(&[
-            ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
-            ("r.d/AcqData/test.m/191_1.stg", probe),
-        ]) else {
-            panic!("expected Cleaner to refuse tampered *.stg");
-        };
-        assert!(matches!(err, written::Error::Refused(written::UNREADABLE)));
     };
 
     let mut bad_color = base.clone();
@@ -820,21 +516,13 @@ fn cleaner_refuses_stg_ole_smuggling_probes() {
     assert_refused(&second_root);
 }
 
-/// Verifies that `Cleaner` enforces per-slot VARTYPE and closed-value pinning across `MSMETHOD`,
-/// rejects UTF-32/UTF-16 smuggling in SAFEARRAYs, masks text in the low 6 bytes of `Root Entry`
-/// `mtime`, and refuses `.cd` device/scale smuggling.
+/// Verifies that the `*.stg` parser enforces per-slot VARTYPE and closed-value pinning across
+/// `MSMETHOD` and rejects UTF-32/UTF-16 smuggling in SAFEARRAYs, and that the `*.cd` parser
+/// refuses device/scale smuggling.
 #[test]
-fn cleaner_enforces_stg_slot_schema_safearrays_mtime_and_cd_pins() {
-    let cleaner = cleaner_with(&["WangWei", "WangWe", "Wang", "Li"]);
+fn stg_and_cd_parsers_enforce_slot_schema_safearrays_and_cd_pins() {
     let assert_stg_refused = |probe: &[u8]| {
         assert!(parse_stg(probe).is_err());
-        let Err(err) = cleaner.files(&[
-            ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
-            ("r.d/AcqData/test.m/191_1.stg", probe),
-        ]) else {
-            panic!("expected Cleaner to refuse smuggled *.stg");
-        };
-        assert!(matches!(err, written::Error::Refused(written::UNREADABLE)));
     };
     let with_override = |sec: &str, slot: usize, raw: &[u8]| {
         synthetic_stg_with_overrides(
@@ -917,55 +605,9 @@ fn cleaner_enforces_stg_slot_schema_safearrays_mtime_and_cd_pins() {
     probe_bad_t2_i2_arr.extend_from_slice(&b"Wa"[..]);
     assert_stg_refused(&with_override("t2", 0, &probe_bad_t2_i2_arr));
 
-    let mut low6_mtime = synthetic_stg("TOFMassCalibration-3200mzRange.tun", None);
-    let mtime_off = 2 * 512 + 108;
-    low6_mtime[mtime_off..mtime_off + 6].copy_from_slice(b"WangWe");
-    low6_mtime[mtime_off + 6..mtime_off + 8].copy_from_slice(&[0xDB, 0x01]);
-    let files = [
-        ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
-        ("r.d/AcqData/test.m/191_1.stg", low6_mtime.as_slice()),
-    ];
-    let cleaned = cleaner.files(&files).unwrap();
-    let stg_clean = cleaned[1].changed.as_deref().unwrap();
-    assert_eq!(&stg_clean[mtime_off..mtime_off + 8], b"X\0X\0X\0X\0");
-    assert!(parse_stg(stg_clean).is_ok());
-    let shipped = vec![
-        Shipped {
-            lab_path: files[0].0,
-            lab: files[0].1,
-            path: files[0].0,
-            input: files[0].1,
-            copy: cleaned[0].changed.as_deref(),
-            translated: Vec::new(),
-        },
-        Shipped {
-            lab_path: files[1].0,
-            lab: files[1].1,
-            path: files[1].0,
-            input: files[1].1,
-            copy: Some(stg_clean),
-            translated: Vec::new(),
-        },
-    ];
-    assert!(changed(&shipped).unwrap().is_empty());
-    let second = cleaner
-        .files(&[
-            ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
-            ("r.d/AcqData/test.m/191_1.stg", stg_clean),
-        ])
-        .unwrap();
-    assert!(second[1].changed.is_none());
-
     let (cd_base, _cg) = synthetic_cd_and_cg(&[("A", " Flow", 2, 10, "mL/min")]);
     let assert_cd_refused = |probe: &[u8]| {
         assert!(parse_cd(probe).is_err());
-        let Err(err) = cleaner.files(&[
-            ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
-            ("r.d/AcqData/VWD1.cd", probe),
-        ]) else {
-            panic!("expected Cleaner to refuse smuggled *.cd");
-        };
-        assert!(matches!(err, written::Error::Refused(written::UNREADABLE)));
     };
 
     let mut bad_dev = cd_base.clone();

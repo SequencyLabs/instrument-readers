@@ -10,9 +10,7 @@
 
 use roxmltree::{Document, Node, ParsingOptions};
 
-use super::types::{
-    ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole, contains_windows_path,
-};
+use super::types::{ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole};
 use super::xml_tables::{
     ATTR_RULES, ELEMENT_RULES, KNOWN_COMMENTS, METHOD_PARAM_IDS, SAMPLE_INFO_FIELDS, ValueRule,
     XMLSPY_DEVELOPER_COMMENT, method_param_value_rule,
@@ -39,9 +37,7 @@ fn invalid(msg: impl Into<String>) -> InstrumentError {
 /// Parses a MassHunter XML file byte-for-byte against the closed MassHunter schemas.
 ///
 /// Every byte of `data` is assigned to a typed [`ByteSpan`]. [`ParsedFile::mask_spans`] lists
-/// every byte range whose semantic role requires in-place masking, and [`ParsedFile::text_spans`]
-/// lists every kept localized text span with its XML escape depth (1 for outer XML, 2 for
-/// embedded escaped XML) for `written::texts`.
+/// every byte range whose semantic role requires in-place masking.
 pub fn parse_xml_file(data: &[u8]) -> Result<ParsedFile> {
     let (bom_len, body) = match data.strip_prefix(UTF8_BOM) {
         Some(rest) => (UTF8_BOM.len(), rest),
@@ -52,24 +48,13 @@ pub fn parse_xml_file(data: &[u8]) -> Result<ParsedFile> {
 
     let mut value_spans = Vec::new();
     let mut mask_spans = Vec::new();
-    let mut text_spans = Vec::new();
-    parse_document(
-        data,
-        text,
-        bom_len,
-        1,
-        None,
-        &mut value_spans,
-        &mut mask_spans,
-        &mut text_spans,
-    )?;
+    parse_document(data, text, bom_len, None, &mut value_spans, &mut mask_spans)?;
 
     let spans = build_verified_spans(data, value_spans)?;
     let parsed = ParsedFile {
         len: data.len(),
         spans,
         mask_spans,
-        text_spans,
     };
     parsed.verify_full_coverage()?;
     Ok(parsed)
@@ -80,11 +65,9 @@ fn parse_document(
     outer_data: &[u8],
     text: &str,
     base_offset: usize,
-    xml_depth: u8,
     expected_embedded: Option<&[&str]>,
     value_spans: &mut Vec<ByteSpan>,
     mask_spans: &mut Vec<MaskSpan>,
-    text_spans: &mut Vec<(usize, usize, u8)>,
 ) -> Result<()> {
     let doc = Document::parse_with_options(
         text,
@@ -126,11 +109,6 @@ fn parse_document(
                             end,
                             kind: FieldKind::String(StringEncoding::Utf8, StringRole::LabTyped),
                         });
-                        mask_spans.push(MaskSpan {
-                            start,
-                            end,
-                            personal: false,
-                        });
                     }
                     continue;
                 }
@@ -164,14 +142,12 @@ fn parse_document(
         outer_data,
         text,
         base_offset,
-        xml_depth,
         root,
         root_tag,
         expected_embedded.is_none(),
         &mut path_stack,
         value_spans,
         mask_spans,
-        text_spans,
     )
 }
 
@@ -276,14 +252,12 @@ fn walk_element<'a>(
     outer_data: &[u8],
     doc_text: &str,
     base_offset: usize,
-    xml_depth: u8,
     node: Node<'a, 'a>,
     root_tag: &str,
     allow_embedded: bool,
     path_stack: &mut Vec<&'a str>,
     value_spans: &mut Vec<ByteSpan>,
     mask_spans: &mut Vec<MaskSpan>,
-    text_spans: &mut Vec<(usize, usize, u8)>,
 ) -> Result<()> {
     verify_element_namespaces_and_prefix(doc_text, node, root_tag)?;
 
@@ -443,10 +417,8 @@ fn walk_element<'a>(
             root_tag,
             &attr_key,
             None,
-            xml_depth,
             value_spans,
             mask_spans,
-            text_spans,
         )?;
     }
 
@@ -484,7 +456,6 @@ fn walk_element<'a>(
                 expected,
                 value_spans,
                 mask_spans,
-                text_spans,
             )?;
         } else {
             let (resolved_rule, context_key) = if elem_rule == ValueRule::Keyed {
@@ -520,10 +491,8 @@ fn walk_element<'a>(
                 root_tag,
                 &schema_path,
                 context_key.as_deref(),
-                xml_depth,
                 value_spans,
                 mask_spans,
-                text_spans,
             )?;
         }
     }
@@ -533,14 +502,12 @@ fn walk_element<'a>(
             outer_data,
             doc_text,
             base_offset,
-            xml_depth,
             child,
             root_tag,
             allow_embedded,
             path_stack,
             value_spans,
             mask_spans,
-            text_spans,
         )?;
     }
 
@@ -747,10 +714,8 @@ fn apply_value_rule(
     root_tag: &str,
     where_at: &str,
     context_key: Option<&str>,
-    xml_depth: u8,
     value_spans: &mut Vec<ByteSpan>,
     mask_spans: &mut Vec<MaskSpan>,
-    text_spans: &mut Vec<(usize, usize, u8)>,
 ) -> Result<()> {
     if raw_start >= raw_end || decoded.is_empty() {
         return Ok(());
@@ -762,11 +727,6 @@ fn apply_value_rule(
             )));
         }
         ValueRule::Number if is_uuid(decoded) => {
-            mask_spans.push(MaskSpan {
-                start: raw_start,
-                end: raw_end,
-                personal: false,
-            });
             FieldKind::String(StringEncoding::Utf8, StringRole::LabTyped)
         }
         ValueRule::Number => {
@@ -778,10 +738,7 @@ fn apply_value_rule(
             FieldKind::Number
         }
         ValueRule::Vendor => {
-            if crate::document::contains_han(decoded)
-                || contains_windows_path(decoded)
-                || !is_valid_vendor_value(decoded, root_tag, where_at, context_key)
-            {
+            if !is_valid_vendor_value(decoded, root_tag, where_at, context_key) {
                 return Err(invalid(format!(
                     "unexpected value in vendor field {root_tag}::{where_at}"
                 )));
@@ -792,11 +749,6 @@ fn apply_value_rule(
             if raw.contains("&#") {
                 return Err(invalid(format!(
                     "unexpected character reference in localized vendor field {where_at}"
-                )));
-            }
-            if contains_windows_path(decoded) {
-                return Err(invalid(format!(
-                    "unexpected Windows path in localized vendor field {where_at}"
                 )));
             }
             let trimmed = decoded.trim();
@@ -810,25 +762,10 @@ fn apply_value_rule(
                     "unexpected value {decoded:?} in localized vendor field {root_tag}::{where_at}"
                 )));
             }
-            text_spans.push((raw_start, raw_end, xml_depth));
             FieldKind::String(StringEncoding::Utf8, StringRole::LocalizedVendor)
         }
-        ValueRule::LabTyped => {
-            mask_spans.push(MaskSpan {
-                start: raw_start,
-                end: raw_end,
-                personal: false,
-            });
-            FieldKind::String(StringEncoding::Utf8, StringRole::LabTyped)
-        }
-        ValueRule::Path => {
-            mask_spans.push(MaskSpan {
-                start: raw_start,
-                end: raw_end,
-                personal: false,
-            });
-            FieldKind::String(StringEncoding::Utf8, StringRole::Path)
-        }
+        ValueRule::LabTyped => FieldKind::String(StringEncoding::Utf8, StringRole::LabTyped),
+        ValueRule::Path => FieldKind::String(StringEncoding::Utf8, StringRole::Path),
         ValueRule::Person => {
             mask_spans.push(MaskSpan {
                 start: raw_start,
@@ -1226,7 +1163,6 @@ fn parse_embedded_xml(
     expected_roots: &[&str],
     outer_spans: &mut Vec<ByteSpan>,
     outer_masks: &mut Vec<MaskSpan>,
-    outer_texts: &mut Vec<(usize, usize, u8)>,
 ) -> Result<()> {
     let raw_str = std::str::from_utf8(&outer_data[raw_start..raw_end])
         .map_err(|e| invalid(format!("embedded XML is not UTF-8: {e}")))?;
@@ -1249,16 +1185,13 @@ fn parse_embedded_xml(
 
     let mut inner_spans = Vec::new();
     let mut inner_masks = Vec::new();
-    let mut inner_texts = Vec::new();
     parse_document(
         unescaped.text.as_bytes(),
         inner_text,
         parse_start,
-        2,
         Some(expected_roots),
         &mut inner_spans,
         &mut inner_masks,
-        &mut inner_texts,
     )?;
 
     for s in inner_spans {
@@ -1279,18 +1212,6 @@ fn parse_embedded_xml(
             });
         }
     }
-    for (s, e, depth) in inner_texts {
-        if s < e {
-            let start = raw_start + unescaped.raw_starts[s];
-            let end = raw_start + unescaped.raw_ends[e - 1];
-            if memchr::memmem::find(&outer_data[start..end], b"&#").is_some() {
-                return Err(invalid(
-                    "unexpected character reference in embedded localized vendor field",
-                ));
-            }
-            outer_texts.push((start, end, depth));
-        }
-    }
     Ok(())
 }
 
@@ -1307,13 +1228,8 @@ fn build_verified_spans(data: &[u8], mut value_spans: Vec<ByteSpan>) -> Result<V
         } else {
             gap
         };
-        let text = std::str::from_utf8(body)
+        std::str::from_utf8(body)
             .map_err(|_| invalid(format!("non-UTF-8 markup gap at byte {start}")))?;
-        if crate::document::contains_han(text) || contains_windows_path(text) {
-            return Err(invalid(format!(
-                "unexpected text inside XML markup gap at byte {start}"
-            )));
-        }
         Ok(())
     };
     for span in value_spans {

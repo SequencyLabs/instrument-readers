@@ -9,6 +9,7 @@ use crate::binary::{decode_text_auto, format_unix_plus_0800};
 use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentMethod, InstrumentReading, Technique, Trace, VendorFormat};
 
+mod audit;
 mod binary;
 pub mod constants;
 mod jcamp;
@@ -16,6 +17,7 @@ pub mod mask;
 mod text;
 mod types;
 
+pub use audit::{audit_hash, rehash_audit};
 pub use mask::{MaskedField, parse_file, select_fields_to_mask};
 pub use types::{
     BrukerFileKind, ByteSpan, FieldKind, ParsedBrukerFile, StringEncoding, StringField, StringRole,

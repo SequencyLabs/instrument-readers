@@ -1,6 +1,6 @@
 # Waters MassLynx non-signal format specification
 
-This document specifies the four Waters MassLynx non-signal files parsed by `parse.rs` and selected for masking by `mask.rs`: `_HEADER.TXT`, `_extern.inf`, `_inlet.inf`, and `_HISTORY.INF`. Signal files (`_FUNC*.DAT`, `_FUNC*.IDX`, `_FUNC*.STS`, and `_FUNCTNS.INF`) validate by binary layout in `written/signal.rs`.
+This document specifies the four Waters MassLynx non-signal files parsed by `parse.rs`: `_HEADER.TXT`, `_extern.inf`, `_inlet.inf`, and `_HISTORY.INF`. Only `_HEADER.TXT` holds person fields (`User Name`, `Submitter`), which `mask.rs` selects, so the cleaner reads no other Waters file and ships the rest as the instrument wrote them. Signal files (`_FUNC*.DAT`, `_FUNC*.IDX`, `_FUNC*.STS`, and `_FUNCTNS.INF`) ship as the instrument wrote them.
 
 Each parser assigns every byte from offset 0 to EOF to a typed `ByteSpan` (fixed syntax, scalar number, numeric array, or string) and runs `ParsedWatersFile::verify_full_coverage` before returning. Any unknown key, unsupported version, unrecognized line, invalid number, invalid UTF-8 sequence, out-of-range binary field, or unexpected non-zero byte fails closed with the exact byte offset.
 
@@ -13,7 +13,7 @@ Every parsed byte belongs to one of four `FieldKind` variants:
 - `NumericArray`: binary `u16` lookup tables
 - `String(role)`: decoded text or uninitialized slack bytes classified by `StringRole`
 
-Masking runs through `written::Cleaner` by `StringRole` alone with no roster-name fallback scan (`byte_complete` on each Waters parsed file entry):
+The cleaner (`written::clean`) masks a string by its `StringRole` alone, and only a role with the personal flag:
 
 | Role | Masked | Personal flag | Description |
 | --- | --- | --- | --- |
@@ -24,9 +24,9 @@ Masking runs through `written::Cleaner` by `StringRole` alone with no roster-nam
 | `InstrumentEnum` | No | No | Ionization polarity, calibration mode, or `OFF` gas state |
 | `InletEnum` | No | No | Inlet degasser state (`Normal`, `Off`, or `On`) |
 | `Person` | Yes | Yes | Operator or submitter name (`User Name`, `Submitter`) |
-| `MethodPath` | Yes | No | Workstation path to a method, parameter, or calibration file |
-| `SampleText` | Yes | No | Lab-typed sample name, job code, description, or spare text |
-| `HeapSlack` | Yes | No | Uninitialized process heap slack in `_HISTORY.INF` slot 0 |
+| `MethodPath` | No | No | Workstation path to a method, parameter, or calibration file |
+| `SampleText` | No | No | Lab-typed sample name, job code, description, or spare text |
+| `HeapSlack` | No | No | Uninitialized process heap slack in `_HISTORY.INF` slot 0 |
 
 The cleaner replaces every non-zero byte in each masked span with ASCII `X` (`0x58`), preserving exact byte lengths and any zero bytes, and verifies the clean copy parses and measures identically.
 
@@ -59,7 +59,7 @@ Numeric and calibration fields (unmasked, strictly parsed):
 - `Cal CoVar <N>`: comma-separated ASCII floating-point numbers (including Microsoft CRT special floats)
 - `Cal MS1 Static Params`, `Cal MS1 Dynamic Params`, `Cal MS1 Fast Params`, `Cal MS2 Static Params`, `Cal MS2 Dynamic Params`, `Cal MS2 Fast Params`: nine comma-separated fields consisting of seven ASCII floats, a closed reference compound token (`""`, `Naics2`, or `NaFormatePosES`), and a closed mode token (`""`, `STAT`, `SCN`, or `FAST`)
 
-Masked fields (any valid UTF-8 value allowed):
+Free-text fields (any valid UTF-8 value allowed); only `Person` is masked:
 
 - `Person` (`personal = true`): `User Name`, `Submitter`
 - `MethodPath`: `Inlet Method`, `Inlet Prerun Method`, `Inlet Postrun Method`, `Inlet Switch Method`, `HPLC Method`, `MS Method`, `Tune Method`, `FractionLynx Method`, `Calibration File`, `Associated Datafile`
@@ -67,15 +67,15 @@ Masked fields (any valid UTF-8 value allowed):
 
 ## _extern.inf
 
-`_extern.inf` stores MS prescan statistics and per-function instrument parameters. Raw lab files use GBK encoding (notably `0xA1 0xE3` for the degree sign `°`); `written::text::as_utf8` decodes them to UTF-8 before parsing. The parser requires valid UTF-8 and rejects NUL bytes and invalid sequences.
+`_extern.inf` stores MS prescan statistics and per-function instrument parameters. Raw lab files use GBK encoding (notably `0xA1 0xE3` for the degree sign `°`). The cleaner does not read `_extern.inf`, which holds no person field, so it ships in GBK as written. The parser requires valid UTF-8 and rejects NUL bytes and invalid sequences.
 
 ### Line grammar
 
 - Blank or whitespace-only lines: `Fixed`
-- `Parameters for <path>`: `<path>` is `MethodPath` (masked)
+- `Parameters for <path>`: `<path>` is `MethodPath` (kept)
 - `Prescan Statistics:`: `Fixed` section heading
 - `Instrument Parameters - Function <N>:`: `N` in 1 to 999 (`Number`)
-- `Parameter File - <path>`: `<path>` is `MethodPath` (masked)
+- `Parameter File - <path>`: `<path>` is `MethodPath` (kept)
 - Tab-separated key-value lines from a closed 20-key set:
   - `Polarity`: closed vendor set (`ES+`, `ES-`, `AP+`, `AP-`, `APCI+`, `APCI-`, `EI+`, `EI-`, `CI+`, `CI-`, `ESCI+`, `ESCI-`)
   - `Calibration`: `None` or `(Dynamic|Static|Fast) <N>`
@@ -85,12 +85,12 @@ Masked fields (any valid UTF-8 value allowed):
 
 ## _inlet.inf
 
-`_inlet.inf` is a Waters ACE Experimental Record describing the HPLC pump, UV detector, and autosampler method. Raw lab files use Windows-1252 encoding (`0xB0` for `°`, `0xB5` for `µ`); `written::text::as_utf8` decodes them to UTF-8 before parsing. The parser requires valid UTF-8 and rejects NUL bytes and invalid sequences.
+`_inlet.inf` is a Waters ACE Experimental Record describing the HPLC pump, UV detector, and autosampler method. Raw lab files use Windows-1252 encoding (`0xB0` for `°`, `0xB5` for `µ`). The cleaner does not read `_inlet.inf`, which holds no person field, so it ships in Windows-1252 as written. The parser requires valid UTF-8 and rejects NUL bytes and invalid sequences.
 
 ### Line grammar
 
 - Blank or whitespace-only lines and fixed Waters Alliance 2695 / Waters 2487 UV section banners: `Fixed`
-- `Inlet Method File: <path>`: `<path>` is `MethodPath` (masked)
+- `Inlet Method File: <path>`: `<path>` is `MethodPath` (kept)
 - Pump initial-condition compound lines:
   - `Degasser\t(Normal|Off|On)Stroke Volume\t<float> µlFinal Flow Settings not being held at End of Run\t A%\t+<float> Solvent A`
   - `(B|C|D)%\t+<float> Solvent (B|C|D)`
@@ -122,7 +122,7 @@ Table consistency: for every function index `i` in `0..512`, either both `func_f
 
 ### Slot 0 heap slack (bytes 2052 to 2175)
 
-MassLynx uses 1-based record indexing and leaves slot 0 uninitialized when writing `_HISTORY.INF`. Across real files, bytes `2052..2060` hold two 8-byte-aligned 32-bit Windows heap pointers, and bytes `2060..2175` hold stale heap memory from earlier operations (often full or partial paths such as `D:\data\...\_HISTORY.INF` or `\...\.RAW\_FUNC003.DAT`, or `_FUNC*.STS` field names). Because these 123 bytes contain arbitrary process heap contents and no measurement data, the cleaner masks all non-zero bytes in `2052..2175` to `0x58` (`X`).
+MassLynx uses 1-based record indexing and leaves slot 0 uninitialized when writing `_HISTORY.INF`. Across real files, bytes `2052..2060` hold two 8-byte-aligned 32-bit Windows heap pointers, and bytes `2060..2175` hold stale heap memory from earlier operations (often full or partial paths such as `D:\data\...\_HISTORY.INF` or `\...\.RAW\_FUNC003.DAT`, or `_FUNC*.STS` field names). These 123 bytes hold arbitrary process heap contents and no measurement data. They are not a person field, so the cleaner leaves them as written.
 
 ### Processing-history records (bytes 2175 to EOF)
 

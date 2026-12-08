@@ -25,9 +25,7 @@ use super::qual_tables::{
     KNOWN_MEMBERINFO_SIGNATURES, KNOWN_MEMBERINFO_SIGNATURES2, KNOWN_QUAL_USAGE_KEYS,
     KNOWN_SYSTEM_TYPES, KNOWN_TYPES, KNOWN_UNITY_ASSEMBLIES, KNOWN_UNITY_DATA,
 };
-use super::types::{
-    ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole, contains_windows_path,
-};
+use super::types::{ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole};
 use crate::error::{InstrumentError, Result};
 
 /// Maximum inline object nesting depth so a damaged stream cannot exhaust the stack.
@@ -242,11 +240,6 @@ pub fn parse_qual_result(data: &[u8]) -> Result<ParsedFile> {
                 end,
                 kind: FieldKind::String(StringEncoding::RawBytes, StringRole::TrailingSlack),
             });
-            p.mask_spans.push(MaskSpan {
-                start,
-                end,
-                personal: false,
-            });
             p.at = end;
             break;
         }
@@ -278,7 +271,6 @@ pub fn parse_qual_result(data: &[u8]) -> Result<ParsedFile> {
         len: data.len(),
         spans: p.spans,
         mask_spans: p.mask_spans,
-        text_spans: Vec::new(),
     };
     parsed.verify_full_coverage()?;
     Ok(parsed)
@@ -375,13 +367,7 @@ impl<'a> Parser<'a> {
     }
 
     fn meta_text(&mut self, role: StringRole) -> Result<Rc<str>> {
-        let (r, _, s) = self.lps(role)?;
-        if crate::document::contains_han(s) || contains_windows_path(s) {
-            return Err(invalid(
-                r.start,
-                format!("unexpected localized or path text in metadata string {s:?}"),
-            ));
-        }
+        let (_, _, s) = self.lps(role)?;
         Ok(Rc::from(s))
     }
 
@@ -1044,12 +1030,6 @@ impl<'a> Parser<'a> {
                 .map_err(|e| invalid(s.text.start, format!("invalid UTF-8 string: {e}")))?;
             match role {
                 StringRole::VendorCode => {
-                    if crate::document::contains_han(text) || contains_windows_path(text) {
-                        return Err(invalid(
-                            s.text.start,
-                            "unexpected localized or path text in vendor QualResult.bin string",
-                        ));
-                    }
                     for (owner_class, owner_member) in &vendor_owners[idx] {
                         if !is_valid_qual_vendor_value(owner_class, owner_member, text) {
                             return Err(invalid(
@@ -1077,11 +1057,11 @@ impl<'a> Parser<'a> {
                 }
                 _ => {}
             }
-            if role.should_mask(text) {
+            if role.is_personal() && role.should_mask(text) {
                 self.mask_spans.push(MaskSpan {
                     start: s.text.start,
                     end: s.text.end,
-                    personal: role.is_personal(),
+                    personal: true,
                 });
             }
         }

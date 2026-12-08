@@ -133,6 +133,13 @@ fn rezip<'a>(
     Ok(result)
 }
 
+pub const UNSETTLED: &str = "its OpenLab methods list each other, so no MD5 they give settles";
+
+/// Each file packed back into its archive, with the MD5 each OpenLab `.mfx` gives a file it lists
+/// made that of the file's final bytes. A method can list another method, whose MD5 changes once
+/// its own list is patched, so it patches until no MD5 changes: a chain of n methods settles
+/// within n passes. Methods that list each other in a cycle never settle, so they are refused
+/// (`UNSETTLED`) rather than shipped with a stale MD5.
 pub fn pack<'a>(files: &[(&'a str, &'a [u8])]) -> Result<Packed<'a>, Error> {
     use md5::Digest;
     let mut originals = Vec::new();
@@ -168,32 +175,86 @@ pub fn pack<'a>(files: &[(&'a str, &'a [u8])]) -> Result<Packed<'a>, Error> {
         .enumerate()
         .map(|(i, (p, _))| (*p, i))
         .collect();
-    for index in 0..packed.len() {
-        let (path, data) = &packed[index];
-        if !path.to_lowercase().ends_with(".mfx") {
-            continue;
+    let methods: Vec<usize> = (0..packed.len())
+        .filter(|&i| packed[i].0.to_lowercase().ends_with(".mfx"))
+        .collect();
+    let mut moved = true;
+    for _ in 0..=methods.len() {
+        if !moved {
+            break;
         }
-        let prefix = path.rfind('/').map_or("", |p| &path[..=p]);
-        let mut patches = Vec::new();
-        for m in pattern!(regex::bytes::Regex, MFX_FILE).captures_iter(data) {
-            let (_, [_, name, _, _, _]) = m.extract();
-            let name = std::str::from_utf8(name).map_err(|e| Error::Invalid(e.to_string()))?;
-            if let Some(&i) =
-                indices.get(format!("{prefix}{}", crate::html::unescape(name)).as_str())
-                && let Some(hash) = m.get(4)
-            {
-                patches.push((
-                    hash.range(),
-                    md5::Md5::digest(&packed[i].1)
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect::<String>(),
-                ));
+        moved = false;
+        for &index in &methods {
+            let (path, data) = &packed[index];
+            let prefix = path.rfind('/').map_or("", |p| &path[..=p]);
+            let mut patches = Vec::new();
+            for m in pattern!(regex::bytes::Regex, MFX_FILE).captures_iter(data) {
+                let (_, [_, name, _, _, _]) = m.extract();
+                let name = std::str::from_utf8(name).map_err(|e| Error::Invalid(e.to_string()))?;
+                if let Some(&i) =
+                    indices.get(format!("{prefix}{}", crate::html::unescape(name)).as_str())
+                    && let Some(hash) = m.get(4)
+                {
+                    patches.push((
+                        hash.range(),
+                        md5::Md5::digest(&packed[i].1)
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>(),
+                    ));
+                }
+            }
+            for (range, hash) in patches {
+                if packed[index].1[range.clone()] != *hash.as_bytes() {
+                    packed[index].1.to_mut()[range].copy_from_slice(hash.as_bytes());
+                    moved = true;
+                }
             }
         }
-        for (range, hash) in patches {
-            packed[index].1.to_mut()[range].copy_from_slice(hash.as_bytes());
-        }
+    }
+    if moved {
+        return Err(Error::Refused(UNSETTLED));
     }
     Ok(packed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use md5::Digest;
+
+    fn listing(name: &str) -> Vec<u8> {
+        format!(
+            r#"<File Path="{name}" IdentifierAlgorithm="MD5" Identifier="00000000000000000000000000000000"/>"#
+        )
+        .into_bytes()
+    }
+
+    fn md5(data: &[u8]) -> String {
+        md5::Md5::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn a_chain_of_methods_gives_each_listed_file_s_final_md5() -> Result<(), Error> {
+        let (a, b, c) = (listing("b.mfx"), listing("c.mfx"), b"data".to_vec());
+        let packed = pack(&[("r/a.mfx", &a), ("r/b.mfx", &b), ("r/c.mfx", &c)])?;
+        let bytes: HashMap<_, _> = packed.iter().map(|(p, d)| (*p, d.as_ref())).collect();
+        let a = String::from_utf8_lossy(bytes["r/a.mfx"]);
+        let b = String::from_utf8_lossy(bytes["r/b.mfx"]);
+        assert!(b.contains(&md5(bytes["r/c.mfx"])));
+        assert!(a.contains(&md5(bytes["r/b.mfx"])));
+        Ok(())
+    }
+
+    #[test]
+    fn methods_that_list_each_other_are_refused() {
+        let (a, b) = (listing("b.mfx"), listing("a.mfx"));
+        assert!(matches!(
+            pack(&[("r/a.mfx", &a), ("r/b.mfx", &b)]),
+            Err(Error::Refused(UNSETTLED))
+        ));
+    }
 }

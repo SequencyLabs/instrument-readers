@@ -1,163 +1,35 @@
-use crate::written::{Encoding, Error, Kept, MaskEncoding, UNCLASSIFIED, UNGIVEN, Value, pattern};
+use crate::written::{Error, MaskEncoding, Value, pattern};
 use regex::Regex;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use unicode_casefold::UnicodeCaseFold;
-const PERSON: &str = "person";
-const TYPED: &str = "typed";
-const KEPT: &str = "kept";
-const FIELDS: &[(&str, &str)] = &[
-    ("Username", PERSON),
-    ("UserName", PERSON),
-    ("CreatedByUser", PERSON),
-    ("ModifiedByUser", PERSON),
-    ("RunOperator", PERSON),
-    ("Analyst", PERSON),
-    ("Reviewer", PERSON),
-    ("Approver", PERSON),
-    ("SignedBy", PERSON),
-    ("creator", PERSON),
-    ("lastModifiedBy", PERSON),
-    ("@LastModifiedBy", PERSON),
-    ("@CreatedBy", PERSON),
-    ("@Operator", PERSON),
-    ("@Username", PERSON),
-    ("@UserName", PERSON),
-    ("Parameter[ID_Method_CreatedBy]/Value", PERSON),
-    ("Parameter[ID_Method_ModifiedBy]/Value", PERSON),
-    ("CustomField[CreatedByUserDisplayName]/Value", PERSON),
-    ("SampleName", TYPED),
-    ("@SampleName", TYPED),
-    ("SampleDescription", TYPED),
-    ("@SampleDescription", TYPED),
-    ("SampleLabel", TYPED),
-    ("@SampleLabel", TYPED),
-    ("ExpectedBarcode", TYPED),
-    ("@ExpectedBarcode", TYPED),
-    ("SequenceName", TYPED),
-    ("@SequenceName", TYPED),
-    ("DataFileName", TYPED),
-    ("anyType/Description", TYPED),
-    ("anyType/Label", TYPED),
-    ("IdentParam/Name", TYPED),
-    ("IdentParam/Description", TYPED),
-    ("DocInfo/Description", TYPED),
-    ("CustomField/Value", TYPED),
-    ("ProjectID", TYPED),
-    ("LimsID", TYPED),
-    ("ClientName", TYPED),
-    ("Comment", TYPED),
-    ("Comments", TYPED),
-    ("@Comment", TYPED),
-    ("Note", TYPED),
-    ("Notes", TYPED),
-    ("Reason", TYPED),
-    ("subject", TYPED),
-    ("description", TYPED),
-    ("keywords", TYPED),
-    ("Name", KEPT),
-    ("Description", KEPT),
-    ("Value", KEPT),
-    ("Version", KEPT),
-    ("Algorithm", KEPT),
-    ("Dil", KEPT),
-    ("Mult", KEPT),
-    ("OriginalFilePath", KEPT),
-    ("Path", KEPT),
-    ("ExternalResultPath", KEPT),
-    ("ContentIntegrity", KEPT),
-    ("ContentType", KEPT),
-    ("SourceType", KEPT),
-    ("AcquisitionSoftware", KEPT),
-    ("FirmwareRevision", KEPT),
-    ("Manufacturer", KEPT),
-    ("PartNo", KEPT),
-    ("SerialNo", KEPT),
-    ("ProdNo", KEPT),
-    ("InjectionSourceInfo", KEPT),
-    ("InjectorPosition", KEPT),
-    ("Message", KEPT),
-    ("Status", KEPT),
-    ("Position", KEPT),
-    ("ChannelName", KEPT),
-    ("DetectorName", KEPT),
-    ("DeviceName", KEPT),
-    ("Type", KEPT),
-    ("Application", KEPT),
-    ("FromNamespace", KEPT),
-    ("ToNamespace", KEPT),
-    ("DeletionOrigin", KEPT),
-    ("DeletionType", KEPT),
-    ("Technique", KEPT),
-    ("PackagingMode", KEPT),
-    ("BracketingMode", KEPT),
-    ("SampleBracketingType", KEPT),
-    ("DocID", KEPT),
-    ("CompoundName", KEPT),
-    ("DataAnalysisSoftware", KEPT),
-    ("Integrator", KEPT),
-    ("ManualModification", KEPT),
-    ("NoiseType", KEPT),
-    ("Category", KEPT),
-    ("TransformationState", KEPT),
-    ("TransformationChainState", KEPT),
-    ("ExpectedSignal", KEPT),
-    ("QuantitationType", KEPT),
-    ("SpectraConfirmResult", KEPT),
-    ("BaselineCode", KEPT),
-    ("BaselineModel", KEPT),
-    ("AcquisitionMethod", KEPT),
-    ("AnalysisMethod", KEPT),
-    ("BracketType", KEPT),
-    ("DescriptionId", KEPT),
-    ("DescriptionName", KEPT),
-    ("HashKey", KEPT),
-    ("LocationId", KEPT),
-    ("LocationName", KEPT),
-    ("RunType", KEPT),
-    ("SampleType", KEPT),
-    ("TriggerType", KEPT),
-    ("Vial", KEPT),
-    ("_x003C_SequenceActionType_x003E_k__BackingField", KEPT),
-    ("InjectionSource", KEPT),
-    ("InjectionVolumeUnits", KEPT),
-    ("Encoding", KEPT),
-    ("Units", KEPT),
-    ("@unit", KEPT),
-    ("@val", KEPT),
-    ("@id", KEPT),
-    ("@ver", KEPT),
-    ("@Name", KEPT),
-    ("@Description", KEPT),
-    ("@Algorithm", KEPT),
-    ("@calibPeakRole", KEPT),
-    ("@InjectorPosition", KEPT),
-    ("@BracketingType", KEPT),
-    ("@InstrumentName", KEPT),
-    ("@SampleType", KEPT),
-    ("@AcqMethodName", KEPT),
-    ("@DaMethodName", KEPT),
-    ("@RawDataFileName", KEPT),
-    ("@InjectionId", KEPT),
-    ("@SampleSetupId", KEPT),
-    ("@key", KEPT),
-    ("@schemaversion", KEPT),
-    ("@type", KEPT),
-    ("@nil", KEPT),
-    ("title", KEPT),
-    ("CustomField[Column2]/Value", KEPT),
-    ("CustomField[InternalModuleId]/Value", KEPT),
-    ("CustomField[OriginalApplicationName]/Value", KEPT),
-    ("CustomField[IsCombined]/Value", KEPT),
-    ("CustomField[CalibrationGroupsAreCorrect]/Value", KEPT),
+/// The fields of an OpenLab file that name a person, by path, by path with the names in its brackets left out, or
+/// by last part.
+const PERSON_FIELDS: &[&str] = &[
+    "Username",
+    "UserName",
+    "CreatedByUser",
+    "ModifiedByUser",
+    "RunOperator",
+    "Analyst",
+    "Reviewer",
+    "Approver",
+    "SignedBy",
+    "creator",
+    "lastModifiedBy",
+    "@LastModifiedBy",
+    "@CreatedBy",
+    "@Operator",
+    "@Username",
+    "@UserName",
+    "Parameter[ID_Method_CreatedBy]/Value",
+    "Parameter[ID_Method_ModifiedBy]/Value",
+    "CustomField[CreatedByUserDisplayName]/Value",
 ];
-static RULES: std::sync::LazyLock<BTreeMap<&str, &str>> =
-    std::sync::LazyLock::new(|| FIELDS.iter().copied().collect());
+static PERSONS: std::sync::LazyLock<BTreeSet<&str>> =
+    std::sync::LazyLock::new(|| PERSON_FIELDS.iter().copied().collect());
 const XML_TAG: &str = r#"(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*(/?)>"#;
 const XML_ATTRIBUTE: &str = r#"([^\s=]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"#;
-const NUMBER: &str = r#"[-+\d.eE:TZ ,/;]*|[0-9a-fA-F-]{32,36}|true|false|True|False"#;
-const DRIVE_PATH: &str =
-    r#"[A-Za-z]:[\\/](?:[^<>"'&\r\n]|&(?:amp|apos|#0*3[89]|#[xX]0*2[67]);|'[^<>"'&/\s])*"#;
 const PLACEHOLDER: &str = "TODO: need user name here";
 
 /// Offset of each decoded UTF-8 boundary in the original Latin-1 or UTF-16LE view.
@@ -412,53 +284,6 @@ fn scan_fields<'a>(source: &'a Text<'_>) -> Result<Vec<Field<'a>>, Error> {
     }
     Ok(fields)
 }
-fn scan_paths(source: &Text<'_>) -> Vec<(usize, usize)> {
-    let text = source.text.as_ref();
-    let mut spans = Vec::new();
-    let mut at = 0;
-    while let Some(m) = pattern!(Regex, DRIVE_PATH).find_at(text, at) {
-        if m.start() > 0 && text.as_bytes()[m.start() - 1].is_ascii_alphabetic() {
-            at = m.start() + 1;
-            continue;
-        }
-        let end = path_end(text, m.start()).max(m.end());
-        spans.push((source.at(m.start()), source.at(end)));
-        at = end;
-    }
-    spans
-}
-
-/// Where a path that starts at `start` of an XML `text` ends, by where it sits: in a comment or a CDATA section, at
-/// its end; in an element's text, at the next tag; in an attribute, at its quote (`DRIVE_PATH`, which this returns
-/// `start` for). A line break ends it anywhere. A path in a comment or in text may hold any character but those, such
-/// as a raw & or an apostrophe and a space, so no part of it is left.
-fn path_end(text: &str, start: usize) -> usize {
-    let before = &text[..start];
-    let opened = |open: &str, close: &str| {
-        before
-            .rfind(open)
-            .is_some_and(|o| before.rfind(close).is_none_or(|c| c < o))
-    };
-    let close = if opened("<!--", "-->") {
-        "-->"
-    } else if opened("<![CDATA[", "]]>") {
-        "]]>"
-    } else if before
-        .rfind('<')
-        .is_none_or(|lt| before.rfind('>').is_some_and(|gt| gt > lt))
-    {
-        "<"
-    } else {
-        return start;
-    };
-    let rest = &text[start..];
-    let stop = [rest.find(close), rest.find(['\r', '\n'])]
-        .into_iter()
-        .flatten()
-        .min()
-        .unwrap_or(rest.len());
-    start + rest[..stop].trim_end().len()
-}
 
 pub const SYSTEM_LOGINS: &[&str] = &[
     "",
@@ -476,139 +301,32 @@ pub(crate) fn login(text: &str) -> bool {
     names_a_person(text) && text.trim() != PLACEHOLDER
 }
 
-/// The rule `FIELDS` gives a field of the OpenLab file `name`, lowercase: by its whole path, then with the names in
-/// its brackets left out, then by its last part.
-fn rule_of(name: &str, field: &str) -> Option<&'static str> {
-    let injection = name.ends_with("/injectionacaml");
-    let sequence = name.contains(".sqx!");
-    let rule = |field: &str| match field {
-        "DocInfo/Description" if injection => Some(KEPT),
-        "coreProperties/title" if sequence => Some(TYPED),
-        _ => RULES.get(field).copied(),
-    };
-    rule(field)
-        .or_else(|| {
-            field
-                .contains('[')
-                .then(|| pattern!(Regex, r"\[.*\]").replace(field, ""))
-                .and_then(|s| rule(&s))
-        })
-        .or_else(|| rule(field.rsplit('/').next().unwrap_or("")))
+/// Whether a field of an OpenLab file names a person (`PERSON_FIELDS`): by its whole path, then with the names in its
+/// brackets left out, then by its last part.
+fn names_person(field: &str) -> bool {
+    PERSONS.contains(field)
+        || field.contains('[')
+            && PERSONS.contains(pattern!(Regex, r"\[.*\]").replace(field, "").as_ref())
+        || PERSONS.contains(field.rsplit('/').next().unwrap_or(""))
 }
 
-/// Whether the cleaner masks a field of rule `rule` that holds `text`: what names a person or what one typed, unless
-/// it is markup escaped as text.
-fn masked(rule: Option<&str>, text: &str) -> bool {
-    matches!(rule, Some(PERSON | TYPED)) && !text.starts_with("&lt;")
-}
-
-/// Each string of an XML file as its software wrote it: each element's text and attribute value, by its path of element
-/// names, with the name of a field its parent names written as `[]`, since a lab may name one, and each comment's and
-/// CDATA section's text.
-pub(crate) fn kept_strings(data: &[u8]) -> Result<Vec<Kept>, Error> {
-    let source = Text::from_xml(data)?;
-    let encoding = if data.starts_with(b"\xff\xfe") {
-        Encoding::Utf16Le
-    } else if data.starts_with(b"\xfe\xff") || data.first() == Some(&0) {
-        Encoding::Utf16Be
-    } else if data.get(1) == Some(&0) {
-        Encoding::Utf16Le
-    } else {
-        Encoding::Utf8
-    };
-    let kept = |field: String, start: usize, end: usize| Kept {
-        xml: true,
-        ..Kept::new(field, start, end, encoding)
-    };
-    let mut out: Vec<Kept> = scan_fields(&source)?
-        .into_iter()
-        .map(|(start, end, field, _)| {
-            kept(
-                pattern!(Regex, r"\[[^\]]*\]")
-                    .replace_all(&field, "[]")
-                    .into_owned(),
-                start,
-                end,
-            )
-        })
-        .collect();
-    for m in pattern!(Regex, r"(?s)<!--(.*?)-->|<!\[CDATA\[(.*?)\]\]>").captures_iter(&source.text)
-    {
-        for (group, field) in [(1, "comment"), (2, "CDATA")] {
-            if let Some(g) = m.get(group) {
-                out.push(kept(field.into(), source.at(g.start()), source.at(g.end())));
-            }
-        }
-    }
-    Ok(out)
-}
-
-pub fn written_values<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    let whole = [
-        ".acaml",
-        "/injectionacaml",
-        "/injection.acmd",
-        "/samplelistpart",
-    ]
-    .iter()
-    .any(|s| name.ends_with(s));
-    let source = Text::from_xml(data)?;
-    let mut out = Vec::new();
-    for (start, end, field, text) in scan_fields(&source)? {
-        let rule = rule_of(name, &field);
-        if rule.is_none() && whole && !pattern!(Regex, &format!(r"\A(?:{NUMBER})\z")).is_match(text)
-        {
-            return Err(Error::Refused(UNCLASSIFIED));
-        }
-        if masked(rule, text) {
-            out.push(Value::placed_encoded(
-                data,
-                start,
-                end,
-                rule == Some(PERSON) && login(&crate::html::unescape(text)),
-                source.encoding,
-            ));
-        }
-    }
-    out.extend(
-        scan_paths(&source)
-            .into_iter()
-            .map(|(a, b)| Value::placed_encoded(data, a, b, false, source.encoding)),
-    );
-    if name.ends_with(".acaml") {
-        let parsed = super::parse_acaml(data)?;
-        let mut given = BTreeSet::new();
-        for v in &out {
-            let value = std::str::from_utf8(v.value).map_err(|e| Error::Invalid(e.to_string()))?;
-            given.insert(crate::html::unescape(value).trim().to_owned());
-        }
-        if parsed
-            .logins
-            .iter()
-            .chain(parsed.injections.iter().map(|i| &i.sample_name))
-            .any(|s| !s.is_empty() && !given.contains(s))
-        {
-            return Err(Error::Refused(UNGIVEN));
-        }
-    }
-    Ok(out)
-}
-
-/// Where each field of the OpenLab XML file `name`, lowercase, sits that the cleaner keeps as it was written, such as
-/// a module's or a method's name or a message the software wrote: every element's text and attribute value it does
-/// not mask (`written_values`), as byte offsets in `data`. Text outside every field, such as a comment, is in none.
-pub fn kept_fields(name: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
+/// The person fields of an OpenLab XML file: each field `PERSON_FIELDS` names whose text is a login (`login`) and not
+/// markup escaped as text, as placed values the cleaner masks.
+pub fn written_values<'a>(data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let source = Text::from_xml(data)?;
     Ok(scan_fields(&source)?
         .into_iter()
-        .filter(|(_, _, field, text)| !masked(rule_of(name, field), text))
-        .map(|(start, end, _, _)| (start, end))
+        .filter(|&(_, _, ref field, text)| {
+            names_person(field) && !text.starts_with("&lt;") && login(&crate::html::unescape(text))
+        })
+        .map(|(start, end, _, _)| Value::placed_encoded(data, start, end, true, source.encoding))
         .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn bare_tags_and_the_fallback_scan_the_same_markup() {
@@ -672,14 +390,9 @@ mod tests {
                 .collect();
             assert_eq!(
                 spans[&format!("Parameter[{label}]/Value")],
-                encode(r"C:\数据")
+                encode("C:\\\u{6570}\u{636e}")
             );
-            assert_eq!(spans["@Name"], encode("值"));
-            let paths: Vec<&[u8]> = scan_paths(&source)
-                .into_iter()
-                .map(|(a, b)| &data[a..b])
-                .collect();
-            assert_eq!(paths, [encode(r"C:\数据")]);
+            assert_eq!(spans["@Name"], encode("\u{503c}"));
         }
     }
 }

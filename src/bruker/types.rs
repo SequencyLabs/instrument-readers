@@ -1,8 +1,6 @@
 //! Typed records and byte-accounting structures for Bruker TopSpin non-signal files.
 
-use crate::document::contains_han;
 use crate::error::{InstrumentError, Result};
-use crate::written::{Encoding, Kept, Kind};
 
 /// Text encoding of a string field inside a Bruker TopSpin file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +47,10 @@ pub enum StringRole {
 }
 
 impl StringRole {
-    /// Whether bytes in this role are masked before shipping to buyers.
+    /// Whether a lab writes this role's text: a person, a path, a host, a dataset name, a title or an identifier,
+    /// rather than the vendor. Only a person's is masked (`is_personal`).
     #[must_use]
-    pub const fn is_masked(self) -> bool {
+    pub const fn is_lab_text(self) -> bool {
         matches!(
             self,
             Self::Owner
@@ -159,39 +158,6 @@ pub struct ParsedBrukerFile {
     pub strings: Vec<StringField>,
 }
 
-impl ParsedBrukerFile {
-    /// What each string is, for the cleaner's check of the strings it keeps (`written::kept`): masked by its role
-    /// (`StringRole::is_masked`), a date or a timestamp as a number, and a vendor header, parameter, constant or
-    /// audit process as a constant the parser read from its closed tables.
-    #[must_use]
-    pub(crate) fn classify_strings(&self) -> Vec<Kept> {
-        self.strings
-            .iter()
-            .filter(|s| s.start < s.end)
-            .map(|s| {
-                let kind = match s.role {
-                    StringRole::Owner
-                    | StringRole::User
-                    | StringRole::LoginStamp
-                    | StringRole::AuditWho
-                    | StringRole::XmlPerson
-                    | StringRole::Path
-                    | StringRole::AuditHost
-                    | StringRole::DatasetName
-                    | StringRole::SampleTitle
-                    | StringRole::LabIdentifier => Kind::Masked,
-                    StringRole::Timestamp => Kind::Number,
-                    StringRole::VendorHeader
-                    | StringRole::VendorParam
-                    | StringRole::AuditProcess
-                    | StringRole::VendorConstant => Kind::Constant,
-                };
-                Kept::new(format!("{:?}", s.role), s.start, s.end, Encoding::Utf8).of(kind)
-            })
-            .collect()
-    }
-}
-
 /// Contiguous byte-span builder that guarantees every byte from `0..data.len()` is accounted for
 /// with no gaps and no overlaps.
 pub(crate) struct SpanBuilder<'a> {
@@ -291,15 +257,9 @@ impl<'a> SpanBuilder<'a> {
             )));
         }
         let slice = &self.data[self.pos..end];
-        let text = std::str::from_utf8(slice).map_err(|_| {
+        std::str::from_utf8(slice).map_err(|_| {
             InstrumentError::InvalidBruker(format!("invalid UTF-8 at byte {}", self.pos))
         })?;
-        if !role.is_masked() && contains_han(text) {
-            return Err(InstrumentError::InvalidBruker(format!(
-                "unexpected Han text in unmasked field at byte {}",
-                self.pos
-            )));
-        }
         let encoding = if slice.is_ascii() {
             StringEncoding::Ascii
         } else {

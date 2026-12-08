@@ -1,8 +1,15 @@
-# One reader, two writers
+# One reader, one open writer
 
-Each instrument format has one reader and two writers. The reader turns a lab's files into one typed document. The vendor writer builds a new vendor-format file from that document, and the open writer builds open-format files from it. Neither writer ever copies a byte from the lab's files.
+Each instrument format has one reader and one open writer. The reader turns a lab's files into one typed document, and the open writer builds open-format files from it. The open writer never copies a byte from the lab's files.
 
-The document is the single source of truth. A value the reader did not decode is not in the document, so no writer can ship it. The coverage check below catches a gap in a reader, because every byte the reader skipped must be a dropped region, and a non-zero one must be named in the format's `ALLOWED_DROPPED`. A gap never shows up as lab text in a buyer's hands.
+The document is the single source of truth for open-format data. A value the reader did not decode is not in the document, so the open writer cannot ship it. The coverage check below catches a gap in a reader, because every byte the reader skipped must be a dropped region, and a non-zero one must be named in the format's `ALLOWED_DROPPED`.
+
+A release picks open or vendor files per format, and never ships both forms of the same run (the owner's decision of 2026-12-08):
+
+- open-format data, where the format has an open writer and the release asks for open. Only formats with no standard converter get an open writer: Bruker NMR, LC (Shimadzu `.lcd`, Chromeleon, ChemStation and OpenLab, but not their MS data), MestReNova `.mnova`, ANDI `.cdf`, and the OMNIC `.spa` and UV readers.
+- vendor files otherwise. Every MS vendor format (Thermo `.raw`, Waters `.raw`, Agilent MassHunter `.d`, and any MS data inside ChemStation or OpenLab) ships only as vendor files, which buyers convert themselves with msconvert. The buyer sample ships vendor files for every format. No open-format data reaches a release yet, so today every release that lists `instrument` in its product's `files` ships vendor files.
+
+Vendor files are the lab's own files, masked in place by `src/written` (see [Vendor files](#vendor-files)). We do not build vendor files from the document: the owner dropped the vendor writers on 2026-12-08.
 
 ## Scope, as of December 8, 2026
 
@@ -11,12 +18,12 @@ This section overrides the rest of this file where they differ:
 - readers serve the open-format writers. They type only the measurement and the acquisition settings an allowlist names.
 - every other metadata byte is a dropped region. It needs no source, no typing and no text slot.
 - the flip checks apply to what is read. A dropped region passes when its flips leave the document as it was.
-- vendor-format writers are dropped. A vendor file ships only when a buyer picks it instead of open data, with known person fields masked.
+- vendor-format writers are dropped. A vendor file ships, with known person fields masked, for a format with no open writer or a release that does not ask for open, never beside open data of the same run.
 - mass spectrometry data ships as vendor files only. No open writer takes it: buyers convert vendor MS files with ProteoWizard `msconvert`.
 - UV and diode-array absorbance with its wavelength goes to mzML, since the ANDI template has no place for a wavelength. A UV trace with no wavelength goes to mzML too when a point or a time is not exactly a 32-bit float, the ANDI template's type.
 - other detector channels go to ANDI, when the template and the reader's closed tables have a place for all they hold.
 
-This replaces cleaning in place: copying the lab's file and masking what the cleaner recognizes. Formats move to this contract one at a time. A format still on the old cleaner keeps it until its writers pass the checks below.
+For open-format data, this replaces cleaning in place: copying the lab's file and masking what the cleaner recognizes. Vendor files still go through the known-field mask (see [Vendor files](#vendor-files)).
 
 ## Where the code lives
 
@@ -33,18 +40,17 @@ Every format on this contract uses the shared types in the `crate::document` mod
 - `Source` and `Entry`, the source of a closed-table entry, recorded next to its value
 - the `Document` trait, which lists a document's fields, text slots and dropped regions, exposes `ALLOWED_DROPPED`, and builds its neutral measurements, a `Vec<Measurement>`. Its `withheld()` lists the data the document holds that the measurements leave out, each a `WithheldMeasurement`: the regions that hold it, a name `ALLOWED_WITHHELD` lists with its reason, and its counts. Both default to empty.
 
-A region names its file by position in the list of files the reader was given, not by name. A file name in a lab's folder or archive can be lab text, and a region is public to every caller. A reader of a folder takes its files in a fixed order, such as sorted by name. A reader of an archive takes the archive's members as its files, in the archive's order. The container's own bytes are not in that list, since the vendor writer lays out its own container.
+A region names its file by position in the list of files the reader was given, not by name. A file name in a lab's folder or archive can be lab text, and a region is public to every caller. A reader of a folder takes its files in a fixed order, such as sorted by name. A reader of an archive takes the archive's members as its files, in the archive's order. The container's own bytes are not in that list.
 
 Each format has:
 
 - a reader, `src/<format>/document.rs`, whose `read_document` returns a `Decoded`: the format's document type, which implements `Document`, and the `ReviewTexts` that hold its text slots' values
-- a vendor writer, `src/rebuild/<format>.rs`, whose `write` takes the document and returns bytes
 - `ALLOWED_DROPPED`, a constant in the format's module that names each dropped region the format allows, with its reason. The harness reads it, and the format README quotes it.
 - `ALLOWED_WITHHELD`, when the format withholds data from its open writers: each name, with its reason. The harness reads it, and the format README quotes it.
 - a README that says which document fields the open files carry and which stay in the vendor file only
 - a module in the `contract` test that implements its `Format` hooks: fixtures, the reader, the checksum and length fix-up, and the counts its headers declare
 
-The format has no other decoder. Plots, the cleaner and every other caller read the document. When a format moves to this contract, its older decode functions are rebuilt on the document and their own parsing is deleted. A helper that reads only part of a file, such as one scan by byte range, calls the same field decoders the reader uses. `src/written` is the old cleaner. A format's cleaner, and every table the new reader takes from it, moves out or is deleted once the format's vendor writer passes the checks.
+The format has no other decoder. Plots and every other caller read the document. When a format moves to this contract, its older decode functions are rebuilt on the document and their own parsing is deleted. A helper that reads only part of a file, such as one scan by byte range, calls the same field decoders the reader uses. `src/written` masks the person fields of vendor files, as the next section says.
 
 ## The document
 
@@ -61,7 +67,7 @@ A folder or archive is read in full. Every file in it is either decoded or recor
 
 ### Numbers
 
-Every scalar number field declares its `Domain`: an integer or decimal range, or a grammar such as a timestamp. A value outside its domain fails the read. A number field is a scalar the instrument measured or set, such as a temperature, a flow, a frequency, a bench parameter or an acquisition time. The document holds it and the vendor writer carries it exactly, and the open writer carries it too when the format README says so. Its domain is the only guard on it: bytes that read as a value inside the domain are carried as that value, whatever wrote them. A number stored as digits in text is parsed into a number with a domain. Its digit string is never kept.
+Every scalar number field declares its `Domain`: an integer or decimal range, or a grammar such as a timestamp. A value outside its domain fails the read. A number field is a scalar the instrument measured or set, such as a temperature, a flow, a frequency, a bench parameter or an acquisition time. The document holds it, and the open writer carries it exactly when the format README says so. Its domain is the only guard on it: bytes that read as a value inside the domain are carried as that value, whatever wrote them. A number stored as digits in text is parsed into a number with a domain. Its digit string is never kept.
 
 An array needs no domain if it holds measured values: intensities, m/z values, absorbances, FID points, retention times, status readings and calibration coefficients. The offset and count of every array come from header fields in the measurement's own files, never from where the reader happens to stop. Bit flags and other arrays that are not measured values are decoded into numbers or constants element by element.
 
@@ -75,34 +81,18 @@ A value missing from a closed table becomes a text slot. If a writer needs the v
 
 ### Text slots
 
-A text slot holds the lab's value only for review. No writer writes it, and that includes stored English translations. The open writer leaves it out. The vendor writer writes it blank: zero bytes at the format's fixed length in a fixed-width binary field, a zero length in a length-prefixed one, or the format's empty value in a text format, such as `<>` in a Bruker parameter file. The lab's string length never shows in the output.
+A text slot holds the lab's value only for review. The open writer leaves it out.
 
-Lab text is kept out of the writers' types. A document's `Text` holds only the slot's region and encoding. The slot's bytes are in a separate review store, `ReviewTexts`, keyed by region, which `read_document` returns beside the document in a `Decoded`. The internal pipeline takes both: the review app reads the store, and so does linking a reading by its run name. A vendor writer takes the document alone, and an open writer takes a `Measurement`, so no writer can reach a slot's value through the types it is given. `ReviewTexts` implements no `Display`, `Deref`, `AsRef` or `Serialize`, and its `Debug` shows only how many slots it holds. The harness checks that each reader's store holds exactly the document's text slots, each holding the file's bytes at its region.
+Lab text is kept out of the writers' types. A document's `Text` holds only the slot's region and encoding. The slot's bytes are in a separate review store, `ReviewTexts`, keyed by region, which `read_document` returns beside the document in a `Decoded`. The internal pipeline takes both: the review app reads the store, and so does linking a reading by its run name. An open writer takes a `Measurement`, so it cannot reach a slot's value through the types it is given. `ReviewTexts` implements no `Display`, `Deref`, `AsRef` or `Serialize`, and its `Debug` shows only how many slots it holds. The harness checks that each reader's store holds exactly the document's text slots, each holding the file's bytes at its region.
 
-## The vendor writer
+## Vendor files
 
-The vendor writer builds the vendor file from nothing. A binary file starts as a zeroed buffer. A text file, such as a Bruker `acqus`, a Waters `_HEADER.TXT` or an OpenLab XML file, is written line by line from the document in the format's own layout. The writer writes:
+A buyer who takes vendor files gets the lab's own files, not files we rebuild. Before one ships, `written::clean` does two things:
 
-- every number and constant at the place the format puts it
-- each text slot blank, as above
-- every structure field recomputed: offsets, lengths, checksums, `.chk` files, archive directories and padding
+- it masks each person field the format's reader locates, such as an operator, a user, a login, an analyst, an author or a signer. It writes an X over each byte of the field, in the field's own encoding, so the file keeps its length and the vendor's software still opens it. A field is a person's when its reader says so, or when the bytes before it name one (`PERSONAL` in `src/written/patterns.rs`).
+- it reads every file it changed again, and refuses the artifact when the reader's measurements changed, when a byte changed outside a person field, or when a person field is still unmasked.
 
-In a binary file, bytes the format needs but the document does not hold are zero. Dropped regions are not written. The writer lays the file out without them, so offsets can differ from the lab's file.
-
-The container is ours. That covers zip, OLE2 and netCDF files, folders and the files in them:
-
-- no comments, extra fields or unused space we did not lay out
-- file, folder and member names are vendor constants, such as `fid`, `acqus` or `_FUNC001.DAT`, or names the release makes. A processing folder such as Bruker `pdata/3` is renumbered from 1.
-- container timestamps, such as zip times, OLE2 times and file modification times, are a fixed value
-
-An acquisition time that the format stores in its own header is a measured number, not container metadata. It ships with the measurement.
-
-Our own reader reading a vendor file back proves only that the reader and the writer agree. Open-source readers of vendor formats do not prove more: they are reverse-engineered, they read only part of a file, and they accept files the vendor's software rejects. Before we offer a format's vendor files to buyers, its rebuilt files must also pass two checks, tracked in [issue #1686](https://github.com/SequencyLabs/sequencylabs/issues/1686):
-
-- the vendor's own reader library, such as Thermo RawFileReader or the vendor DLLs that ProteoWizard `msconvert` loads, reads every rebuilt fixture to the document's values
-- a chemist opens a handful of rebuilt files in the vendor's software and confirms they display and process normally
-
-Bruker TopSpin, Chromeleon, OpenLab, LabSolutions and MestReNova have no reader library we can call, so their formats need only the chemist's check.
+Nothing else holds or changes a vendor file for personal data. The cleaner does not search a file for names, catalog numbers or Chinese, and it does not refuse a file because its reader skips bytes. It keeps each file at the lab's path and in the lab's encoding: a Waters `_extern.inf` in GBK or `_inlet.inf` in Windows-1252 is decoded only so its reader can locate its person fields, which are masked in the file's own bytes. A format whose reader locates no person field ships its files as the lab wrote them. A file of a format with person fields whose reader cannot read it is held, since its person fields cannot be found.
 
 ## The open writer
 
@@ -181,9 +171,9 @@ The writers in `src/export` take a neutral measurement and return bytes. They ne
 One test harness, the `contract` integration test, runs these checks for every format on this contract through the `Document` trait:
 
 - coverage: every byte of every file in the lab's folder or archive maps to a field or to a dropped region. A dropped region that is not all zero fails the check unless the format's `ALLOWED_DROPPED` names it.
-- read-back: the vendor writer's output reads back to the same document, except that text slots are blank, dropped regions are absent and structure fields are recomputed. The harness compares the documents with their `PartialEq`, which every `Document` implements to compare what the document holds, floats by their bits, and not where it lies or which text slots it has. It requires every text slot in the rebuilt files to be all zero bytes, and runs coverage on them. A slot blanked to a zero length may read back as no slot. A format with no vendor writer yet is listed in `NO_VENDOR_WRITER_YET`, and the check fails for a format that is listed but has a writer, or has none but is not listed.
+- read-back: a vendor writer's output reads back to the same document, except that text slots are blank, dropped regions are absent and structure fields are recomputed. No format has a vendor writer, and none will be built, so every format is listed in `NO_VENDOR_WRITER_YET` and the harness skips this check.
 - injection: the harness plants probes in a fixture at every byte offset, then recomputes the fixture's checksums and lengths so the read does not fail on them. Each probe is at least four bytes: a name, a notebook code, Chinese in UTF-8, GBK and UTF-16, and full-width digits. A probe must not appear as a contiguous run of bytes in either writer's output, except inside held values: measured values and number fields that the document holds, each inside its domain. Planting a probe there is allowed, because the reader cannot tell it from a value the instrument measured or set, and the writers carry it exactly as numbers. The domain is the only guard: a probe whose bytes read as an in-domain value survives as that value, and no range can stop that. A probe that spans a held value and a field that is not one must not survive. Whether a probe lies in held values is decided from the document read from the probed files. The harness also searches each output for the probe's text in UTF-8, UTF-16 and GBK, so a writer that decodes and re-encodes a value fails too. A format passes only if some probes were read in held values, and some in a text slot when its fixtures have one, so a fix-up hook that makes every read fail cannot pass.
-- honesty: every byte of every field, whatever its kind, must be one the reader holds or checks. The harness flips each bit of every field byte in turn, recomputes checksums and lengths, and reads the result, which must do what the doc of `FieldKind` in `src/document/mod.rs` says for the byte's kind. That doc is the one statement of the rule. When the fix-up undoes the flip, because it recomputes the flipped byte itself, such as a checksum or a length, the harness reads the flipped files without the fix-up, so the reader must check that byte. A format that tags bytes measured to exempt them from injection, or tags them a constant or structure, without holding them, fails. Injection alone cannot catch the last two while a format has no vendor writer: its only output is numbers, so lab text in an unheld constant or structure byte would pass until a vendor writer copied it.
+- honesty: every byte of every field, whatever its kind, must be one the reader holds or checks. The harness flips each bit of every field byte in turn, recomputes checksums and lengths, and reads the result, which must do what the doc of `FieldKind` in `src/document/mod.rs` says for the byte's kind. That doc is the one statement of the rule. When the fix-up undoes the flip, because it recomputes the flipped byte itself, such as a checksum or a length, the harness reads the flipped files without the fix-up, so the reader must check that byte. A format that tags bytes measured to exempt them from injection, or tags them a constant or structure, without holding them, fails. Injection alone cannot catch the last two: the open writer's only output is numbers, so lab text in an unheld constant or structure byte would pass it.
 - coder tails: a coder tail is at most the last two bytes of an arithmetic-coded segment of measured data, such as an MQ coder's termination bytes in JPEG 2000 (T.800 Annex C). The coder may not use every bit of its final bytes, so honesty allows a flip there to leave the document and its text slots equal, and `Tally::coder_slack` counts those flips. A flip that leaves the document equal but changes a text slot fails. Coverage fails a coder tail longer than 2 bytes, or one whose previous region in its file is not a Measured field. Injection still searches coder tails, since the document does not hold them, and they are fields, so the dropped-flip check does not flip them. A format tags bytes a coder tail only when its README cites the coder's standard; a reviewer checks the citation.
 - dropped flips: a dropped byte is never read into the document. The reader may check it and refuse. The harness flips each bit of every byte of every dropped region in turn, recomputes checksums and lengths as honesty does, and reads the result. The read must refuse, or give a document and text slots equal to the unflipped read's. A flip that changes either fails, and the failure names the format, the dropped region's name, the file, the byte and the bit. Coverage cannot catch this: a reader that drops a byte yet folds it into a value it decodes passes coverage, and honesty never flips the byte.
 - registration: `contract` in `tests/contract/harness/registry.rs` places every `VendorFormat` on the contract or not yet, in one exhaustive match, so a new format does not compile until it is placed. A format module names its `VendorFormat`, and the harness fails it while the match does not place that format on the contract.

@@ -516,9 +516,9 @@ fn parse_angle_scalar(
             "unknown multiline JCAMP string key ##${param}= at byte {val_start}"
         ))
     })?;
-    if !role.is_masked() {
+    if !role.is_lab_text() {
         return Err(InstrumentError::InvalidBruker(format!(
-            "unmasked multiline JCAMP key ##${param}= at byte {val_start}"
+            "vendor multiline JCAMP key ##${param}= at byte {val_start}"
         )));
     }
     emit_private_key_header(b, data, param, val_start)?;

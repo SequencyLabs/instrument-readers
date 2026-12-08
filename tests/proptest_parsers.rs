@@ -705,7 +705,7 @@ proptest! {
         let _ = mnova::zlib_streams(&data);
         let _ = mnova::parse_embedded(&data);
         let _ = mnova::parse_rows(&data);
-        let placed = mnova::parse_measurements(&data);
+        let _ = mnova::parse_measurements(&data);
         let axes = mnova::parse_axes(&data);
         for axis in axes.iter().take(4) {
             let _ = axis.ppm(16);
@@ -713,7 +713,6 @@ proptest! {
         let _ = mnova::parse_spectra(&data);
         let _ = mnova::parse_j2k_frames(&data);
         let _ = mnova::document(&data);
-        let _ = mnova::unplaced(&data, &placed);
     }
 
     #[test]
@@ -750,14 +749,12 @@ proptest! {
         ]);
         let text = String::from_utf8_lossy(&data);
         let _ = openlab::names_a_person(&text);
-        let _ = openlab::written_values("sequence.acaml", &data);
+        let _ = openlab::written_values(&data);
 
         let _ = omnic::parse_header(&data);
         let _ = omnic::parse_spa(&data);
         let _ = omnic::read_spa(&data);
-        if let Ok(doc) = omnic::parse_document(&data) {
-            let _ = omnic::select_fields_to_mask(&data, &doc);
-        }
+        let _ = omnic::parse_document(&data);
 
         if let Ok(doc) = uvspe::parse_document(&data) {
             let _ = uvspe::select_fields_to_mask(&data, &doc);
@@ -775,10 +772,7 @@ proptest! {
             uvtext::UvTextKind::Xls,
             uvtext::UvTextKind::Txt,
         ] {
-            if let Ok(doc) = uvtext::parse_document(kind, &data) {
-                let _ = uvtext::select_fields_to_mask(&data, &doc);
-            }
-            let _ = uvtext::kept_text_fields(kind, &data);
+            let _ = uvtext::parse_document(kind, &data);
         }
 
         let _ = waters::pair_has_complete_scan(&data, other.len());
@@ -854,7 +848,6 @@ proptest! {
                 }
             }
             let _ = written::compressed(path, &data);
-            let _ = written::encodings(path, &data);
             let _ = written::place(path);
         }
         let _ = written::mnova_document::read(&data);
@@ -868,24 +861,22 @@ proptest! {
                 prop_assert_eq!(parsed.len, d.len());
                 prop_assert!(parsed.spans.iter().all(|s| s.start <= s.end && s.end <= d.len()));
                 prop_assert!(parsed.mask_spans.iter().all(|s| s.start <= s.end && s.end <= d.len()));
-                prop_assert!(parsed.text_spans.iter().all(|&(a, b, _)| a <= b && b <= d.len()));
             }
         }
-        if let Ok(found) = written::spe::read(&data) {
-            prop_assert!(found.operators.iter().chain(&found.samples).all(|r| r.end <= data.len()));
+        if let Ok(found) = written::spe::operators(&data) {
+            prop_assert!(found.iter().all(|r| r.end <= data.len()));
             prop_assert!(written::spe::measured(&data).is_ok());
         }
     }
 
     #[test]
-    fn a_uv_spe_measure_ignores_only_its_operators_and_sample_names(
+    fn a_uv_spe_measure_ignores_only_its_operators(
         records in prop::collection::vec(prop::collection::vec(any::<u8>(), 525), 0..4),
         header in prop::collection::vec(any::<u8>(), 1050),
         flip in any::<prop::sample::Index>(),
     ) {
         let data = [header, records.concat()].concat();
-        let Ok(found) = written::spe::read(&data) else { return Ok(()); };
-        let typed: Vec<_> = found.operators.iter().chain(&found.samples).cloned().collect();
+        let Ok(typed) = written::spe::operators(&data) else { return Ok(()); };
         let mut masked = data.clone();
         for r in &typed {
             masked[r.clone()].fill(b'X');
@@ -940,16 +931,14 @@ proptest! {
         let mutated_spa = apply_mutations(&spa_seed, &mutations);
         let _ = omnic::parse_spa(&mutated_spa);
         let _ = omnic::read_spa(&mutated_spa);
-        if let Ok(doc) = omnic::parse_document(&mutated_spa) {
-            let _ = omnic::select_fields_to_mask(&mutated_spa, &doc);
-        }
+        let _ = omnic::parse_document(&mutated_spa);
         let _ = written::read("omnic", "ir.spa", &mutated_spa);
 
         let acaml_seed = build_acaml("SAMP01", "alice");
         let mutated_acaml = apply_mutations(&acaml_seed, &mutations);
         let _ = openlab::parse_acaml(&mutated_acaml);
         let _ = openlab::read_acaml(&mutated_acaml);
-        let _ = openlab::written_values("sequence.acaml", &mutated_acaml);
+        let _ = openlab::written_values(&mutated_acaml);
 
         let zip_seed = build_zip(&[
             ("sequence.acaml", &acaml_seed, true),
@@ -1018,9 +1007,7 @@ proptest! {
         let mutated_uv = apply_mutations(build_minimal_uvtext(), &mutations);
         let _ = uvtext::parse_uvtext(&mutated_uv);
         let _ = uvtext::read_uvtext(&mutated_uv);
-        if let Ok(doc) = uvtext::parse_document(uvtext::UvTextKind::All, &mutated_uv) {
-            let _ = uvtext::select_fields_to_mask(&mutated_uv, &doc);
-        }
+        let _ = uvtext::parse_document(uvtext::UvTextKind::All, &mutated_uv);
 
         let mutated_ns = apply_mutations(build_minimal_newstyle_data(), &mutations);
         let _ = newstyle::read_data(&mutated_ns);
@@ -1039,23 +1026,27 @@ proptest! {
         version in prop_oneof![Just(6u32), Just(14u32)],
     ) {
         let doc = build_mnova_doc(&owner, &comment, solvent, version);
-        let cleaned_once =
-            clean_mnova_document(&doc).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let cleaned_once = match clean_mnova_document(&doc) {
+            Err(written::Error::Refused(written::TOO_TIGHT)) => return Ok(()),
+            found => found.map_err(|e| TestCaseError::fail(e.to_string()))?,
+        };
         let cleaned_twice =
             clean_mnova_document(&cleaned_once).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
         prop_assert_eq!(cleaned_once.len(), doc.len());
         prop_assert_eq!(&cleaned_twice, &cleaned_once);
 
-        let owner_utf16be: Vec<u8> = owner.encode_utf16().flat_map(u16::to_be_bytes).collect();
-        prop_assert!(!cleaned_once.windows(owner_utf16be.len()).any(|w| w == owner_utf16be));
+        let owner_row = qt(&owner);
+        let rows = |data: &[u8]| data.windows(owner_row.len()).filter(|w| *w == owner_row.as_slice()).count();
+        prop_assert!(rows(&cleaned_once) < rows(&doc));
 
         let embedded: Vec<u8> = mnova::parse_embedded(&cleaned_once)
             .map_err(|e| TestCaseError::fail(e.to_string()))?
             .into_iter()
             .flat_map(|e| e.text)
             .collect();
-        prop_assert!(!embedded.windows(owner.len()).any(|w| w == owner.as_bytes()));
+        let owner_line = format!("##OWNER= {owner}");
+        prop_assert!(!embedded.windows(owner_line.len()).any(|w| w == owner_line.as_bytes()));
 
         let solvent_qt = qt(solvent);
         prop_assert!(cleaned_once.windows(solvent_qt.len()).any(|w| w == solvent_qt));
@@ -1156,7 +1147,7 @@ proptest! {
             .read_by_name("sequence.acaml")
             .map_err(|e| TestCaseError::fail(e.to_string()))?
             .unwrap();
-        prop_assert!(!acaml_after.windows(sample.len()).any(|w| w == sample.as_bytes()));
+        prop_assert!(acaml_after.windows(sample.len()).any(|w| w == sample.as_bytes()));
         prop_assert!(!acaml_after.windows(login.len()).any(|w| w == login.as_bytes()));
 
         let ch_after = parsed
@@ -1165,7 +1156,7 @@ proptest! {
             .unwrap();
         let sample_u16 = encode_utf16le(&sample);
         let login_u16 = encode_utf16le(&login);
-        prop_assert!(!ch_after.windows(sample_u16.len()).any(|w| w == sample_u16));
+        prop_assert!(ch_after.windows(sample_u16.len()).any(|w| w == sample_u16));
         prop_assert!(!ch_after.windows(login_u16.len()).any(|w| w == login_u16));
 
         let chk_after = parsed
@@ -1186,8 +1177,7 @@ proptest! {
             (
                 "bruker",
                 "acqus",
-                format!("##TITLE= {sample}\n##OWNER= {owner}\n$$ /data/{owner}/1/acqus\n")
-                    .into_bytes(),
+                format!("##TITLE= {sample}\n##OWNER= {owner}\n").into_bytes(),
                 owner.as_bytes().to_vec(),
             ),
             (
@@ -1209,13 +1199,13 @@ proptest! {
                 "omnic",
                 "ir.spa",
                 build_minimal_omnic(&sample),
-                sample.as_bytes().to_vec(),
+                Vec::new(),
             ),
             (
                 "andi",
                 "run.cdf",
                 build_minimal_cdf(&sample),
-                sample.as_bytes().to_vec(),
+                Vec::new(),
             ),
             (
                 "openlab",
@@ -1232,8 +1222,13 @@ proptest! {
                 .map_err(|e| TestCaseError::fail(format!("{format}/{path}: {e}")))?;
             prop_assert_eq!(once.len(), bytes.len());
             prop_assert_eq!(&twice, &once);
+            let count = |data: &[u8]| {
+                data.windows(forbidden.len().max(1))
+                    .filter(|w| *w == forbidden.as_slice())
+                    .count()
+            };
             prop_assert!(
-                !once.windows(forbidden.len()).any(|w| w == forbidden),
+                forbidden.is_empty() || count(&once) < count(&bytes),
                 "{format}/{path} still contained unmasked bytes"
             );
         }

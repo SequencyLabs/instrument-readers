@@ -9,7 +9,6 @@
 use std::collections::HashSet;
 
 use crate::error::{InstrumentError, Result};
-use crate::written::{Encoding, Kept, Kind};
 
 /// Header byte length (50 Pascal `ShortString[20]` slots).
 pub const HEADER_LEN: usize = 1050;
@@ -671,44 +670,4 @@ pub fn select_fields_to_mask(data: &[u8], doc: &ParsedSpe) -> Vec<MaskedField> {
 
     out.sort_unstable_by_key(|f| (f.start, f.end));
     out
-}
-
-/// What each string of a parsed UV quantitation file is, for the cleaner's check of the strings it keeps
-/// (`written::kept`): masked where `select_fields_to_mask` masks it, a number where its role is one the parser read
-/// as digits, a date or a time, and a vendor constant where it is blank, a unit the parser found in
-/// `KNOWN_CONCENTRATION_UNITS`, or a measurement mode it found among its few. A string of any other role that is not
-/// masked is text, which holds the file, as every byte of it is read.
-#[must_use]
-pub fn classify_strings(data: &[u8], doc: &ParsedSpe) -> Vec<Kept> {
-    let masked: HashSet<(usize, usize)> = select_fields_to_mask(data, doc)
-        .into_iter()
-        .map(|f| (f.start, f.end))
-        .collect();
-    doc.strings
-        .iter()
-        .map(|sf| {
-            let encoding = match sf.encoding {
-                StringEncoding::Ascii => Encoding::Utf8,
-                StringEncoding::Gbk => Encoding::Gbk,
-            };
-            let kind = if masked.contains(&(sf.start, sf.end)) {
-                Kind::Masked
-            } else if is_blank(&data[sf.start..sf.end]) {
-                Kind::Constant
-            } else {
-                match sf.role {
-                    StringRole::HeaderUnit | StringRole::MeasurementMode => Kind::Constant,
-                    StringRole::HeaderDate
-                    | StringRole::HeaderParam
-                    | StringRole::RowIndex
-                    | StringRole::MeasurementNumber
-                    | StringRole::MeasurementTime
-                    | StringRole::NumericStaleTail
-                    | StringRole::AuxiliaryNote => Kind::Number,
-                    _ => Kind::Text,
-                }
-            };
-            Kept::new(format!("{:?}", sf.role), sf.start, sf.end, encoding).of(kind)
-        })
-        .collect()
 }

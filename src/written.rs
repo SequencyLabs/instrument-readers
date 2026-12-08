@@ -1,27 +1,19 @@
 //! Values written by a lab into instrument files, located by byte offset or surrounding bytes.
 mod archive;
 mod clean;
-mod kept;
-mod words;
 pub use clean::*;
-pub use kept::*;
-pub use words::{ALONE, Pattern, RUN_MIN, RUN_MIN_UTF16, Words, runs};
 mod lcd;
 pub mod measure;
 pub mod mnova_document;
-pub mod own_names;
 mod patterns;
 mod registry;
-pub mod signal;
 pub mod spe;
-mod text;
 
-use crate::{ole, omnic, openlab, thermo, uvtext, waters};
+use crate::{ole, openlab, thermo, waters};
 pub use archive::*;
 use patterns::*;
 use regex::bytes::Regex;
 pub use registry::*;
-pub use text::*;
 
 /// The regex `$pat` compiles to, compiled once. Every pattern is a constant, so one that does not compile is a bug
 /// any test that reaches it finds.
@@ -37,8 +29,6 @@ macro_rules! pattern {
 }
 pub(crate) use pattern;
 
-pub const UNCLASSIFIED: &str = "an OpenLab file holds a field openlab.FIELDS does not name";
-pub const UNGIVEN: &str = "an OpenLab result set names a login or sample name no field gives";
 pub const NO_SLOT: &str = "a masked member no longer fits its slot in an OpenLab zip";
 
 #[derive(Debug, thiserror::Error)]
@@ -158,19 +148,6 @@ fn matches<'a>(re: &Regex, data: &'a [u8], groups: &[usize]) -> Vec<Value<'a>> {
     out
 }
 
-fn binary_paths(data: &[u8]) -> Vec<Value<'_>> {
-    [
-        (pattern!(Regex, BINARY_PATH_0), MaskEncoding::Bytes),
-        (pattern!(Regex, BINARY_PATH_1), MaskEncoding::Utf16Le),
-    ]
-    .into_iter()
-    .flat_map(|(p, enc)| {
-        p.find_iter(data)
-            .map(move |m| Value::placed_encoded(data, m.start(), m.end(), false, enc))
-    })
-    .collect()
-}
-
 /// What a person or the lab wrote into a MassHunter qualitative result (`QualResult.bin`), resolved
 /// byte-for-byte through the MS-NRBF object graph (`masshunter::parse_qual_result`). Any trailing
 /// stale bytes left after the last stream's `MessageEnd` are masked whole rather than held.
@@ -192,13 +169,6 @@ fn masshunter_xml(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
         .into_iter()
         .map(|m| Value::placed(data, m.start, m.end, m.personal))
         .collect())
-}
-
-/// Kept localized vendor text fields in a MassHunter XML file (both outer elements and escaped
-/// embedded XML such as `AcqMethod.xml`'s `RCDevicesXml`), returned as `(start, end, xml_depth)`
-/// UTF-8 byte spans for translation via `written::texts`.
-fn masshunter_xml_texts(data: &[u8]) -> Result<Vec<(usize, usize, u8)>, Error> {
-    Ok(crate::masshunter::parse_xml_file(data)?.text_spans)
 }
 
 fn andi(data: &[u8]) -> Vec<Value<'_>> {
@@ -227,13 +197,8 @@ fn andi(data: &[u8]) -> Vec<Value<'_>> {
     out
 }
 
-/// The fields the Bruker reader masks in `data`, the file at `path`. The cleaner skips its name scan on a
-/// byte-complete path, so the file there must be the JCAMP parameter file the path names, not another format the
-/// reader recognizes by its content.
-pub(crate) fn bruker_byte_complete<'a>(
-    path: &str,
-    data: &'a [u8],
-) -> Result<Vec<Value<'a>>, Error> {
+/// The fields the Bruker reader masks in `data`, the file at `path`.
+fn bruker<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let check_path = if place(path).0 == path {
         path
     } else {
@@ -247,16 +212,6 @@ pub(crate) fn bruker_byte_complete<'a>(
         return Ok(vec![]);
     }
     let parsed = crate::bruker::parse_file(path, data)?;
-    if bruker.classify(&lower).is_some()
-        && !matches!(
-            parsed.kind,
-            crate::bruker::BrukerFileKind::Jcamp | crate::bruker::BrukerFileKind::Empty
-        )
-    {
-        return Err(Error::Invalid(
-            "a Bruker parameter file that is not a JCAMP parameter file".to_owned(),
-        ));
-    }
     let fields = crate::bruker::select_fields_to_mask(&parsed);
     let mut out = Vec::with_capacity(fields.len());
     for (idx, f) in fields.iter().enumerate() {
@@ -307,42 +262,18 @@ fn thermo<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
         .collect())
 }
 
-/// What a person typed into a UV file: a text export's typed fields (`.all`, `.sca`, `.xls`, `.txt`),
-/// or a quantitation file's operators, descriptions, and sample names (`spe::read`).
+/// The operators of a UV quantitation file (`spe::operators`). A UV text export (`.all`, `.sca`,
+/// `.xls`, `.txt`) holds no person field, so the cleaner reads nothing in one.
 fn uv<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    let text_kind = if path.ends_with(".all") {
-        Some(uvtext::UvTextKind::All)
-    } else if path.ends_with(".sca") {
-        Some(uvtext::UvTextKind::Sca)
-    } else if path.ends_with(".xls") {
-        Some(uvtext::UvTextKind::Xls)
-    } else if path.ends_with(".txt") {
-        Some(uvtext::UvTextKind::Txt)
-    } else {
-        None
-    };
-    if let Some(kind) = text_kind {
-        let doc = uvtext::parse_document(kind, data)?;
-        let fields = uvtext::select_fields_to_mask(data, &doc);
-        return Ok(fields
-            .into_iter()
-            .map(|f| Value::placed(data, f.start, f.end, f.personal))
-            .collect());
-    }
-    if !format_named("uv")?.ends.iter().any(|s| path.ends_with(s)) {
+    if ![".spe", ".sp2", ".sp3", ".sp4"]
+        .iter()
+        .any(|s| path.ends_with(s))
+    {
         return Ok(Vec::new());
     }
-    let found = spe::read(data)?;
-    Ok(found
-        .operators
+    Ok(spe::operators(data)?
         .into_iter()
         .map(|r| Value::placed(data, r.start, r.end, true))
-        .chain(
-            found
-                .samples
-                .into_iter()
-                .map(|r| Value::placed(data, r.start, r.end, false)),
-        )
         .collect())
 }
 
@@ -385,27 +316,14 @@ fn openlab<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
         }
         return Ok(out);
     }
-    if name.ends_with("/audittrail") {
-        return Ok(vec![Value::placed_encoded(
-            data,
-            0,
-            data.len(),
-            false,
-            MaskEncoding::Zero,
-        )]);
-    }
     if openlab_xml(data) {
-        return openlab::written_values(name, data);
+        return openlab::written_values(data);
     }
-    Ok(binary_paths(data))
+    Ok(Vec::new())
 }
 
 fn waters_written<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    if !(name.ends_with("_header.txt")
-        || name.ends_with("_extern.inf")
-        || name.ends_with("_inlet.inf")
-        || name.ends_with("_history.inf"))
-    {
+    if !name.ends_with("_header.txt") {
         return Ok(Vec::new());
     }
     let parsed = waters::parse_file(name, data)?;
@@ -413,83 +331,6 @@ fn waters_written<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Erro
         .into_iter()
         .map(|f| Value::placed(data, f.start, f.end, f.personal))
         .collect())
-}
-
-/// What each string of a Waters `_HEADER.TXT` or `.inf` file is (`registry::Classify`).
-fn waters_strings(name: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    Ok(waters::classify_strings(&waters::parse_file(name, data)?))
-}
-
-/// What each string of a MassHunter method (`.stg`) is (`registry::Classify`).
-fn masshunter_stg_strings(_: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    Ok(crate::masshunter::stg::classify_strings(
-        &crate::masshunter::parse_stg(data)?,
-    ))
-}
-
-/// What each string of a MassHunter XML file or `QualResult.bin` is (`registry::Classify`).
-fn masshunter_file_strings(name: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    let xml = !name.ends_with("qualresult.bin");
-    let parsed = if xml {
-        crate::masshunter::parse_xml_file(data)?
-    } else {
-        crate::masshunter::parse_qual_result(data)?
-    };
-    Ok(parsed.classify_strings(xml))
-}
-
-/// What each string of a MassHunter chromatogram directory (`.cd`) is (`registry::Classify`).
-fn masshunter_cd_strings(_: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    Ok(crate::masshunter::cd::classify_strings(
-        &crate::masshunter::parse_cd(data)?,
-    ))
-}
-
-/// What each string of a Bruker parameter file (`acqus`, `procs`) is (`registry::Classify`), which must be the JCAMP
-/// parameter file its path names, as `bruker_byte_complete` requires.
-fn bruker_strings(name: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    let parsed = crate::bruker::parse_file(name, data)?;
-    if !matches!(
-        parsed.kind,
-        crate::bruker::BrukerFileKind::Jcamp | crate::bruker::BrukerFileKind::Empty
-    ) {
-        return Err(Error::Invalid(
-            "a Bruker parameter file that is not a JCAMP parameter file".to_owned(),
-        ));
-    }
-    Ok(parsed.classify_strings())
-}
-
-/// What each string of a Thermo `.raw` or `.sld` file is (`registry::Classify`).
-fn thermo_strings(name: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    let doc = if name.ends_with(".sld") {
-        thermo::parse_sld_document(data)?
-    } else {
-        thermo::parse_raw_document(data)?
-    };
-    Ok(thermo::classify_strings(&doc))
-}
-
-/// What each string of a UV quantitation file (`.spe`, `.sp2`, `.sp3`, `.sp4`) is (`registry::Classify`).
-fn uv_spe_strings(_: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    Ok(crate::uvspe::classify_strings(
-        data,
-        &crate::uvspe::parse_document(data)?,
-    ))
-}
-
-/// What each string of a UV text export (`.all`, `.sca`, `.xls`, `.txt`) is (`registry::Classify`).
-fn uv_text_strings(name: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    let kind = match name.rsplit('.').next() {
-        Some("all") => uvtext::UvTextKind::All,
-        Some("sca") => uvtext::UvTextKind::Sca,
-        Some("xls") => uvtext::UvTextKind::Xls,
-        _ => uvtext::UvTextKind::Txt,
-    };
-    Ok(uvtext::classify_strings(
-        data,
-        &uvtext::parse_document(kind, data)?,
-    ))
 }
 
 /// Whether an OpenLab file at `name`, lowercase, is one its reader reads nothing in: a checksum, or a zip archive,
@@ -501,134 +342,42 @@ fn openlab_unread(name: &str) -> Result<bool, Error> {
             .is_some_and(|z| z.is_match(name)))
 }
 
+/// The person fields the reader of `format` locates in `data`, the file at `path`: each field that names a person,
+/// such as an operator, a user, a login, an analyst, an author or a signer, which the cleaner masks in place. A field
+/// is a person's when its reader says so (`Value::personal`) or the bytes before it name one (`PERSONAL`). Nothing
+/// else in a file is masked, and a format whose reader knows no person field gives none.
 pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let name = path.to_lowercase();
     let mut out = Vec::new();
     match format {
         "andi" if name.ends_with(".cdf") => out = andi(data),
         "shimadzu" if name.ends_with(".lcd") => out = lcd::read(data)?,
-        "bruker" => out = bruker_byte_complete(&name, data)?,
+        "bruker" => out = bruker(&name, data)?,
         "waters" => out = waters_written(&name, data)?,
         "masshunter" => {
             if name.ends_with(".xml") {
                 out = masshunter_xml(data)?;
             } else if name.ends_with("qualresult.bin") {
                 out = qual_result(data)?;
-            } else if name.ends_with(".stg") {
-                let doc = crate::masshunter::parse_stg(data)?;
-                out = crate::masshunter::stg::select_fields_to_mask(data, &doc)
-                    .into_iter()
-                    .map(|(start, end)| {
-                        Value::placed_encoded(data, start, end, false, MaskEncoding::Utf16Le)
-                    })
-                    .collect();
-            } else if name.ends_with(".cd") {
-                let doc = crate::masshunter::parse_cd(data)?;
-                out = crate::masshunter::cd::select_fields_to_mask(&doc)
-                    .into_iter()
-                    .map(|(start, end)| Value::placed(data, start, end, false))
-                    .collect();
             }
         }
-        "chromeleon" if name.ends_with("header.xml") => {
-            out = matches(pattern!(Regex, CHROMELEON_HEADER), data, &[1])
-        }
-        "chromeleon" if name.ends_with(".cmd") => {
+        "chromeleon" if name.ends_with("header.xml") || name.ends_with(".cmd") => {
             out = matches(pattern!(Regex, CHROMELEON), data, &[1])
         }
         "thermo" if name.ends_with(".raw") || name.ends_with(".sld") => out = thermo(&name, data)?,
         "chromeleon" if data.starts_with(thermo::MAGIC) => out = thermo(&name, data)?,
-        "chromeleon"
-            if name.ends_with(".raw") && !data.starts_with(crate::chromeleon::SIGNAL_TAG) =>
-        {
-            out = binary_paths(data)
-        }
-        "omnic" if name.ends_with(".spa") => {
-            let doc = omnic::parse_document(data)?;
-            out = omnic::select_fields_to_mask(data, &doc)
-                .into_iter()
-                .map(|f| Value::placed(data, f.start, f.end, f.personal))
-                .collect();
-        }
         "uv" => out = uv(&name, data)?,
         "openlab" => out = openlab(&name, data)?,
-        "mnova" if place(path).0 != path => out = bruker_byte_complete(&name, data)?,
+        "mnova" if place(path).0 != path => out = bruker(&name, data)?,
         "mnova" if name.ends_with(".mnova") => out = mnova_document::read(data)?,
         _ => {}
     }
     let personal = personal_re();
     out.retain_mut(|v| {
         v.personal |= personal.is_match(v.before);
-        v.value.iter().any(|b| !b" \0".contains(b))
+        v.personal && v.value.iter().any(|b| !b" \0".contains(b))
     });
     Ok(out)
-}
-
-/// Where each text field of a file sits that the cleaner keeps as the lab's software wrote it, such as a column's
-/// header or a module's name, as `(start, end, escape_depth)` byte offsets in `data`, the file as the cleaner writes
-/// it: in UTF-8, decoded from the encoding its format declares (`as_utf8`). `escape_depth` is `0` for plain text
-/// (such as UV `.sca`), `1` for outer XML text/attributes, and `2` for embedded escaped XML (such as MassHunter
-/// `RCDevicesXml`). Chinese in one is translated (sequency_engine.masking), and Chinese anywhere else holds the
-/// artifact. A format whose reader locates no such field gives none.
-pub fn texts(format: &str, path: &str, data: &[u8]) -> Result<Vec<(usize, usize, u8)>, Error> {
-    let name = path.to_lowercase();
-    match format {
-        "uv" if name.ends_with(".sca") => {
-            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Sca, data)?
-                .into_iter()
-                .map(|(a, b)| (a, b, 0))
-                .collect())
-        }
-        "uv" if name.ends_with(".xls") => {
-            Ok(uvtext::kept_text_fields(uvtext::UvTextKind::Xls, data)?
-                .into_iter()
-                .map(|(a, b)| (a, b, 0))
-                .collect())
-        }
-        "masshunter" if name.ends_with(".xml") => masshunter_xml_texts(data),
-        "openlab"
-            if !name.ends_with(".chk")
-                && !name.ends_with(".ch")
-                && !name.ends_with("/audittrail")
-                && !format_named("openlab")?
-                    .zipped()
-                    .is_some_and(|z| z.is_match(&name))
-                && openlab_xml(data) =>
-        {
-            let fields = openlab::kept_fields(&name, data)?;
-            let spans = if name.ends_with(".rdl") {
-                openlab::report::texts(data, fields)
-            } else {
-                fields
-            };
-            Ok(spans.into_iter().map(|(a, b)| (a, b, 1)).collect())
-        }
-        _ => Ok(Vec::new()),
-    }
-}
-
-/// Each string a reader of `format` reads in `data`, the file at `path` as the cleaner reads it, and keeps as written
-/// (`Kept`), which the cleaner refuses to ship with a name it knows or Chinese in it (`unkept`). A string it masks may
-/// be given too, as the cleaner reads each as it ships it. A reader that parses strings it keeps gives them here, and
-/// one that reads every byte of its files must give every one, since the cleaner scans no byte of such a file for a
-/// name otherwise (`UNLOCATED`).
-pub fn kept(format: &str, path: &str, data: &[u8]) -> Result<Vec<Kept>, Error> {
-    let name = path.to_lowercase();
-    if let Some(classify) = format_named(format)?.classify(&name) {
-        return classify(&name, data);
-    }
-    match format {
-        "openlab"
-            if !openlab_unread(&name)?
-                && !name.ends_with(".ch")
-                && !name.ends_with("/audittrail")
-                && openlab_xml(data) =>
-        {
-            openlab::kept_strings(data)
-        }
-        "shimadzu" if name.ends_with(".lcd") => lcd::kept(data),
-        _ => Ok(Vec::new()),
-    }
 }
 
 fn personal_re() -> &'static Regex {

@@ -58,43 +58,134 @@ fn sync_padded(text: &[u8], size: usize) -> Option<Vec<u8>> {
 }
 
 /// `text` as raw deflate of exactly `size` bytes, level by level from 9 with the default strategy, then the filtered
-/// and the fixed: sync-flushed and padded with empty blocks when two bytes or more are left, else after up to four
-/// ten-bit empty fixed-code blocks, which shift the data by bits, and empty stored blocks before them. `None` when it
-/// does not fit.
+/// and the fixed: sync-flushed and padded with empty blocks after it when it leaves two bytes or more, else the stream
+/// as it finishes, with empty blocks before it (`shifted`). `None` when it does not fit.
 pub(crate) fn raw(text: &[u8], size: usize) -> Option<Vec<u8>> {
-    const EMPTY: &[u8] = &[];
     let strategies = [Strategy::Default, Strategy::Filtered, Strategy::Fixed];
-    for (strategy, level) in strategies
+    strategies
         .into_iter()
         .flat_map(|strategy| (1..=9).rev().map(move |level| (strategy, level)))
-    {
-        let config = DeflateConfig {
-            level,
-            window_bits: -15,
-            strategy,
-            ..DeflateConfig::default()
-        };
-        if let Some(out) = compressed(config, &[(text, DeflateFlush::SyncFlush)])
-            .and_then(|body| padded(body, size))
-        {
-            return Some(out);
+        .find_map(|(strategy, level)| {
+            let config = DeflateConfig {
+                level,
+                window_bits: -15,
+                strategy,
+                ..DeflateConfig::default()
+            };
+            compressed(config, &[(text, DeflateFlush::SyncFlush)])
+                .and_then(|body| padded(body, size))
+                .or_else(|| {
+                    shifted(
+                        text,
+                        &compressed(config, &[(text, DeflateFlush::Finish)])?,
+                        size,
+                    )
+                })
+        })
+}
+
+/// `stream`, raw deflate of `text` that starts on a byte, made exactly `size` bytes by what comes before its data:
+/// empty stored blocks, 5 bytes each; one group of up to 3 empty fixed-code blocks ended by an empty stored block, 6,
+/// 7 or 9 bytes; empty fixed-code blocks, 10 bits each; and, when its first block is dynamic, unused code length codes
+/// added to that block, 3 bits each. When the stream is one block, that block can also be made non-final and an empty
+/// final stored block put after it. The bits shift the data, so a gap of 2 bytes or more is filled whatever bit the
+/// data ends on, and one of a byte when the bits allow. A stream is given only once it inflates back to `text`.
+fn shifted(text: &[u8], stream: &[u8], size: usize) -> Option<Vec<u8>> {
+    let data: Vec<bool> = stream
+        .iter()
+        .flat_map(|&b| (0..8).map(move |i| b >> i & 1 == 1))
+        .collect();
+    let dynamic = data.get(1..3)? == [false, true];
+    let codes = if dynamic {
+        4 + number(data.get(13..17)?)
+    } else {
+        19
+    };
+    for code in 0..=19 - codes {
+        let mut moved = data.clone();
+        if code > 0 {
+            let count = codes - 4 + code;
+            moved.splice(13..17, (0..4).map(|i| count >> i & 1 == 1));
+            let at = 17 + 3 * codes;
+            moved.splice(at..at, std::iter::repeat_n(false, 3 * code));
         }
-        for count in 0..=4 {
-            let mut steps = [
-                (EMPTY, DeflateFlush::NoFlush),
-                (EMPTY, DeflateFlush::PartialFlush),
-            ]
-            .repeat(count);
-            steps.push((text, DeflateFlush::Finish));
-            if let Some(stream) = compressed(config, &steps)
-                && let Some(pad) = size.checked_sub(stream.len())
-                && pad.is_multiple_of(5)
-            {
-                return Some([EMPTY_STORED.repeat(pad / 5), stream].concat());
+        let ends = (0..8).take_while(|&end| end == 0 || !moved[moved.len() - end]);
+        let tails = if moved[0] { 0..=1 } else { 0..=0 };
+        for (end, tail, group, fixed) in ends.flat_map(|end| {
+            tails.clone().flat_map(move |tail| {
+                (0..=3usize)
+                    .flat_map(move |group| (0..=7).map(move |fixed| (end, tail, group, fixed)))
+            })
+        }) {
+            let head = if group > 0 {
+                (10 * group + 3).div_ceil(8) + 4
+            } else {
+                0
+            };
+            let len = head + (10 * fixed + moved.len() - end + 3 * tail).div_ceil(8) + 4 * tail;
+            let Some(pad) = size.checked_sub(len) else {
+                continue;
+            };
+            if !pad.is_multiple_of(5) {
+                continue;
+            }
+            let mut bits: Vec<bool> = Vec::new();
+            for _ in 0..group {
+                bits.extend(EMPTY_FIXED);
+            }
+            if group > 0 {
+                stored(&mut bits, false);
+            }
+            for _ in 0..fixed {
+                bits.extend(EMPTY_FIXED);
+            }
+            let at = bits.len();
+            bits.extend(&moved[..moved.len() - end]);
+            if tail == 1 {
+                bits[at] = false;
+                stored(&mut bits, true);
+            }
+            let mut out = EMPTY_STORED.repeat(pad / 5);
+            out.extend(
+                bits.chunks(8)
+                    .map(|c| c.iter().rev().fold(0u8, |b, &bit| b << 1 | u8::from(bit))),
+            );
+            if out.len() == size && inflates_to(&out, text) {
+                return Some(out);
             }
         }
     }
     None
+}
+
+/// An empty non-final fixed-code block, as the bits that write it: its header, then the end-of-block code.
+const EMPTY_FIXED: [bool; 10] = [
+    false, true, false, false, false, false, false, false, false, false,
+];
+
+/// `bits` followed by an empty stored block, the last of its stream when `last`.
+fn stored(bits: &mut Vec<bool>, last: bool) {
+    bits.extend([last, false, false]);
+    bits.resize(bits.len().next_multiple_of(8), false);
+    bits.extend((0..32).map(|i| i >= 16));
+}
+
+/// The number written in `bits`, least significant first.
+fn number(bits: &[bool]) -> usize {
+    bits.iter()
+        .rev()
+        .fold(0, |n, &bit| n << 1 | usize::from(bit))
+}
+
+/// Whether `stream` is raw deflate that ends at its last byte and gives `text`.
+fn inflates_to(stream: &[u8], text: &[u8]) -> bool {
+    let mut inflate = flate2::Decompress::new(false);
+    let mut out = Vec::with_capacity(text.len() + 1);
+    matches!(
+        inflate.decompress_vec(stream, &mut out, flate2::FlushDecompress::Finish),
+        Ok(flate2::Status::StreamEnd)
+    ) && usize::try_from(inflate.total_in()).ok() == Some(stream.len())
+        && out == text
 }
 
 /// `body`, a sync-flushed stream, ended at exactly `size` bytes by empty stored blocks and a final block.
@@ -203,5 +294,83 @@ mod tests {
             .read_to_end(&mut out)
             .unwrap();
         assert_eq!(out, text);
+    }
+
+    /// Text of 20 to 600 bytes, from alphabets of 4 to 19 letters, fills every slot from the tightest any level
+    /// compresses it to, and 29 bytes beyond.
+    #[test]
+    fn a_deflated_member_fills_any_gap() {
+        for seed in 1u32..80 {
+            let mut state = seed.wrapping_mul(2_654_435_761) | 1;
+            let letters = 4 + seed as usize % 16;
+            let text: Vec<u8> = (0..20 + (seed as usize * 7) % 600)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    b"abcdefghXY<> /=\"ACML"[state as usize % letters]
+                })
+                .collect();
+            let tightest = [Strategy::Default, Strategy::Filtered, Strategy::Fixed]
+                .into_iter()
+                .flat_map(|strategy| (1..=9).map(move |level| (strategy, level)))
+                .filter_map(|(strategy, level)| {
+                    let config = DeflateConfig {
+                        level,
+                        window_bits: -15,
+                        strategy,
+                        ..DeflateConfig::default()
+                    };
+                    compressed(config, &[(&text, DeflateFlush::Finish)])
+                })
+                .map(|stream| stream.len())
+                .min()
+                .unwrap();
+            for size in tightest..tightest + 30 {
+                let stream = raw(&text, size).unwrap_or_else(|| panic!("seed {seed}, size {size}"));
+                assert!(
+                    stream.len() == size && inflates_to(&stream, &text),
+                    "seed {seed}, size {size}"
+                );
+            }
+        }
+    }
+
+    /// The review's case: a masked OpenLab `.acaml` that compresses 4 bytes under the slot its lab copy left, too
+    /// few for empty blocks after a sync flush.
+    #[test]
+    fn a_member_a_few_bytes_under_its_slot_fills_it() {
+        let acaml = |login: &str| {
+            format!(
+                "<ACAML xmlns=\"urn:schemas-agilent-com:acaml21\"><Doc><DocInfo>\
+                 <CreatedByUser>{login}</CreatedByUser>\
+                 <CustomField Name=\"InjectionMetaDataItems\"><Xml>\
+                 <ArrayOfInjectionMetaData xmlns=\"\">\
+                 <InjectionMetaData AcqMethodName=\"GC_STD\" DaMethodName=\"AREA\" \
+                 InjectionAcqDateTime=\"2026-01-01T00:00:00Z\" InjectionId=\"i1\" \
+                 InstrumentName=\"Agilent 8890\" InjectionVolume=\"1.0\" \
+                 RawDataFileName=\"run1.dx\" SampleName=\"WHECJ-83\" \
+                 SampleType=\"Sample\" VialNumber=\"1\" />\
+                 </ArrayOfInjectionMetaData></Xml></CustomField></DocInfo>\
+                 <Content><Injections>\
+                 <MeasData id=\"i1\"><Info><CreatedBy><Username>{login}</Username></CreatedBy></Info>\
+                 <AcquitionStatus><Status>Complete</Status></AcquitionStatus>\
+                 <ExternalResultPath>run1.rx</ExternalResultPath></MeasData>\
+                 </Injections></Content></Doc></ACAML>"
+            )
+            .into_bytes()
+        };
+        let lab = compressed(
+            DeflateConfig {
+                level: 6,
+                window_bits: -15,
+                ..DeflateConfig::default()
+            },
+            &[(&acaml("ccca"), DeflateFlush::Finish)],
+        )
+        .unwrap();
+        let masked = acaml("XXXX");
+        let stream = raw(&masked, lab.len()).unwrap();
+        assert!(stream.len() == lab.len() && inflates_to(&stream, &masked));
     }
 }

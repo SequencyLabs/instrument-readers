@@ -1,18 +1,18 @@
 # Bruker TopSpin non-signal format specification
 
-The `bruker` module parses every non-signal file in a Bruker TopSpin NMR dataset byte for byte. Every byte in a parsed file belongs to one typed span: fixed syntax, a number, a numeric array, or a UTF-8 string with an explicit semantic role. The reader fails closed on unrecognized file types, unknown parameter keys, unknown comments, invalid UTF-8, unverified pulse programs, trailing bytes, or Han characters inside unmasked vendor fields.
+The `bruker` module parses every non-signal file in a Bruker TopSpin NMR dataset byte for byte. Every byte in a parsed file belongs to one typed span: fixed syntax, a number, a numeric array, or a UTF-8 string with an explicit semantic role. The reader fails closed on unrecognized file types, unknown parameter keys, unknown comments, invalid UTF-8, unverified pulse programs, or trailing bytes.
 
-Because every byte in `BRUKER_ACQUS` and `BRUKER_PROCS` files is typed, those entries carry `.byte_complete(bruker_strings)`, a classifier that types each string the reader keeps, so the cleaner skips its residual roster-name scan on them and masks fields by semantic role alone. Other Bruker files (`unread(r".")`, signal files, and report files) keep the fallback scan.
+The cleaner masks the fields whose role names a person, such as `##OWNER=`, and nothing else (`crates/sequency-instruments/WRITERS.md`, "Vendor files").
 
 ## Scope and dataset layout
 
 A Bruker TopSpin 3.5, 4.4, or 4.5 experiment directory holds three groups of files:
 
-- signal files (`fid`, `ser`, `1r`, `1i`, `2rr`, `2ri`, `2ir`, `2ii`, `3rrr`, `peaks`, and related spectrum arrays), which `written/signal.rs` validates by binary layout
+- signal files (`fid`, `ser`, `1r`, `1i`, `2rr`, `2ri`, `2ir`, `2ii`, `3rrr`, `peaks`, and related spectrum arrays), which ship as the instrument wrote them
 - binary processed files (`t1_disp`, `t1elim`, `t1peaks`, `t1ints`, `intgap`, and `int`) under `pdata/<n>/`, which `bruker/binary.rs` parses byte for byte
 - text metadata, parameter, audit, configuration, export, and pulse-program files, which `bruker/jcamp.rs`, `bruker/text.rs`, and `bruker/constants.rs` parse byte for byte
 
-The file renamer in `written/own_names.rs` replaces non-standard filenames before the reader runs. The dispatcher in `bruker/mask.rs` therefore identifies text files by SHA-256 allowlist and content signature, not by filename alone, and handles both dataset paths and `.mnova` embedded member paths such as `doc.mnova!1/acqus` (routed through `bruker_byte_complete` in `written.rs`). The six binary processed filenames are kept in `written/registry.rs` so they remain identifiable and bypass text decoding. In `written/registry.rs`, `BRUKER_ACQUS` and `BRUKER_PROCS` carry `.byte_complete(bruker_strings)`, a classifier that types each string the reader keeps, so `written/clean.rs` skips its residual roster-name scan on those files, while `unread(r".")`, signal files, and report files still run the fallback scan.
+The cleaner keeps each file at the lab's path. The dispatcher in `bruker/mask.rs` therefore identifies text files by SHA-256 allowlist and content signature, not by filename alone, and handles both dataset paths and `.mnova` embedded member paths such as `doc.mnova!1/acqus` (routed through `bruker` in `written.rs`). The six binary processed filenames are kept in `written/registry.rs` so they remain identifiable.
 
 ## Typed field model
 
@@ -21,9 +21,9 @@ The file renamer in `written/own_names.rs` replaces non-standard filenames befor
 - `FieldKind::Fixed` for syntax delimiters, headers, labels, boolean tokens (`yes` and `no`), and whitespace; `SpanBuilder::emit_fixed` requires an exact literal byte match, `emit_whitespace` allows only ASCII whitespace, and `emit_rule_chars` allows only explicit separator characters so no fixed span can accept unchecked bytes
 - `FieldKind::Number` for a single scalar number in text or binary form
 - `FieldKind::NumericArray` for a contiguous sequence of numeric values
-- `FieldKind::String(StringEncoding::Utf8, StringRole)` for text whose role decides whether masking applies
+- `FieldKind::String(StringEncoding::Utf8, StringRole)` for text, whose role says whether it names a person
 
-Each `StringRole` maps deterministically to a masking action:
+Each `StringRole` decides whether the cleaner masks a string: only a person's is masked.
 
 | String role | Masked | Personal flag | Description |
 | --- | --- | --- | --- |
@@ -31,19 +31,19 @@ Each `StringRole` maps deterministically to a masking action:
 | `User` | yes | yes | `##$USER*`, `##$USERA*`, `##$USERP*`, `uxnmr.info` User, export `USER`, and ICON-NMR user ID |
 | `LoginStamp` | yes | yes | `login@HOST` stamp on `$$` and `#` timestamp lines |
 | `AuditWho` | yes | yes | `WHO` tuple field and `by user '...'` entry in audit trails |
-| `AuditHost` | yes | no | `WHERE` host tuple field, `Host:` and `Configured in:` host in `uxnmr.info`, and host tags in audit entries |
+| `AuditHost` | no | no | `WHERE` host tuple field, `Host:` and `Configured in:` host in `uxnmr.info`, and host tags in audit entries |
 | `XmlPerson` | yes | yes | `creator` and `owner` attributes in `peaklist.xml` |
-| `Path` | yes | no | Filesystem paths in `$$` comments (including `$$ process`), `##TITLE=`, `##$DATPATH*`, `##$DU*`, `##$MULTDISP*`, non-vendor `##$LAYOUT`, audit trails, `uxnmr.info`, portfolios, projections, tables, `simfit`, `precom.output`, and preprocessor linemarkers |
-| `DatasetName` | yes | no | `##$NAME*`, non-vendor `##$SPNAM`, `##$GPNAM`, `##$CPDPRG`, and `##$SUBNAM` entries, audit and portfolio dataset names, `.stc` quoted names, XML `name` attributes (including `vtc_pid_settings`), and export `NAME` |
-| `SampleTitle` | yes | no | `title`, `auditc.txt` body, `##$TI`, `##$SAMPLEID`, `##$COMPOUND`, `##$MOL`, `##$NMR`, `##$RACK_ID`, `##$IMPURITIES`, `##$CUSTOM_IMPURITIES`, `##$SHAPE_USER_DEF`, `##$DETAILS`, `##$CHEMSTR`, non-template audit `by user` text, audit `user comment:` text, and XML annotations |
-| `LabIdentifier` | yes | no | `##$FQ1LIST` to `##$FQ8LIST`, hardware serial, ethernet, port, and firmware parameters, `##$PROBHD`, `##$EXP`, `##$Description`, `##$OrderNo`, `##$UUID`, `##$Location`, `##$CustRegisterNo`, `##$ServiceNo`, `##$CURPLOT`, non-vendor `##$INSTRUM`/`##$SOLVENT`/`##$PULPROG`/`##$AUNM`/`##$AUNMP`/`##$SREGLST`, `shimvalues` `#$$` headers, `topshimreport` `probe`, `uxnmr.info` `Description`/`Spectrometer`/`Location`/`Bruker Order`, and `parm.txt` `INSTRUM`/`PROBHD` |
+| `Path` | no | no | Filesystem paths in `$$` comments (including `$$ process`), `##TITLE=`, `##$DATPATH*`, `##$DU*`, `##$MULTDISP*`, non-vendor `##$LAYOUT`, audit trails, `uxnmr.info`, portfolios, projections, tables, `simfit`, `precom.output`, and preprocessor linemarkers |
+| `DatasetName` | no | no | `##$NAME*`, non-vendor `##$SPNAM`, `##$GPNAM`, `##$CPDPRG`, and `##$SUBNAM` entries, audit and portfolio dataset names, `.stc` quoted names, XML `name` attributes (including `vtc_pid_settings`), and export `NAME` |
+| `SampleTitle` | no | no | `title`, `auditc.txt` body, `##$TI`, `##$SAMPLEID`, `##$COMPOUND`, `##$MOL`, `##$NMR`, `##$RACK_ID`, `##$IMPURITIES`, `##$CUSTOM_IMPURITIES`, `##$SHAPE_USER_DEF`, `##$DETAILS`, `##$CHEMSTR`, non-template audit `by user` text, audit `user comment:` text, and XML annotations |
+| `LabIdentifier` | no | no | `##$FQ1LIST` to `##$FQ8LIST`, hardware serial, ethernet, port, and firmware parameters, `##$PROBHD`, `##$EXP`, `##$Description`, `##$OrderNo`, `##$UUID`, `##$Location`, `##$CustRegisterNo`, `##$ServiceNo`, `##$CURPLOT`, non-vendor `##$INSTRUM`/`##$SOLVENT`/`##$PULPROG`/`##$AUNM`/`##$AUNMP`/`##$SREGLST`, `shimvalues` `#$$` headers, `topshimreport` `probe`, `uxnmr.info` `Description`/`Spectrometer`/`Location`/`Bruker Order`, and `parm.txt` `INSTRUM`/`PROBHD` |
 | `Timestamp` | no | no | ISO, ctime, and Bruker date or time strings |
 | `VendorHeader` | no | no | Standard JCAMP header values (`##TITLE=`, `##ORIGIN=`, `##DATATYPE=`) and vendor table headers |
 | `VendorParam` | no | no | Exact closed-set TopSpin hardware, nucleus, solvent, and acquisition parameters |
 | `VendorConstant` | no | no | Byte-exact SHA-256 verified vendor files and verified pulse-program bodies |
 | `AuditProcess` | no | no | Exact closed-set process names, TopSpin versions, and structured command templates in audit entries |
 
-`SpanBuilder` refuses any file where an unmasked string span contains a Chinese character (`\p{Han}`).
+After masking an audit trail's `WHO` field, the cleaner writes the trail's `$$ hash MD5` again (`bruker::rehash_audit`): TopSpin's hash is the MD5 of every byte before the `##END=` line, with each CRLF read as LF.
 
 ## JCAMP-DX files and audit trails
 
@@ -107,7 +107,7 @@ For preprocessed pulse programs, `text::parse_precompiled_pp` parses every C-pre
 
 ## Masking and round-trip invariants
 
-All masking goes through the single production `written::Cleaner` pipeline (`written.rs::bruker_byte_complete`), which calls `bruker::parse_file` and `bruker::select_fields_to_mask` and replaces every non-zero byte in each masked span with ASCII `X`. This preserves exact byte offsets and file lengths so TopSpin and downstream parsers keep reading every file cleanly.
+All masking goes through the single production `written::clean` pipeline (`written.rs::bruker`), which calls `bruker::parse_file` and `bruker::select_fields_to_mask`, keeps the fields whose role names a person, and replaces every non-zero byte in each with ASCII `X`. This preserves exact byte offsets and file lengths so TopSpin and downstream parsers keep reading every file cleanly.
 
 Every Bruker non-signal file is either UTF-8 text or pure binary numbers; none hold UTF-16 strings.
 

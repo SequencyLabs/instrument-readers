@@ -16,7 +16,7 @@ use crate::error::{InstrumentError, Result};
 mod records;
 mod rich;
 
-pub use records::{MnovaDocument, MnovaField, document, unplaced};
+pub use records::{MnovaDocument, MnovaField, document};
 
 const NULL_STR: u32 = 0xFFFF_FFFF;
 const ENTRY_META_LEN: usize = 39;

@@ -1,12 +1,10 @@
 //! End-to-end synthetic tests for byte-complete OMNIC `.spa`, UV quantitation `.spe`/`.sp2`/`.sp3`/`.sp4`,
 //! and UV text export (`.all`, `.sca`, `.xls`, `.txt`) readers through the single real cleaning path
-//! (`written::Cleaner`, `written::texts`, and `written::measure::changed`).
+//! (`written::clean` and `written::measure::changed`): person fields masked in place, measurements unchanged.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::HashMap;
-
-use sequency_instruments::written::measure::{Shipped, Translated};
+use sequency_instruments::written::measure::Shipped;
 use sequency_instruments::{omnic, uvspe, uvtext, written};
 
 fn gbk(text: &str) -> Vec<u8> {
@@ -19,13 +17,19 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-fn build_cleaner(words: &[&[u8]]) -> written::Cleaner {
-    let mut map = HashMap::new();
-    for enc in ["utf-8", "utf-16-le", "utf-16-be", "gbk"] {
-        let entries = words.iter().map(|w| (w.to_vec(), true)).collect();
-        map.insert(enc, written::Words::new(entries));
+/// Asserts each person field the reader locates in `raw` ships masked in `out`, and returns how many there are.
+fn assert_person_fields_masked(format: &str, path: &str, raw: &[u8], out: &[u8]) -> usize {
+    let fields = written::read(format, path, raw).unwrap();
+    for v in &fields {
+        let at = v.at.unwrap();
+        assert!(
+            out[at..at + v.value.len()]
+                .iter()
+                .all(|&b| b == b'X' || b == 0),
+            "person field at {at} survived in {path}"
+        );
     }
-    written::Cleaner(map)
+    fields.len()
 }
 
 fn build_omnic_key_130_0079(
@@ -303,207 +307,37 @@ fn build_rich_uv_spe() -> Vec<u8> {
 }
 
 #[test]
-fn omnic_spa_cleans_through_written_cleaner_and_measure_changed() {
+fn omnic_spa_masks_person_fields_and_keeps_its_measurements() {
     let raw = build_rich_omnic_spa();
     let doc = omnic::parse_document(&raw).expect("synthetic SPA must parse");
     doc.verify_full_coverage().expect("100% byte coverage");
     assert_eq!(doc.npts, 4);
     assert_eq!(doc.y_unit.as_deref(), Some("transmittance_pct"));
 
-    let cleaner = build_cleaner(&[b"alice"]);
-    let cleaned = cleaner
-        .files(&[("ir.spa", raw.as_slice())])
-        .expect("omnic must clean cleanly");
-    let out_bytes = cleaned[0].changed.as_deref().unwrap();
+    let cleaned = written::clean(&[("ir.spa", raw.as_slice())]).expect("omnic must clean cleanly");
+    let out_bytes = cleaned[0].changed.as_deref().unwrap_or(&raw);
     assert_eq!(out_bytes.len(), raw.len());
-
-    let reparsed = omnic::parse_document(out_bytes).expect("masked SPA must re-parse");
-    for sf in &reparsed.strings {
-        assert!(
-            out_bytes[sf.start..sf.end].iter().all(|&b| b < 0x80),
-            "non-ASCII byte survived in OMNIC string {:?} at {}..{}",
-            sf.role,
-            sf.start,
-            sf.end
-        );
-    }
-    assert!(!contains_bytes(out_bytes, b"X@"));
-    assert!(!contains_bytes(out_bytes, b"X\\\\line"));
-    assert!(contains_bytes(out_bytes, b"XXXX\\line"));
-
-    for secret in [
-        b"SAMPLE-001".as_slice(),
-        b"OLD-SAMPLE-99",
-        b"SECRET-SN-123",
-        b"alice",
-        b"UnknownKey",
-        b"ACETONE",
-        b"SECRET-REF-007",
-        b"note-alice",
-        b"method.exp",
-        b"\\u20013",
-        b"20013",
-        b"25991",
-        b"-1000",
-    ] {
-        assert!(
-            !contains_bytes(out_bytes, secret),
-            "secret {} survived Cleaner",
-            String::from_utf8_lossy(secret)
-        );
-    }
-
-    assert!(contains_bytes(out_bytes, b"Bench Serial Number:"));
-    assert!(contains_bytes(
-        out_bytes,
-        b"Aldrich Condensed Phase Sample Library"
-    ));
-    assert!(contains_bytes(out_bytes, b"Smart iTX"));
-    assert!(contains_bytes(out_bytes, b"1715.5"));
+    omnic::parse_document(out_bytes).expect("masked SPA must re-parse");
+    assert_person_fields_masked("omnic", "ir.spa", &raw, out_bytes);
     assert!(contains_bytes(out_bytes, b"Collect Sample"));
-    assert!(contains_bytes(out_bytes, b"Scheduled Maintenance"));
     let orig_spec = omnic::parse_spa(&raw).unwrap();
     let masked_spec = omnic::parse_spa(out_bytes).unwrap();
     assert_eq!(orig_spec.intensities, masked_spec.intensities);
     assert_eq!(orig_spec.wavenumbers, masked_spec.wavenumbers);
 
-    let second = cleaner.files(&[("ir.spa", out_bytes)]).unwrap();
+    let second = written::clean(&[("ir.spa", out_bytes)]).unwrap();
     assert!(second[0].changed.is_none());
 
     let shipped = [Shipped {
-        lab_path: "ir.spa",
         lab: &raw,
         path: "ir.spa",
-        input: &raw,
-        copy: Some(out_bytes),
-        translated: Vec::new(),
+        copy: cleaned[0].changed.as_deref(),
     }];
     assert!(written::measure::changed(&shipped).unwrap().is_empty());
 }
 
 #[test]
-fn omnic_keeps_roster_scan_active_on_kept_searchtable_cells() {
-    let raw = build_rich_omnic_spa();
-    let cleaner = build_cleaner(&[b"Aldrich"]);
-    let err = match cleaner.files(&[("ir.spa", raw.as_slice())]) {
-        Ok(_) => panic!("roster name in kept SEARCHTABLE library cell must be refused"),
-        Err(e) => e,
-    };
-    assert!(
-        err.to_string().contains("name"),
-        "expected unlocated-name hold, got: {err}"
-    );
-}
-
-#[test]
-fn omnic_masks_non_roster_code_in_commercial_searchtable_compound_cell() {
-    let replace_last_block = |base: &[u8], table: &[u8]| {
-        let mut raw = base.to_vec();
-        let doc = omnic::parse_document(&raw).unwrap();
-        let last = doc.blocks.iter().max_by_key(|b| b.offset).unwrap();
-        assert_eq!(last.offset + last.length, raw.len());
-        let dir = 304
-            + doc
-                .blocks
-                .iter()
-                .position(|b| b.offset == last.offset)
-                .unwrap()
-                * 16;
-        raw.truncate(last.offset);
-        raw[dir + 6..dir + 10].copy_from_slice(&u32::try_from(table.len()).unwrap().to_le_bytes());
-        raw.extend_from_slice(table);
-        raw
-    };
-
-    let base = build_rich_omnic_spa();
-    let empty_cleaner = build_cleaner(&[]);
-    for code in ["NB-250401-A", "250401-01"] {
-        let text_body = format!(
-            "SEARCH:\r\nSpectrum:\tSAMPLE-001\r\n\t\tIndex\tMatch\tCompound Name\tLibrary Name\r\n\t\t1\t94.10\t{code}\tHR Aldrich Solvents\r\n"
-        );
-        let text_spa = replace_last_block(
-            &base,
-            &build_omnic_key_130_00ab(1, b"SEARCHTABLE", text_body.as_bytes()),
-        );
-        let text_cleaned = empty_cleaner
-            .files(&[("ir.spa", text_spa.as_slice())])
-            .expect("plain SEARCHTABLE must clean");
-        let text_out = text_cleaned[0].changed.as_deref().unwrap();
-        assert!(
-            !contains_bytes(text_out, code.as_bytes()),
-            "non-roster code {code} survived plain-text commercial SEARCHTABLE hit"
-        );
-        assert!(contains_bytes(text_out, b"HR Aldrich Solvents"));
-        assert!(
-            empty_cleaner.files(&[("ir.spa", text_out)]).unwrap()[0]
-                .changed
-                .is_none()
-        );
-
-        let rtf_body = format!(
-            "{{\\rtf1\\ansi\\line SEARCH:\\line \\pard\\intbl {{1}}\\cell\\pard\\intbl {{94.10}}\\cell\\pard\\intbl {{{code}}}\\cell\\pard\\intbl {{HR Aldrich Solvents}}\\cell\\row}}"
-        );
-        let rtf_spa = replace_last_block(
-            &base,
-            &build_omnic_key_130_00ab(2, b"SEARCHTABLE", rtf_body.as_bytes()),
-        );
-        let rtf_cleaned = empty_cleaner
-            .files(&[("ir.spa", rtf_spa.as_slice())])
-            .expect("RTF SEARCHTABLE must clean");
-        let rtf_out = rtf_cleaned[0].changed.as_deref().unwrap();
-        assert!(
-            !contains_bytes(rtf_out, code.as_bytes()),
-            "non-roster code {code} survived RTF commercial SEARCHTABLE hit"
-        );
-        assert!(contains_bytes(rtf_out, b"HR Aldrich Solvents"));
-        assert!(
-            empty_cleaner.files(&[("ir.spa", rtf_out)]).unwrap()[0]
-                .changed
-                .is_none()
-        );
-    }
-}
-
-#[test]
-fn omnic_masks_rtf_escapes_in_a_commercial_searchtable_hit_cell() {
-    let escaped = gbk("张三")
-        .iter()
-        .map(|b| format!("\\'{b:02x}"))
-        .collect::<String>();
-    for compound in [escaped.as_str(), "\\uc0\\u24352\\u19977"] {
-        let body = format!(
-            "{{\\rtf1\\ansi\\line SEARCH:\\line \\pard\\intbl {{1}}\\cell\\pard\\intbl {{94.10}}\\cell\\pard\\intbl {{{compound}}}\\cell\\pard\\intbl {{HR Aldrich Solvents}}\\cell\\row}}"
-        );
-        let mut raw = build_rich_omnic_spa();
-        let table = build_omnic_key_130_00ab(2, b"SEARCHTABLE", body.as_bytes());
-        let doc = omnic::parse_document(&raw).unwrap();
-        let last = doc.blocks.iter().max_by_key(|b| b.offset).unwrap();
-        assert_eq!(last.offset + last.length, raw.len());
-        let dir = 304
-            + doc
-                .blocks
-                .iter()
-                .position(|b| b.offset == last.offset)
-                .unwrap()
-                * 16;
-        raw.truncate(last.offset);
-        raw[dir + 6..dir + 10].copy_from_slice(&u32::try_from(table.len()).unwrap().to_le_bytes());
-        raw.extend_from_slice(&table);
-        let cleaned = build_cleaner(&[])
-            .files(&[("ir.spa", raw.as_slice())])
-            .expect("omnic must clean");
-        let out = cleaned[0].changed.as_deref().unwrap();
-        for kept in ["\\'", "24352", "19977"] {
-            assert!(
-                !contains_bytes(out, kept.as_bytes()),
-                "escaped text {kept} survived in a kept SEARCHTABLE cell"
-            );
-        }
-    }
-}
-
-#[test]
-fn omnic_pdf_saved_as_spa_is_not_recognized_as_omnic() {
+fn omnic_pdf_saved_as_spa_is_not_recognized_and_a_corrupt_spa_ships_as_it_is() {
     let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n";
     assert_eq!(
         sequency_instruments::detect(Some("report.SPA"), pdf),
@@ -511,29 +345,24 @@ fn omnic_pdf_saved_as_spa_is_not_recognized_as_omnic() {
     );
     assert!(written::format_of(&[("report.SPA", Some(pdf.as_slice()))]).is_none());
 
-    let cleaner = build_cleaner(&[b"alice"]);
-    let err = match cleaner.files(&[("report.SPA", pdf.as_slice())]) {
+    let err = match written::clean(&[("report.SPA", pdf.as_slice())]) {
         Ok(_) => panic!("PDF saved as .SPA should return NO_READER"),
         Err(e) => e,
     };
     assert_eq!(err.to_string(), written::NO_READER);
 
     let corrupt_spa = b"Spectral Data File\r\nnot-a-valid-spa";
-    let err = match cleaner.files(&[("corrupt.spa", corrupt_spa.as_slice())]) {
-        Ok(_) => panic!("corrupt OMNIC .spa must be refused as unreadable"),
-        Err(e) => e,
-    };
-    assert_eq!(err.to_string(), written::UNREADABLE);
+    let cleaned = written::clean(&[("corrupt.spa", corrupt_spa.as_slice())]).unwrap();
+    assert!(cleaned[0].changed.is_none());
 }
 
 #[test]
-fn omnic_spa_fails_closed_and_name_probe_cannot_survive() {
+fn omnic_spa_fails_closed_on_malformed_bytes() {
     let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n";
     let err = omnic::parse_document(pdf).unwrap_err().to_string();
     assert!(err.contains("byte 0"), "expected byte 0 error, got: {err}");
 
     let base = build_rich_omnic_spa();
-    let doc = omnic::parse_document(&base).unwrap();
 
     let mut with_tail = base.clone();
     with_tail.push(0x00);
@@ -550,113 +379,39 @@ fn omnic_spa_fails_closed_and_name_probe_cannot_survive() {
     let mut bad_edit_count = base.clone();
     bad_edit_count[300..304].copy_from_slice(b"ALIC");
     assert!(omnic::parse_document(&bad_edit_count).is_err());
-
-    let probe = b"zhangsan";
-    let roster_cleaner = build_cleaner(&[probe]);
-    for pos in 0..=base.len() - probe.len() {
-        let mut mutated = base.clone();
-        mutated[pos..pos + probe.len()].copy_from_slice(probe);
-        if let Ok(cleaned) = roster_cleaner.files(&[("ir.spa", mutated.as_slice())]) {
-            let shipped = cleaned[0].changed.as_deref().unwrap_or(mutated.as_slice());
-            assert!(
-                !contains_bytes(shipped, probe),
-                "roster name probe survived unmasked at OMNIC offset {pos}"
-            );
-        }
-    }
-
-    let empty_cleaner = build_cleaner(&[]);
-    let skipped_ranges: Vec<(usize, usize)> = doc
-        .spans
-        .iter()
-        .filter(|s| matches!(s.kind, omnic::FieldKind::NumericArray))
-        .map(|s| (s.start, s.end))
-        .collect();
-    for pos in 0..=base.len() - probe.len() {
-        if skipped_ranges
-            .iter()
-            .any(|&(a, b)| pos < b && pos + probe.len() > a)
-        {
-            continue;
-        }
-        let mut mutated = base.clone();
-        mutated[pos..pos + probe.len()].copy_from_slice(probe);
-        if let Ok(cleaned) = empty_cleaner.files(&[("ir.spa", mutated.as_slice())]) {
-            let shipped = cleaned[0].changed.as_deref().unwrap_or(mutated.as_slice());
-            assert!(
-                !contains_bytes(shipped, probe),
-                "unlisted name probe survived unmasked at OMNIC offset {pos}"
-            );
-        }
-    }
 }
 
 #[test]
-fn uv_spe_cleans_through_written_cleaner_and_name_probe_cannot_survive() {
+fn uv_spe_masks_its_operators_and_keeps_its_measurements() {
     let raw = build_rich_uv_spe();
     let doc = uvspe::parse_document(&raw).expect("synthetic SPE must parse");
     doc.verify_full_coverage().expect("100% byte coverage");
     assert_eq!(doc.record_count, 3);
 
-    let cleaner = build_cleaner(&[b"2025-01-01", b"ug/l"]);
-    let cleaned = cleaner
-        .files(&[("quant.spe", raw.as_slice())])
-        .expect("byte-complete uv must clean");
+    let cleaned = written::clean(&[("quant.spe", raw.as_slice())]).expect("uv must clean");
     let out_bytes = cleaned[0].changed.as_deref().unwrap();
     assert_eq!(out_bytes.len(), raw.len());
-
-    assert!(out_bytes.iter().all(|&b| b < 0x80));
-    for secret in [
-        b"SAMPLE-001".as_slice(),
-        b"STALE-01",
-        b"PROJ-99",
-        b"PROJ9",
-        b"alice",
-        b"NOTE-1",
-        b"lab-note",
-        b"LEFTOVER-ID",
-        b"B-ACN-SECRET",
-        b"bob",
-    ] {
-        assert!(!contains_bytes(out_bytes, secret));
-    }
+    assert!(assert_person_fields_masked("uv", "quant.spe", &raw, out_bytes) > 0);
     assert!(contains_bytes(out_bytes, b"0.4309"));
     assert!(contains_bytes(out_bytes, b"1.2500"));
     assert!(contains_bytes(out_bytes, b"-0.0012"));
     assert!(contains_bytes(out_bytes, b"0.43,0.44"));
 
     assert!(
-        cleaner.files(&[("quant.spe", out_bytes)]).unwrap()[0]
+        written::clean(&[("quant.spe", out_bytes)]).unwrap()[0]
             .changed
             .is_none()
     );
     let shipped = [Shipped {
-        lab_path: "quant.spe",
         lab: &raw,
         path: "quant.spe",
-        input: &raw,
         copy: Some(out_bytes),
-        translated: Vec::new(),
     }];
     assert!(written::measure::changed(&shipped).unwrap().is_empty());
-
-    let probe = b"PROBENAM";
-    let empty_cleaner = build_cleaner(&[]);
-    for pos in 0..=raw.len() - probe.len() {
-        let mut mutated = raw.clone();
-        mutated[pos..pos + probe.len()].copy_from_slice(probe);
-        if let Ok(res) = empty_cleaner.files(&[("quant.spe", mutated.as_slice())]) {
-            let final_bytes = res[0].changed.as_deref().unwrap_or(mutated.as_slice());
-            assert!(
-                !contains_bytes(final_bytes, probe),
-                "name probe survived unmasked at UV .spe offset {pos}"
-            );
-        }
-    }
 }
 
 #[test]
-fn uv_text_cleans_through_cleaner_and_routes_kept_chinese_headers_through_written_texts() {
+fn uv_text_cleans_and_keeps_its_measurements() {
     let spe_bytes = build_rich_uv_spe();
     let all_bytes = b"No.\tWL(nm)\t1\t2\t\r\n1\t200.0\t0.100\t0.200\t\r\n2\t \t \t \t\r\n".to_vec();
     let sca_utf8 = concat!(
@@ -695,7 +450,6 @@ fn uv_text_cleans_through_cleaner_and_routes_kept_chinese_headers_through_writte
         .verify_full_coverage()
         .unwrap();
 
-    let cleaner = build_cleaner(&[b"Apex", b"WL", b"SPECTRUM"]);
     let files = [
         ("run.spe", spe_bytes.as_slice()),
         ("run.all", all_bytes.as_slice()),
@@ -703,113 +457,17 @@ fn uv_text_cleans_through_cleaner_and_routes_kept_chinese_headers_through_writte
         ("run.xls", xls_gbk.as_slice()),
         ("run.txt", txt_bytes.as_slice()),
     ];
-    let cleaned = cleaner.files(&files).expect("UV artifact must clean");
-
-    let sca_clean = cleaned[2].changed.as_deref().unwrap();
-    let sca_fields: Vec<&str> = written::texts("uv", "run.sca", sca_clean)
-        .unwrap()
-        .into_iter()
-        .map(|(a, b, _)| std::str::from_utf8(&sca_clean[a..b]).unwrap())
-        .collect();
-    assert_eq!(sca_fields, ["序 号", "点号", "数 值", "波 长", "峰谷类型"]);
-
-    let xls_clean = cleaned[3].changed.as_deref().unwrap();
-    let xls_clean_str = std::str::from_utf8(xls_clean).unwrap();
-    assert!(!xls_clean_str.contains("样品-001"));
-    assert!(xls_clean_str.contains("\tXXXXXXXXXX\t0.812\t"));
-    let xls_spans = written::texts("uv", "run.xls", xls_clean).unwrap();
-    let xls_fields: Vec<&str> = xls_spans
+    let cleaned = written::clean(&files).expect("UV artifact must clean");
+    let shipped: Vec<Shipped<'_>> = files
         .iter()
-        .map(|&(a, b, _)| std::str::from_utf8(&xls_clean[a..b]).unwrap())
+        .zip(&cleaned)
+        .map(|(&(path, lab), c)| Shipped {
+            lab,
+            path,
+            copy: c.changed.as_deref(),
+        })
         .collect();
-    assert_eq!(
-        xls_fields,
-        ["序 号", "样品编号", "数 值", "波 长", "类 型", "时    间"]
-    );
-
-    let eng_map = [
-        ("序 号", "No."),
-        ("样品编号", "Sample ID"),
-        ("数 值", "Value"),
-        ("波 长", "Wavelength"),
-        ("类 型", "Type"),
-        ("时    间", "Time"),
-    ];
-    let mut xls_translated_bytes = Vec::new();
-    let mut xls_translated_meta = Vec::new();
-    let mut prev = 0;
-    for (&(a, b, _), &(_, en)) in xls_spans.iter().zip(&eng_map) {
-        xls_translated_bytes.extend_from_slice(&xls_clean[prev..a]);
-        xls_translated_bytes.extend_from_slice(en.as_bytes());
-        xls_translated_meta.push(Translated {
-            at: a,
-            was: &xls_clean[a..b],
-            english: en.as_bytes(),
-        });
-        prev = b;
-    }
-    xls_translated_bytes.extend_from_slice(&xls_clean[prev..]);
-    assert!(xls_translated_bytes.is_ascii());
-
-    let shipped = vec![
-        Shipped {
-            lab_path: "run.spe",
-            lab: &spe_bytes,
-            path: "run.spe",
-            input: &spe_bytes,
-            copy: cleaned[0].changed.as_deref(),
-            translated: Vec::new(),
-        },
-        Shipped {
-            lab_path: "run.all",
-            lab: &all_bytes,
-            path: "run.all",
-            input: &all_bytes,
-            copy: cleaned[1].changed.as_deref(),
-            translated: Vec::new(),
-        },
-        Shipped {
-            lab_path: "run.xls",
-            lab: &xls_gbk,
-            path: "run.xls",
-            input: &xls_gbk,
-            copy: Some(&xls_translated_bytes),
-            translated: xls_translated_meta,
-        },
-        Shipped {
-            lab_path: "run.txt",
-            lab: &txt_bytes,
-            path: "run.txt",
-            input: &txt_bytes,
-            copy: cleaned[4].changed.as_deref(),
-            translated: Vec::new(),
-        },
-    ];
     assert!(written::measure::changed(&shipped).unwrap().is_empty());
-
-    let probe = b"PROBENAM";
-    let empty_cleaner = build_cleaner(&[]);
-    for (name, bytes) in [
-        ("run.all", &all_bytes),
-        ("run.sca", &sca_gbk),
-        ("run.xls", &xls_gbk),
-        ("run.txt", &txt_bytes),
-    ] {
-        for pos in 0..=bytes.len() - probe.len() {
-            let mut mutated = bytes.clone();
-            mutated[pos..pos + probe.len()].copy_from_slice(probe);
-            if let Ok(res) = empty_cleaner.files(&[
-                ("run.spe", spe_bytes.as_slice()),
-                (name, mutated.as_slice()),
-            ]) {
-                let out = res[1].changed.as_deref().unwrap_or(mutated.as_slice());
-                assert!(
-                    !contains_bytes(out, probe),
-                    "name probe survived unmasked at {name} offset {pos}"
-                );
-            }
-        }
-    }
 }
 
 #[test]
@@ -831,45 +489,11 @@ fn uv_text_fails_closed_on_malformed_inputs() {
     assert!(uvtext::parse_document(uvtext::UvTextKind::Xls, bad_xls).is_err());
 
     let valid_spe = build_rich_uv_spe();
-    let cleaner = build_cleaner(&[b"alice"]);
-    let err = match cleaner.files(&[
+    let cleaned = written::clean(&[
         ("run.spe", valid_spe.as_slice()),
         ("run.sca", bad_sca.as_slice()),
-    ]) {
-        Ok(_) => panic!("malformed .sca must be refused"),
-        Err(e) => e,
-    };
-    assert_eq!(err.to_string(), "its reader cannot read it");
-}
-
-#[test]
-fn uv_readers_type_every_string_they_keep() {
-    let spe = build_rich_uv_spe();
-    let sca = "  序 号\t点号\t  数 值 \t  波 长\t峰谷类型\t\r\n1\t10\t0.812\t254.0\tApex\t\r\n";
-    let xls = "  序 号\t  样品编号\t  数 值 \t  波 长\t  类 型\t  时    间\t\r\n1\t样品-001\t0.812\t254.0\tA\t10:00:00:000\t\r\n";
-    let txt = b"SPECTRUM,A\r\n4,      SAMPLE-001\r\n200,400,50,1,#2025-01-01 10:00:00#\r\n0.1,0.2\r\n0.3,0.4\r\n";
-    let fmt = written::format_named("uv").unwrap();
-    for (path, data) in [
-        ("run.spe", spe.as_slice()),
-        ("run.sca", sca.as_bytes()),
-        ("run.xls", xls.as_bytes()),
-        ("run.txt", txt.as_slice()),
-    ] {
-        assert!(fmt.classify(path).is_some(), "{path}");
-        let kept = written::kept("uv", path, data).unwrap();
-        assert!(!kept.is_empty(), "{path}");
-        assert!(kept.iter().all(|k| k.kind != written::Kind::Text), "{path}");
-    }
-    let kept = written::kept("uv", "run.spe", &spe).unwrap();
-    for (start, end) in [(16 * 21 + 1, 16 * 21 + 6), (9 * 21 + 1, 9 * 21 + 9)] {
-        let k = kept.iter().find(|k| k.pieces == [(start, end)]).unwrap();
-        assert_eq!(k.kind, written::Kind::Masked, "{}", k.field);
-    }
-    let kept = written::kept("uv", "run.xls", xls.as_bytes()).unwrap();
-    let sample = xls.find("样品-001").unwrap();
-    let k = kept
-        .iter()
-        .find(|k| k.pieces == [(sample, sample + "样品-001".len())])
-        .unwrap();
-    assert_eq!(k.kind, written::Kind::Masked);
+    ])
+    .unwrap_or_else(|e| panic!("a UV text export holds no person field, so it ships: {e}"));
+    let sca = cleaned.iter().find(|f| f.index == 1);
+    assert!(sca.is_none_or(|f| f.changed.is_none() && f.taken.is_empty()));
 }
