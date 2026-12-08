@@ -3,10 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "support/netcdf_builder.rs"]
-mod netcdf_builder;
-
-use netcdf_builder::{AttrSpec, NetCdfBuilder, f32_bytes, f64_bytes};
+use crate::netcdf_builder::{AttrSpec, NetCdfBuilder, f32_bytes, f64_bytes};
 use sequency_instruments::andi::document::{self, Scope};
 use sequency_instruments::andi::{NcType, NetCdfVersion};
 use sequency_instruments::document::{Document, FileFree, Measurement};

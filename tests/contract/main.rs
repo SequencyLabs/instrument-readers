@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod andi;
+mod andi_cdf;
 mod andi_writer;
 mod bruker;
 mod harness;

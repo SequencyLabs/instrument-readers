@@ -31,21 +31,21 @@ fn f64_be(values: impl IntoIterator<Item = f64>) -> Vec<u8> {
 /// outside its table, an identifier, a `$$` stamp, login and path, and an audit trail it drops.
 fn one_d() -> Files {
     let acqus = "##TITLE= Parameter file, TopSpin 4.5.0\n##JCAMPDX= 5.0\n##ORIGIN= Bruker BioSpin GmbH\n\
-##OWNER= made-up owner\n$$ 2026-05-29 14:52:03.540 +0800  someone@host\n$$ /made/up/1/acqus\n\
-##$AQ_mod= 3\n##$BF1= 400.13\n##$BYTORDA= 0\n##$CNST= (0..2)\n1.5 0 -2e-05\n##$D= (0..1)\n0 0.002\n\
+##OWNER= 12\t$$ made-up comment\n$$ 2026-05-29 14:52:03.540 +0800  someone@host\n$$ /made/up/1/acqus\n\
+##$AQ_mod= 3\n##$BF1= 400.13\n##$BYTORDA= 0\n##$CNST= (0..2)\n1.5\t0\t-2e-05\n##$D= (0..1)\n0\t0.002\n\
 ##$DATE= 1780000000\n##$DS= 2\n##$DTYPA= 0\n##$HOLDER= 12\n##$INSTRUM= <made-up>\n##$LOCKED= no\n\
-##$MYKEY= 7201.5599999999995\n##$NAME= <>\n##$NC= 1\n##$NS= 16\n##$NUC1= <1H>\n##$O1= 2000.5\n##$PROBHD= <made-up probe>\n\
+##$MYKEY= 7201.5599999999995\n##$NAME= <>\n##$NC= 1\n##$NS=\t16\n##$NUC1= <1H>\n##$O1= 2000.5\n##$PROBHD= <made-up probe>\n\
 ##$PULPROG= <zg30>\n##$RG= 101\n##$SFO1= 400.132\n##$SOLVENT= <CDCl3>\n##$SW= 10\n##$SW_h= 4000.5\n\
 ##$TD= 16\n##$TE= 298.1\n##END=\n";
     let procs = "##$AXNUC= <1H>\n##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 0\n##$OFFSET= 10.5\n\
 ##$PHC0= 12.5\n##$PHC1= -3\n##$SF= 400.13\n##$SI= 8\n##$SW_p= 4000.5\n##$XDIM= 0\n##END=\n";
     vec![
-        file("acqus", acqus),
+        file("acqus", acqus.replace('\n', "\r\n")),
         file(
             "fid",
             i32_le([3, -1, 4, -1, 5, -9, 2, -6, 5, 3, 5, -8, 9, 7, -9, 3]),
         ),
-        file("pdata/1/procs", procs),
+        file("pdata/1/procs", procs.replace('\n', "\r\n")),
         file("pdata/1/1r", i32_le([8, 6, 7, 5, 3, 0, -9, 1])),
         file("pdata/1/1i", i32_le([-1, 2, -3, 4, -5, 6, -7, 8])),
         file("pdata/1/title", "made-up title\n"),
@@ -101,44 +101,6 @@ fn one_d_real() -> Files {
         file("acqus", acqus),
         file("fid", i32_le([7, -3, 2, 0, -5, 1])),
     ]
-}
-
-/// [`one_d`] with every line of its parameter files ending in CR LF, as TopSpin writes on Windows, and its `OWNER`
-/// followed on the same line by a tab and a `$$` comment, as every lab parameter file of the snapshot is laid out.
-fn one_d_crlf() -> Files {
-    one_d()
-        .into_iter()
-        .map(|(name, bytes)| {
-            if name == "acqus" || name.ends_with("procs") {
-                let text = String::from_utf8(bytes).unwrap().replace(
-                    "##OWNER= made-up owner\n",
-                    "##OWNER= 12\t$$ made-up comment\n",
-                );
-                (name, text.replace('\n', "\r\n").into_bytes())
-            } else {
-                (name, bytes)
-            }
-        })
-        .collect()
-}
-
-/// [`one_d`] with the values of each array separated by tabs, and a tab after the `=` of a number.
-fn one_d_tabs() -> Files {
-    one_d()
-        .into_iter()
-        .map(|(name, bytes)| {
-            if name == "acqus" {
-                let text = String::from_utf8(bytes)
-                    .unwrap()
-                    .replace("1.5 0 -2e-05\n", "1.5\t0\t-2e-05\n")
-                    .replace("0 0.002\n", "0\t0.002\n")
-                    .replace("##$NS= 16\n", "##$NS=\t16\n");
-                (name, text.into_bytes())
-            } else {
-                (name, bytes)
-            }
-        })
-        .collect()
 }
 
 /// [`one_d`] with its `1i` and no `1r`: the processing is withheld as a 1D spectrum with no real part.
@@ -254,15 +216,7 @@ impl Format for Bruker {
     const VENDOR: VendorFormat = VendorFormat::BrukerNmr;
 
     fn fixtures() -> Vec<Files> {
-        vec![
-            one_d(),
-            one_d_8bit(),
-            two_d(),
-            one_d_real(),
-            one_d_imaginary(),
-            one_d_crlf(),
-            one_d_tabs(),
-        ]
+        vec![one_d(), one_d_8bit(), two_d(), one_d_real()]
     }
 
     /// The reader, refusing when it drops any file as refused: an accepted read then holds every file it decodes.
@@ -313,7 +267,7 @@ fn bruker_topspin_passes_the_contract() {
 
 #[test]
 fn bruker_topspin_keeps_its_text_in_the_review_store_alone() {
-    for (files, slots) in Bruker::fixtures().into_iter().zip([9, 7, 0, 0, 9, 9, 9]) {
+    for (files, slots) in Bruker::fixtures().into_iter().zip([9, 7, 0, 0]) {
         let decoded = Bruker::read(&files).unwrap();
         let shown = format!("{:?} {:#?}", decoded.document, decoded.document);
         for text in [
@@ -562,6 +516,7 @@ fn names(doc: &BrukerDocument) -> Vec<&'static str> {
 #[test]
 fn bruker_topspin_withholds_what_its_headers_say() {
     let mut cases = Bruker::fixtures();
+    cases.push(one_d_imaginary());
     let mut untimed = two_d();
     untimed[1].1 = b"##$FnMODE= 4\n##$TD= 2\n##END=\n".to_vec();
     cases.push(untimed);

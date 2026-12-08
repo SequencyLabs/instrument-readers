@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use common::{be32 as be, mnova_file_entry, mnova_row as row, qt};
 use sequency_instruments::{mnova, written};

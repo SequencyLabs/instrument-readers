@@ -7,12 +7,9 @@ use sequency_instruments::andi::{NcType, NetCdfVersion, parse_cdf, read_cdf};
 use sequency_instruments::document::Source;
 use sequency_instruments::{InstrumentError, Technique, VendorFormat, detect, read, read_files};
 
-#[path = "contract/andi_writer.rs"]
-mod andi_writer;
-#[path = "contract/harness/mod.rs"]
-#[allow(dead_code, clippy::panic)]
-mod harness;
-#[path = "support/netcdf_builder.rs"]
+use crate::harness;
+
+#[path = "../support/netcdf_builder.rs"]
 mod netcdf_builder;
 use netcdf_builder::*;
 

@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::build_zip;
 use sequency_instruments::bruker::{integral, multiplet_center, parse_acqus, read_dir, read_pdata};

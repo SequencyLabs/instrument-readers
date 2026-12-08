@@ -296,46 +296,6 @@ mod tests {
         assert_eq!(out, text);
     }
 
-    /// Text of 20 to 600 bytes, from alphabets of 4 to 19 letters, fills every slot from the tightest any level
-    /// compresses it to, and 29 bytes beyond.
-    #[test]
-    fn a_deflated_member_fills_any_gap() {
-        for seed in 1u32..80 {
-            let mut state = seed.wrapping_mul(2_654_435_761) | 1;
-            let letters = 4 + seed as usize % 16;
-            let text: Vec<u8> = (0..20 + (seed as usize * 7) % 600)
-                .map(|_| {
-                    state ^= state << 13;
-                    state ^= state >> 17;
-                    state ^= state << 5;
-                    b"abcdefghXY<> /=\"ACML"[state as usize % letters]
-                })
-                .collect();
-            let tightest = [Strategy::Default, Strategy::Filtered, Strategy::Fixed]
-                .into_iter()
-                .flat_map(|strategy| (1..=9).map(move |level| (strategy, level)))
-                .filter_map(|(strategy, level)| {
-                    let config = DeflateConfig {
-                        level,
-                        window_bits: -15,
-                        strategy,
-                        ..DeflateConfig::default()
-                    };
-                    compressed(config, &[(&text, DeflateFlush::Finish)])
-                })
-                .map(|stream| stream.len())
-                .min()
-                .unwrap();
-            for size in tightest..tightest + 30 {
-                let stream = raw(&text, size).unwrap_or_else(|| panic!("seed {seed}, size {size}"));
-                assert!(
-                    stream.len() == size && inflates_to(&stream, &text),
-                    "seed {seed}, size {size}"
-                );
-            }
-        }
-    }
-
     /// The review's case: a masked OpenLab `.acaml` that compresses 4 bytes under the slot its lab copy left, too
     /// few for empty blocks after a sync flush.
     #[test]

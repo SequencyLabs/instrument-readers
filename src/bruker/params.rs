@@ -669,17 +669,13 @@ mod tests {
         assert!(Params::read("acqus", data).is_err());
     }
 
-    /// How a single-bit flip of `field`, a number after the space `jcamp.rs` writes, reads: refused, or as the value
-    /// of the one token left after splitting on whitespace as the reader does, or as some other count of tokens.
-    fn flipped_reads(field: &str, at: usize, bit: u32) -> Option<Option<DocValue>> {
-        let mut bytes = field.as_bytes().to_vec();
-        bytes[at] ^= 1 << bit;
-        let text = String::from_utf8(bytes).ok()?;
-        let tokens: Vec<&str> = text.split_ascii_whitespace().collect();
-        match tokens.as_slice() {
-            [one] => Some(spelled_number(one).ok()),
-            _ => Some(None),
+    fn read_number_field(field: &[u8]) -> Option<DocValue> {
+        let mut tokens = std::str::from_utf8(field).ok()?.split_ascii_whitespace();
+        let number = tokens.next()?;
+        if tokens.next().is_some() {
+            return None;
         }
+        spelled_number(number).ok()
     }
 
     /// The spellings of `v` correctly rounded to `significant` digits, with a fraction's trailing zeros dropped as
@@ -767,13 +763,16 @@ mod tests {
                     };
                     read_back += 1;
                     assert!(same_value(read, grammar_value(&text).unwrap()));
-                    let field = format!(" {text}");
+                    let mut field = format!(" {text}").into_bytes();
                     for at in 0..field.len() {
                         for bit in 0..8 {
-                            if let Some(Some(again)) = flipped_reads(&field, at, bit) {
+                            field[at] ^= 1 << bit;
+                            let again = read_number_field(&field);
+                            field[at] ^= 1 << bit;
+                            if let Some(again) = again {
                                 assert!(
                                     !same_value(again, read),
-                                    "{text}: flipping bit {bit} of byte {at} of {field:?} reads as the same value"
+                                    "{text}: flipping bit {bit} of byte {at} of the space-prefixed field reads as the same value"
                                 );
                             }
                             checked += 1;

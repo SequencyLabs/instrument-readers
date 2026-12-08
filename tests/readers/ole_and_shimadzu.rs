@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use common::{build_compound_file, encode_utf16le, link_chains};
 use encoding_rs::GB18030;
