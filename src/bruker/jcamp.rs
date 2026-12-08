@@ -3,7 +3,7 @@
 //!
 //! It refuses only what it cannot frame: a record with no `=`, a line that is no record, a non-number in a numeric
 //! array, content after `##END=`, and an audit line outside its forms. A value outside a closed allowlist, an unknown
-//! `##$` key's name and an unknown `$$` comment are masked `LabIdentifier` strings. In a file that is not UTF-8, each
+//! `##$` key's name and an unknown `$$` comment are unmasked lab text (`LabIdentifier`). In a file that is not UTF-8, each
 //! string past ASCII is a `LabIdentifier` tagged with the encoding `Encoding::detect` finds for that string alone.
 
 use crate::bruker::constants::{

@@ -563,3 +563,24 @@ fn a_parameter_file_in_an_8bit_encoding_parses() {
         assert_eq!(values[0].value, text);
     }
 }
+
+/// A `title` that is not UTF-8 parses, each line past ASCII a `SampleTitle` in the encoding found for it, and the
+/// cleaner ships it as written, since a title holds no person field.
+#[test]
+fn a_title_in_an_8bit_encoding_ships_as_written() {
+    for text in [
+        b"\xd6\xd0\xce\xc4\n".as_slice(),
+        b"\x93a\x94\n",
+        b"caf\xe9\n",
+    ] {
+        let parsed = parse_file("E-1/1/pdata/1/title", text).unwrap();
+        assert_eq!(parsed.kind, BrukerFileKind::Title);
+        let files = [
+            ("E-1/1/acqus", MINIMAL_ACQUS),
+            ("E-1/1/pdata/1/title", text),
+        ];
+        let cleaned = written::clean(&files).unwrap();
+        let title = cleaned.iter().find(|c| c.index == 1).unwrap();
+        assert!(title.changed.is_none());
+    }
+}

@@ -10,11 +10,11 @@ use crate::bruker::jcamp::{
 use crate::bruker::types::{BrukerFileKind, ParsedBrukerFile, SpanBuilder, StringRole};
 use crate::error::{InstrumentError, Result};
 
-/// Parses a Bruker `title` file. Every non-empty line is lab-typed text (`SampleTitle`).
+/// Parses a Bruker `title` file. Every non-empty line is lab text (`SampleTitle`). In a `title` that is not UTF-8, each
+/// line past ASCII is tagged with the encoding `Encoding::detect` finds for that line alone, as in a JCAMP-DX file.
 pub fn parse_title(data: &[u8]) -> Result<ParsedBrukerFile> {
-    let _ = std::str::from_utf8(data)
-        .map_err(|_| InstrumentError::InvalidBruker("title is not valid UTF-8".to_owned()))?;
     let mut b = SpanBuilder::new(data);
+    b.set_foreign(std::str::from_utf8(data).is_err());
     let mut pos = 0usize;
     while pos < data.len() {
         let (le, np) = line_bounds(data, pos);

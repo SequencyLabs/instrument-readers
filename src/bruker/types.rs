@@ -162,7 +162,7 @@ pub struct ParsedBrukerFile {
 
 /// `role`, or a lab identifier when `role` is not lab text: the role of a string the parser cannot read as the vendor's,
 /// such as Han text or text in an 8-bit encoding, which no closed table holds.
-const fn masked(role: StringRole) -> StringRole {
+const fn as_lab_text(role: StringRole) -> StringRole {
     if role.is_lab_text() {
         role
     } else {
@@ -291,13 +291,13 @@ impl<'a> SpanBuilder<'a> {
         let (encoding, role) = if slice.is_ascii() {
             (Encoding::Ascii, role)
         } else if self.foreign {
-            (Encoding::detect(slice), masked(role))
+            (Encoding::detect(slice), as_lab_text(role))
         } else {
             let text = std::str::from_utf8(slice).map_err(|_| {
                 InstrumentError::InvalidBruker(format!("invalid UTF-8 at byte {}", self.pos))
             })?;
             let role = if contains_han(text) {
-                masked(role)
+                as_lab_text(role)
             } else {
                 role
             };
