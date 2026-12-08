@@ -19,7 +19,7 @@ pub struct MaskedField {
 }
 
 /// Parses any Bruker TopSpin non-signal file byte for byte, refusing unknown formats,
-/// unknown keys, unverified pulse programs, invalid UTF-8, or trailing bytes.
+/// or trailing bytes. A JCAMP-DX parameter file reads in any 8-bit encoding; other text files must be UTF-8.
 pub fn parse_file(path: &str, data: &[u8]) -> Result<ParsedBrukerFile> {
     let parsed = parse_file_inner(path, data)?;
     verify_byte_coverage(data.len(), &parsed.spans)?;
@@ -32,6 +32,7 @@ fn parse_file_inner(path: &str, data: &[u8]) -> Result<ParsedBrukerFile> {
             kind: BrukerFileKind::Empty,
             spans: Vec::new(),
             strings: Vec::new(),
+            records: Vec::new(),
         });
     }
 
@@ -65,21 +66,25 @@ fn parse_file_inner(path: &str, data: &[u8]) -> Result<ParsedBrukerFile> {
         return b.finish(BrukerFileKind::VendorConstant);
     }
 
+    if [
+        b"##TITLE=".as_slice(),
+        b"##OWNER=",
+        b"##$",
+        b"$$ ",
+        b"$$\n",
+        b"$$\r\n",
+    ]
+    .iter()
+    .any(|prefix| data.starts_with(prefix))
+    {
+        return jcamp::parse_jcamp_file(data);
+    }
+
     let text_str = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker(format!("Bruker text file '{name}' is not valid UTF-8"))
     })?;
     let head = &text_str[..text_str.floor_char_boundary(512)];
     let trimmed_start = text_str.trim_ascii_start();
-
-    if text_str.starts_with("##TITLE=")
-        || text_str.starts_with("##OWNER=")
-        || text_str.starts_with("##$")
-        || text_str.starts_with("$$ ")
-        || text_str.starts_with("$$\n")
-        || text_str.starts_with("$$\r\n")
-    {
-        return jcamp::parse_jcamp_file(data);
-    }
 
     if matches!(name, "audita.txt" | "auditp.txt")
         || (text_str.starts_with('(') && head.contains(">,<"))

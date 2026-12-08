@@ -5,9 +5,7 @@
 mod common;
 
 use common::build_zip;
-use sequency_instruments::bruker::{
-    ByteOrder, integral, multiplet_center, parse_acqus, parse_procs, read_1r, read_dir, read_pdata,
-};
+use sequency_instruments::bruker::{integral, multiplet_center, parse_acqus, read_dir, read_pdata};
 use sequency_instruments::openlab::{inspect_dx, inspect_rx, parse_acaml, parse_rx_peaks};
 use sequency_instruments::{
     InstrumentError, Technique, VendorFormat, detect, minmax_bins, read, read_files,
@@ -113,7 +111,7 @@ fn bruker_acqus_and_1r_respect_bytordp_endianness_and_nc_proc_scaling() {
         "##$SOLVENT= <CDCl3>\n",
         "##$NS= 16\n",
         "##$D= (0..3)\n",
-        "0 10.0 0.002 0.0\n",
+        "0 10 0.002 0\n",
         "$$ 2026-05-29 14:52:03.540 +0800  root@CZC2439XZZ\n",
         "$$ D:/nmr_data/DB/20260529/operator/20260529-DB-TBP-260474-D1/1/acqus\n",
         "##END=\n"
@@ -139,19 +137,16 @@ fn bruker_acqus_and_1r_respect_bytordp_endianness_and_nc_proc_scaling() {
     let le_1r: Vec<u8> = raw_points.iter().flat_map(|v| v.to_le_bytes()).collect();
     let be_1r: Vec<u8> = raw_points.iter().flat_map(|v| v.to_be_bytes()).collect();
 
-    let procs_le = parse_procs(
-        "##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 3\n##$OFFSET= 12.0\n##$SF= 600.0\n##$SI= 4\n##$SW_p= 7200.0\n##END=\n",
-    )
-    .unwrap();
-    let procs_be = parse_procs(
-        "##$BYTORDP= 1\n##$DTYPP= 0\n##$NC_proc= -2\n##$OFFSET= 12.0\n##$SF= 600.0\n##$SI= 4\n##$SW_p= 7200.0\n##END=\n",
-    )
-    .unwrap();
-    assert_eq!(procs_le.byte_order, ByteOrder::LittleEndian);
-    assert_eq!(procs_be.byte_order, ByteOrder::BigEndian);
-
-    let trace_le = read_1r(&le_1r, &procs_le, Some(&acqus)).unwrap();
-    let trace_be = read_1r(&be_1r, &procs_be, Some(&acqus)).unwrap();
+    let procs_le = b"##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 3\n##$OFFSET= 12\n##$SF= 600\n##$SI= 4\n##$SW_p= 7200\n##END=\n";
+    let procs_be = b"##$BYTORDP= 1\n##$DTYPP= 0\n##$NC_proc= -2\n##$OFFSET= 12\n##$SF= 600\n##$SI= 4\n##$SW_p= 7200\n##END=\n";
+    let trace_le = read_pdata(Some(acqus_text.as_bytes()), procs_le, &le_1r)
+        .unwrap()
+        .traces
+        .remove(0);
+    let trace_be = read_pdata(Some(acqus_text.as_bytes()), procs_be, &be_1r)
+        .unwrap()
+        .traces
+        .remove(0);
 
     assert_eq!(trace_le.label, "1H NMR");
     assert_eq!(trace_le.x_unit, "ppm");
@@ -398,7 +393,7 @@ fn min_max_bins_keep_sharp_peaks() {
 #[test]
 fn bruker_19f_negative_offset_float64_and_validation_errors() {
     let acqus = b"##TITLE= 19F\n##$NUC1= <19F>\n##$PULPROG= <zgfhigqn.2>\n##$SOLVENT= <CDCl3>\n";
-    let procs = b"##$BYTORDP= 1\n##$DTYPP= 2\n##$NC_proc= -1\n##$OFFSET= -50.0\n##$SF= 564.6\n##$SI= 3\n##$SW_p= 56460.0\n";
+    let procs = b"##$BYTORDP= 1\n##$DTYPP= 2\n##$NC_proc= -1\n##$OFFSET= -50\n##$SF= 564.6\n##$SI= 3\n##$SW_p= 56460\n";
     let raw_f64 = [100.0_f64, -20.0_f64, 50.0_f64];
     let data_1r: Vec<u8> = raw_f64.iter().flat_map(|v| v.to_be_bytes()).collect();
 
@@ -419,7 +414,7 @@ fn bruker_19f_negative_offset_float64_and_validation_errors() {
         Err(InstrumentError::InvalidBruker(_))
     ));
     assert!(matches!(
-        parse_procs("##$BYTORDP= 9\n"),
+        read_pdata(None, b"##$BYTORDP= 9\n##$DTYPP= 2\n##$SI= 3\n", &data_1r),
         Err(InstrumentError::InvalidBruker(_))
     ));
     assert!(matches!(

@@ -408,8 +408,8 @@ fn build_minimal_masshunter_profile_segment() -> Vec<u8> {
 
 fn build_minimal_bruker_pdata() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let acqus =
-        b"##TITLE= Synthetic\n##$NUC1= <1H>\n##$SFO1= 400.13\n##$SW= 16.0\n##$NS= 16\n".to_vec();
-    let procs = b"##$SI= 8\n##$SF= 400.13\n##$SW_p= 6402.08\n##$OFFSET= 12.0\n##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 0\n".to_vec();
+        b"##TITLE= Synthetic\n##$NUC1= <1H>\n##$SFO1= 400.13\n##$SW= 16\n##$NS= 16\n".to_vec();
+    let procs = b"##$SI= 8\n##$SF= 400.13\n##$SW_p= 6402.08\n##$OFFSET= 12\n##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 0\n".to_vec();
     let mut data_1r = Vec::with_capacity(32);
     for v in [0i32, 10, 50, 200, 50, 10, 0, -5] {
         data_1r.extend_from_slice(&v.to_le_bytes());
@@ -617,15 +617,13 @@ proptest! {
         let text = String::from_utf8_lossy(&data);
         let _ = bruker::parse_jcamp(&text);
         let _ = bruker::parse_acqus_fields(&text);
-        let acqus = bruker::parse_acqus(&text).ok();
+        let _ = bruker::parse_acqus(&text);
         let _ = bruker::parse_acqus_bytes(&data);
-        let procs = bruker::parse_procs(&text).ok();
+        let _ = bruker::parse_procs(&text);
         let _ = bruker::parse_procs_bytes(&data);
         let _ = bruker::read_acqus(&data);
         let _ = bruker::read_pdata(Some(&data), &data, &data);
-        if let Some(ref p) = procs {
-            let _ = bruker::read_1r(&data, p, acqus.as_ref());
-        }
+        let _ = bruker::read_document(&[("acqus", &data), ("fid", &data), ("pdata/1/procs", &data), ("pdata/1/1r", &data)]);
         let _ = bruker::integral(&points, lo, hi, flank);
         let _ = bruker::multiplet_center(&points, lo, hi, flank);
         let _ = minmax_bins(&points, bins);

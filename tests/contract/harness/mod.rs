@@ -33,7 +33,7 @@ pub type Files = Vec<(String, Vec<u8>)>;
 
 /// Formats whose vendor writer is not built yet. Read-back is a no-op for exactly these: [`run`] fails if a format
 /// here has a vendor writer, or a format with none is missing here, so the list shrinks as writers land.
-pub const NO_VENDOR_WRITER_YET: &[&str] = &["ANDI .cdf", "OMNIC .spa", "toy"];
+pub const NO_VENDOR_WRITER_YET: &[&str] = &["ANDI .cdf", "Bruker TopSpin", "OMNIC .spa", "toy"];
 
 /// Measurements whose open writer is not built yet. [`open_files`] and [`fidelity`] skip exactly these, and fail if
 /// one of them is written or another is not.
@@ -670,7 +670,7 @@ fn arrays_of(m: &Measurement) -> Vec<Array> {
         Measurement::Nmr(e) => {
             e.fid
                 .iter()
-                .flat_map(|f| [whole(&f.real), whole(&f.imag)])
+                .flat_map(|f| std::iter::once(whole(&f.real)).chain(f.imag.as_ref().map(whole)))
                 .chain(e.spectra.iter().flat_map(|s| {
                     std::iter::once(whole(&s.real)).chain(s.imag.as_ref().map(whole))
                 }))

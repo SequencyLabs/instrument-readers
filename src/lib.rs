@@ -2,7 +2,8 @@
 //!
 //! Provides unified metadata, method/gradient, peak-table, and trace extraction for:
 //! - Shimadzu LabSolutions `.lcd` run files and `.lcm` method files (OLE2 Compound File Binary Format)
-//! - Bruker TopSpin NMR (`acqus`, `procs`, and `1r` binary real spectra)
+//! - Bruker TopSpin NMR (`acqus`, `procs`, and `1r` binary real spectra, and the full `fid`, `ser` and processed
+//!   spectra of an experiment as one typed document)
 //! - Agilent OpenLab CDS (`.acaml` XML metadata and zipped `.dx`/`.rx` containers)
 //! - Agilent ChemStation `.D` folders, standalone `.ch` chromatograms, and `.ms` mass spectra
 //! - ANDI Chromatography netCDF-3 (`.cdf` CDF-1 and CDF-2 chromatograms and peak tables)

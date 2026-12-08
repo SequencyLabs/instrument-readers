@@ -1,5 +1,10 @@
 //! Byte-complete parser for Bruker TopSpin JCAMP-DX parameter files, waveform/gradient tables,
 //! relaxation `.dx` files, and `audita.txt` / `auditp.txt` audit trails.
+//!
+//! It refuses only what it cannot frame: a record with no `=`, a line that is no record, a non-number in a numeric
+//! array, content after `##END=`, and an audit line outside its forms. A value outside a closed allowlist, an unknown
+//! `##$` key's name and an unknown `$$` comment are masked `LabIdentifier` strings. In a file that is not UTF-8, each
+//! string past ASCII is a `LabIdentifier` tagged with the encoding `Encoding::detect` finds for that string alone.
 
 use crate::bruker::constants::{
     self, VENDOR_AUDIT_PROCESSES, VENDOR_AUNM, VENDOR_AUNMP, VENDOR_CPDPRG, VENDOR_LAYOUTS,
@@ -11,9 +16,16 @@ use crate::error::{InstrumentError, Result};
 
 /// Parses a Bruker JCAMP-DX parameter file, shape/gradient file, `.dx` file, or audit trail.
 pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
-    let text = std::str::from_utf8(data)
-        .map_err(|_| InstrumentError::InvalidBruker("JCAMP file is not valid UTF-8".to_owned()))?;
+    let ascii;
+    let (text, foreign) = match std::str::from_utf8(data) {
+        Ok(text) => (text, false),
+        Err(_) => {
+            ascii = ascii_copy(data);
+            (ascii.as_str(), true)
+        }
+    };
     let mut b = SpanBuilder::new(data);
+    b.set_foreign(foreign);
     let mut is_audit = false;
     let mut pos = 0usize;
 
@@ -28,6 +40,7 @@ pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
         }
 
         if line.starts_with("$$") {
+            b.mark("$$");
             parse_dollar_comment(&mut b, text, pos, line_end, next_pos)?;
             pos = next_pos;
             continue;
@@ -36,6 +49,7 @@ pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
         if line.starts_with("##") {
             let after_hashes = pos + 2;
             let rest = &text[after_hashes..line_end];
+            b.mark(rest.split_once('=').map_or(rest, |(k, _)| k).trim_ascii());
             if rest.trim_ascii() == "END" {
                 b.emit_fixed(b"##")?;
                 let end_start = skip_hws(data, b.pos(), line_end);
@@ -135,7 +149,11 @@ fn emit_private_key_header(
     let key_start = skip_hws(data, b.pos(), val_ws_end);
     b.emit_whitespace(key_start)?;
     b.emit_fixed(b"$")?;
-    b.emit_fixed(param.as_bytes())?;
+    if constants::is_known_jcamp_key(param) {
+        b.emit_fixed(param.as_bytes())?;
+    } else {
+        b.emit_string(b.pos() + param.len(), StringRole::LabIdentifier)?;
+    }
     let eq_pos = skip_hws(data, b.pos(), val_ws_end);
     b.emit_whitespace(eq_pos)?;
     b.emit_fixed(b"=")?;
@@ -183,9 +201,7 @@ fn emit_inline_comment(
     let body_end = rtrim_hws(data, body_start, line_end);
     let body = &text[body_start..body_end];
     if !is_known_inline_comment(body) {
-        return Err(InstrumentError::InvalidBruker(format!(
-            "unrecognized inline JCAMP comment at byte {cmt_start}"
-        )));
+        return b.emit_string(body_end, StringRole::LabIdentifier);
     }
     b.emit_fixed(body.as_bytes())
 }
@@ -266,9 +282,9 @@ fn parse_dollar_comment(
         return b.emit_whitespace(next_pos);
     }
 
-    Err(InstrumentError::InvalidBruker(format!(
-        "unrecognized JCAMP $$ comment at byte {pos}"
-    )))
+    b.emit_whitespace(body_start)?;
+    b.emit_string(body_end, StringRole::LabIdentifier)?;
+    b.emit_whitespace(next_pos)
 }
 
 fn parse_standard_ldr(
@@ -298,9 +314,16 @@ fn parse_standard_ldr(
     let val_end = rtrim_hws(data, val_start, val_end);
     let val = &text[val_start..val_end];
 
+    emit_jcamp_key_header(b, data, key, val_start)?;
+    let vendor = |known: bool| {
+        if known {
+            StringRole::VendorHeader
+        } else {
+            StringRole::LabIdentifier
+        }
+    };
     match key {
         "TITLE" => {
-            emit_jcamp_key_header(b, data, key, val_start)?;
             if is_known_vendor_title(val) {
                 b.emit_string(val_end, StringRole::VendorHeader)?;
             } else if is_filesystem_path(val) || is_masked_placeholder(val) {
@@ -309,109 +332,68 @@ fn parse_standard_ldr(
                 b.emit_string(val_end, StringRole::SampleTitle)?;
             }
         }
-        "JCAMPDX" | "JCAMP-DX" => {
-            if !matches!(
+        "JCAMPDX" | "JCAMP-DX" => b.emit_string(
+            val_end,
+            vendor(matches!(
                 val,
                 "5.0" | "5.00" | "5.01" | "6.0" | "5.00 Bruker JCAMP library"
-            ) {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "unsupported ##{key}= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::VendorHeader)?;
-        }
-        "DATATYPE" | "DATA TYPE" => {
-            if !matches!(
+            )),
+        )?,
+        "DATATYPE" | "DATA TYPE" => b.emit_string(
+            val_end,
+            vendor(matches!(
                 val,
                 "Parameter Values" | "Audit trail" | "Relaxation Data" | "LINK" | "Shape Data"
-            ) {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "unsupported ##{key}= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::VendorHeader)?;
-        }
-        "ORIGIN" => {
-            if !matches!(
+            )),
+        )?,
+        "ORIGIN" => b.emit_string(
+            val_end,
+            vendor(matches!(
                 val,
                 "Bruker BioSpin GmbH & Co. KG"
                     | "Bruker BioSpin GmbH"
                     | "Bruker BioSpin AG"
                     | "Bruker Analytik GmbH"
-            ) {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "unsupported ##ORIGIN= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::VendorHeader)?;
-        }
-        "XUNITS" => {
-            if !matches!(val, "G/cm" | "sec" | "ppm" | "Hz" | "s" | "ms") {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "unsupported ##XUNITS= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::VendorHeader)?;
-        }
-        "YUNITS" => {
-            if !matches!(val, "a.u." | "ARBITRARY UNITS" | "%" | "INTENSITY") {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "unsupported ##YUNITS= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::VendorHeader)?;
-        }
+            )),
+        )?,
+        "XUNITS" => b.emit_string(
+            val_end,
+            vendor(matches!(val, "G/cm" | "sec" | "ppm" | "Hz" | "s" | "ms")),
+        )?,
+        "YUNITS" => b.emit_string(
+            val_end,
+            vendor(matches!(
+                val,
+                "a.u." | "ARBITRARY UNITS" | "%" | "INTENSITY"
+            )),
+        )?,
         "SHAPE_EXMODE" | "SHAPE_TYPE" | "SHAPE_PARAMETERS" => {
-            if !is_known_shape_header(key, val) {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "unsupported ##{key}= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::VendorHeader)?;
+            b.emit_string(val_end, vendor(is_known_shape_header(key, val)))?;
         }
-        "DATE" => {
-            if !is_jcamp_date(val) {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "invalid ##DATE= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::Timestamp)?;
-        }
-        "TIME" => {
-            if !is_jcamp_time(val) {
-                return Err(InstrumentError::InvalidBruker(format!(
-                    "invalid ##TIME= value '{val}' at byte {val_start}"
-                )));
-            }
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            b.emit_string(val_end, StringRole::Timestamp)?;
-        }
+        "DATE" => b.emit_string(
+            val_end,
+            if is_jcamp_date(val) {
+                StringRole::Timestamp
+            } else {
+                StringRole::LabIdentifier
+            },
+        )?,
+        "TIME" => b.emit_string(
+            val_end,
+            if is_jcamp_time(val) {
+                StringRole::Timestamp
+            } else {
+                StringRole::LabIdentifier
+            },
+        )?,
         "NPOINTS" | "BLOCKS" | "MINX" | "MAXX" | "MINY" | "MAXY" | "FIRSTX" | "LASTX"
         | "XFACTOR" | "YFACTOR" | "SHAPE_BWFAC" | "SHAPE_INTEGFAC" | "SHAPE_REFPW"
-        | "SHAPE_TOTROT" => {
-            emit_jcamp_key_header(b, data, key, val_start)?;
-            if !val.is_empty() {
-                if !is_number_token(val) {
-                    return Err(InstrumentError::InvalidBruker(format!(
-                        "expected numeric value for ##{key}= at byte {val_start}"
-                    )));
-                }
-                b.emit_number(val_end)?;
-            }
+        | "SHAPE_TOTROT"
+            if is_number_token(val) =>
+        {
+            b.emit_number(val_end)?;
         }
-        _ => {
-            return Err(InstrumentError::InvalidBruker(format!(
-                "unknown JCAMP header key ##{key}= at byte {}",
-                b.pos()
-            )));
-        }
+        _ => b.emit_string(val_end, StringRole::LabIdentifier)?,
     }
 
     if let Some(cmt) = inline_cmt_start {
@@ -429,13 +411,6 @@ fn parse_private_param(
     line_end: usize,
     next_pos: usize,
 ) -> Result<()> {
-    if !constants::is_known_jcamp_key(param) {
-        return Err(InstrumentError::InvalidBruker(format!(
-            "unknown JCAMP parameter ##${param}= at byte {}",
-            b.pos()
-        )));
-    }
-
     let val_end = rtrim_hws(data, val_start, line_end);
     let val = &text[val_start..val_end];
 
@@ -473,11 +448,7 @@ fn parse_private_param(
         return b.emit_whitespace(next_pos);
     }
 
-    let role = classify_private_string_key(param, val).ok_or_else(|| {
-        InstrumentError::InvalidBruker(format!(
-            "unknown JCAMP bare string key ##${param}= at byte {val_start}"
-        ))
-    })?;
+    let role = classify_private_string_key(param, val).unwrap_or(StringRole::LabIdentifier);
     emit_private_key_header(b, data, param, val_start)?;
     b.emit_string(val_end, role)?;
     b.emit_whitespace(next_pos)
@@ -500,27 +471,17 @@ fn parse_angle_scalar(
         emit_private_key_header(b, data, param, val_start)?;
         b.emit_fixed(b"<")?;
         if !inner.is_empty() {
-            let role = classify_private_string_key(param, inner).ok_or_else(|| {
-                InstrumentError::InvalidBruker(format!(
-                    "disallowed JCAMP string value for ##${param}= at byte {val_start}"
-                ))
-            })?;
+            let role =
+                classify_private_string_key(param, inner).unwrap_or(StringRole::LabIdentifier);
             b.emit_string(inner_end, role)?;
         }
         b.emit_fixed(b">")?;
         return b.emit_whitespace(next_pos);
     }
 
-    let role = classify_private_string_key(param, "").ok_or_else(|| {
-        InstrumentError::InvalidBruker(format!(
-            "unknown multiline JCAMP string key ##${param}= at byte {val_start}"
-        ))
-    })?;
-    if !role.is_lab_text() {
-        return Err(InstrumentError::InvalidBruker(format!(
-            "vendor multiline JCAMP key ##${param}= at byte {val_start}"
-        )));
-    }
+    let role = classify_private_string_key(param, "")
+        .filter(|r| r.is_lab_text())
+        .unwrap_or(StringRole::LabIdentifier);
     emit_private_key_header(b, data, param, val_start)?;
     b.emit_fixed(b"<")?;
     let mut cur = inner_start;
@@ -597,12 +558,6 @@ fn parse_jcamp_array(
     }
 
     if is_string_array {
-        if !is_known_string_array_key(param) {
-            return Err(InstrumentError::InvalidBruker(format!(
-                "unknown JCAMP string array key ##${param}= at byte {}",
-                b.pos()
-            )));
-        }
         emit_private_key_header(b, data, param, val_start)?;
         emit_array_spec(b, data, pos)?;
         loop {
@@ -707,11 +662,7 @@ fn parse_string_array_line(
         b.emit_fixed(b"<")?;
         if inner_start < inner_end {
             let item = &text[inner_start..inner_end];
-            let role = classify_string_array_item(param, item).ok_or_else(|| {
-                InstrumentError::InvalidBruker(format!(
-                    "disallowed string array item in ##${param}= at byte {inner_start}"
-                ))
-            })?;
+            let role = classify_string_array_item(param, item).unwrap_or(StringRole::LabIdentifier);
             b.emit_string(inner_end, role)?;
         }
         b.emit_fixed(b">")?;
@@ -1960,35 +1911,6 @@ fn is_numbered_prefix(name: &str, prefix: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn is_known_string_array_key(param: &str) -> bool {
-    is_numbered_prefix(param, "PramPPowNucW")
-        || is_masked_string_array_key(param)
-        || matches!(
-            param,
-            "BlaNam"
-                | "BsmsLockNuclei"
-                | "CPDPRG"
-                | "DrxFiltGrpDel"
-                | "FCubeDrxDevice"
-                | "FCubeRtdDevice"
-                | "GCubeProcDevice"
-                | "GCubeRtdDevice"
-                | "GPNAM"
-                | "GradAmpName"
-                | "NAMPD"
-                | "NUCOFFS"
-                | "PRAMP"
-                | "PROBINPUTS"
-                | "SHL_EXMODE"
-                | "SHL_FUNCTION"
-                | "SHL_TYPE"
-                | "SPNAM"
-                | "SUBNAM"
-                | "SamChgProtocol"
-                | "TrxFreqFormula"
-        )
-}
-
 fn is_masked_string_array_key(param: &str) -> bool {
     matches!(
         param,
@@ -2646,6 +2568,15 @@ fn array_spec_end(val: &str) -> Option<usize> {
         return None;
     }
     Some(4 + digits + 1)
+}
+
+/// `data` with each byte past ASCII replaced by `?`, so a file that is not UTF-8 parses at the same byte offsets. No
+/// syntax, number or closed-table value holds `?`, so those bytes can only fall in strings, which
+/// [`SpanBuilder::emit_string`] reads from `data` in the file's own encoding.
+fn ascii_copy(data: &[u8]) -> String {
+    data.iter()
+        .map(|&b| if b.is_ascii() { char::from(b) } else { '?' })
+        .collect()
 }
 
 pub(crate) fn is_number_token(s: &str) -> bool {

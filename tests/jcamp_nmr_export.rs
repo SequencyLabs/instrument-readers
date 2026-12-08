@@ -7,7 +7,8 @@
 use std::path::Path;
 
 use sequency_instruments::document::{
-    Fid, FrequencyAxis, NmrExperiment, NmrParams, Nucleus, Points, PulseProgram, Solvent, Spectrum,
+    DetectionMode, Fid, FrequencyAxis, NmrExperiment, NmrParams, Nucleus, Points, PulseProgram,
+    Solvent, Spectrum,
 };
 use sequency_instruments::export::id::{ExportId, NameKind, NamePart};
 use sequency_instruments::export::jcamp;
@@ -54,9 +55,10 @@ fn int_fid(n: usize) -> Fid {
     imag[0] = f64::from(i32::MIN);
     Fid {
         real: Points::F64(real),
-        imag: Points::F64(imag),
+        imag: Some(Points::F64(imag)),
         factor: 2.0_f64.powi(-3),
         dwell_s: 1.0 / 5000.0,
+        mode: DetectionMode::Simultaneous,
     }
 }
 
@@ -66,11 +68,11 @@ fn float_fid(n: usize) -> Fid {
     for (i, v) in vm(&mut fid.real).iter_mut().enumerate() {
         *v = *v / 7.0 + 1.0e-300 * i as f64;
     }
-    for v in vm(&mut fid.imag) {
+    for v in vm(fid.imag.as_mut().unwrap()) {
         *v = -*v * std::f64::consts::PI;
     }
     vm(&mut fid.real)[1] = 1.0e300;
-    vm(&mut fid.imag)[1] = -5.0e-324;
+    vm(fid.imag.as_mut().unwrap())[1] = -5.0e-324;
     fid.factor = 1.0;
     fid
 }
@@ -171,6 +173,42 @@ fn same_bits(written: &[f64], stored: &[f64]) {
     }
 }
 
+/// A FID of real points, as Bruker `AQ_mod` `qf` or `qseq` samples it, is one `XYDATA` page of its stored values, in
+/// seconds, with `$TD` equal to its point count.
+#[test]
+fn a_fid_of_real_points_is_one_xydata_page() {
+    let mut fid = float_fid(33);
+    fid.imag = None;
+    fid.dwell_s = 1.0 / 10_000.0;
+    let bytes = jcamp_nmr::write_fid(&fid, &params(), &id()).unwrap();
+    let pages = read_pages(&bytes);
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].0, 33);
+    same_bits(&pages[0].1, v(&fid.real));
+    assert_eq!(label(&bytes, "DATA TYPE"), Some("NMR FID"));
+    assert_eq!(label(&bytes, "$TD"), Some("33"));
+    assert_eq!(label(&bytes, "XUNITS"), Some("SECONDS"));
+    assert_eq!(label(&bytes, "NTUPLES"), None);
+}
+
+/// `##.ACQUISITION MODE=` names how the points were detected, for a complex and a real FID alike.
+#[test]
+fn a_fid_names_its_acquisition_mode() {
+    for (mode, imag, name) in [
+        (DetectionMode::Simultaneous, true, "SIMULTANEOUS"),
+        (DetectionMode::Sequential, false, "SEQUENTIAL"),
+        (DetectionMode::Single, false, "SINGLE"),
+    ] {
+        let mut fid = int_fid(16);
+        fid.mode = mode;
+        if !imag {
+            fid.imag = None;
+        }
+        let bytes = jcamp_nmr::write_fid(&fid, &params(), &id()).unwrap();
+        assert_eq!(label(&bytes, ".ACQUISITION MODE"), Some(name));
+    }
+}
+
 /// Every FID point the writer emits equals the struct's stored value, page by page, and the counts match.
 #[test]
 fn fid_values_and_counts_equal_the_struct() {
@@ -179,9 +217,9 @@ fn fid_values_and_counts_equal_the_struct() {
         let pages = read_pages(&bytes);
         assert_eq!(pages.len(), 2);
         assert_eq!(pages[0].0, fid.real.len());
-        assert_eq!(pages[1].0, fid.imag.len());
+        assert_eq!(pages[1].0, fid.imag.as_ref().unwrap().len());
         same_bits(&pages[0].1, v(&fid.real));
-        same_bits(&pages[1].1, v(&fid.imag));
+        same_bits(&pages[1].1, v(fid.imag.as_ref().unwrap()));
         let n = fid.real.len();
         assert_eq!(
             label(&bytes, "VAR_DIM"),
@@ -370,7 +408,7 @@ fn the_self_check_refuses_planted_text() {
 fn a_broken_experiment_is_withheld() {
     let p = params();
     let mut fid = int_fid(8);
-    vm(&mut fid.imag).pop();
+    vm(fid.imag.as_mut().unwrap()).pop();
     assert_eq!(
         jcamp_nmr::write_fid(&fid, &p, &id()),
         Err(Withheld::LengthMismatch)
@@ -395,9 +433,10 @@ fn a_broken_experiment_is_withheld() {
     );
     let empty = Fid {
         real: Points::F64(vec![]),
-        imag: Points::F64(vec![]),
+        imag: Some(Points::F64(vec![])),
         factor: 1.0,
         dwell_s: 1.0,
+        mode: DetectionMode::Simultaneous,
     };
     assert_eq!(
         jcamp_nmr::write_fid(&empty, &p, &id()),
@@ -579,26 +618,28 @@ fn nmrglue_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
     let mut fids = vec![
         Fid {
             real: Points::F64(ints(256, 3)),
-            imag: Points::F64(ints(256, 11)),
+            imag: Some(Points::F64(ints(256, 11))),
             factor: 2.0_f64.powi(-3),
             dwell_s: 1.0 / 5000.0,
+            mode: DetectionMode::Simultaneous,
         },
         Fid {
             real: Points::F64(vec![f64::from(i32::MAX)]),
-            imag: Points::F64(vec![f64::from(i32::MIN)]),
+            imag: Some(Points::F64(vec![f64::from(i32::MIN)])),
             factor: 4.0,
             dwell_s: 1.0 / 5000.0,
+            mode: DetectionMode::Simultaneous,
         },
     ];
     let mut floats = fids[0].clone();
     vm(&mut floats.real).truncate(33);
-    vm(&mut floats.imag).truncate(33);
+    vm(floats.imag.as_mut().unwrap()).truncate(33);
     for (i, v) in vm(&mut floats.real).iter_mut().enumerate() {
         *v = *v / 7.0 + 1.0e-300 * i as f64;
     }
     vm(&mut floats.real)[1] = 1.0e300;
-    vm(&mut floats.imag)[1] = -5.0e-324;
-    vm(&mut floats.imag)[2] = -0.0;
+    vm(floats.imag.as_mut().unwrap())[1] = -5.0e-324;
+    vm(floats.imag.as_mut().unwrap())[2] = -0.0;
     vm(&mut floats.real)[3] = 1.0e-7;
     floats.factor = 1.0;
     fids.push(floats);
@@ -609,7 +650,7 @@ fn nmrglue_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
             jcamp_nmr::write_fid(fid, &p, &id()).unwrap(),
             serde_json::json!({
                 "axis": [p.observe_mhz.unwrap(), (n - 1.0) * fid.dwell_s, 0.0, n],
-                "arrays": [scaled(v(&fid.real), fid.factor), scaled(v(&fid.imag), fid.factor)],
+                "arrays": [scaled(v(&fid.real), fid.factor), scaled(v(fid.imag.as_ref().unwrap()), fid.factor)],
             }),
         ));
     }

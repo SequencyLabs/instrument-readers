@@ -135,17 +135,47 @@ pub struct FrequencyAxis {
     pub reference_mhz: f64,
 }
 
-/// A 1D FID: its complex points as stored, and how to scale and time them.
+/// How a FID's points were detected, as JCAMP-DX names it in `##.ACQUISITION MODE=` ("JCAMP-DX for NMR", A. N.
+/// Davies and P. Lampen, Applied Spectroscopy 47 (1993), section 5.2.6): one channel, two channels in turn, or two
+/// channels at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectionMode {
+    /// `SINGLE`: one channel, real points.
+    Single,
+    /// `SEQUENTIAL`: two channels sampled in turn, real points.
+    Sequential,
+    /// `SIMULTANEOUS`: two channels sampled at once, complex points.
+    Simultaneous,
+}
+
+impl DetectionMode {
+    /// The `##.ACQUISITION MODE=` value.
+    #[must_use]
+    pub const fn jcamp(self) -> &'static str {
+        match self {
+            Self::Single => "SINGLE",
+            Self::Sequential => "SEQUENTIAL",
+            Self::Simultaneous => "SIMULTANEOUS",
+        }
+    }
+}
+
+/// A 1D FID: its points as stored, complex or real, and how to scale and time them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fid {
-    /// Real part of each complex point, as stored (the even values of a Bruker `fid`).
+    /// Real part of each complex point, as stored (the even values of a Bruker `fid`); or each point of a FID sampled
+    /// as real points.
     pub real: Points,
-    /// Imaginary part of each complex point, as stored (the odd values of a Bruker `fid`).
-    pub imag: Points,
+    /// Imaginary part of each complex point, as stored (the odd values of a Bruker `fid`); `None` for a FID of real
+    /// points (Bruker `AQ_mod` `qf` or `qseq`).
+    pub imag: Option<Points>,
     /// Factor that scales a stored value to the vendor's intensity, `2^NC` for Bruker.
     pub factor: f64,
-    /// Time between complex points in seconds, `1 / SW_h` for Bruker.
+    /// Time between points in seconds. For Bruker it is the dwell time `DW` (TopSpin Acquisition Commands and
+    /// Parameters 4.2.0, p. 20): `1 / SW_h` between complex points and `1 / (2 SW_h)` between real points.
     pub dwell_s: f64,
+    /// How the points were detected (Bruker `AQ_mod`).
+    pub mode: DetectionMode,
 }
 
 /// A 1D processed spectrum: its points as stored, high frequency first, and its frequency axis.
@@ -287,8 +317,8 @@ pub struct IndirectAxis {
     pub nucleus: Option<Nucleus>,
     /// Transmitter frequency in MHz (`SFO1` of `acqu2s`).
     pub observe_mhz: Option<f64>,
-    /// Acquired spectral width in Hz (`SW_h`), `1 / (ND0 * IN0)` for Bruker. With [`IndirectAxis::fn_mode`], it sets
-    /// the time between rows: a writer derives each row's time from these two alone.
+    /// Acquired spectral width in Hz, `SW_h` of `acqu2s` for Bruker (`SWH = SW * SFO1`). With
+    /// [`IndirectAxis::fn_mode`], it sets the time between rows: a writer derives each row's time from these two alone.
     pub spectral_width_hz: f64,
     /// Transmitter offset in Hz (`O1`).
     pub transmitter_offset_hz: Option<f64>,

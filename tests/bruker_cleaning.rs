@@ -442,13 +442,15 @@ fn bruker_reader_handles_mnova_embedded_member_paths() {
     let bin_vals = written::read("mnova", "doc.mnova!99/pdata/1/t1elim", &t1elim).unwrap();
     assert!(bin_vals.is_empty());
 
+    let unknown = written::read(
+        "mnova",
+        "doc.mnova!1/acqus",
+        b"##TITLE= Parameter file\n##$gaopz= 1\n",
+    )
+    .unwrap();
     assert!(
-        written::read(
-            "mnova",
-            "doc.mnova!1/acqus",
-            b"##TITLE= Parameter file\n##$gaopz= 1\n"
-        )
-        .is_err()
+        unknown.is_empty(),
+        "an unknown key is a parameter, no person field"
     );
 }
 
@@ -536,5 +538,28 @@ fn unicode_whitespace_in_a_kept_line_is_refused() {
                 "{path} kept a line with {space:?}"
             );
         }
+    }
+}
+
+/// A parameter file that is not UTF-8 parses, each string with a byte past ASCII lab text, and a MestReNova member
+/// reads its one person field, the `OWNER`.
+#[test]
+fn a_parameter_file_in_an_8bit_encoding_parses() {
+    for text in [b"\xd6\xd0\xce\xc4".as_slice(), b"\x93a\x94", b"caf\xe9"] {
+        let mut data = b"##TITLE= Parameter file\n##OWNER= ".to_vec();
+        data.extend_from_slice(text);
+        data.extend_from_slice(b"\n##$PROBHD= <");
+        data.extend_from_slice(text);
+        data.extend_from_slice(b">\n##$TD= 200\n##END=\n");
+        let parsed = parse_file("E-1/1/acqus", &data).unwrap();
+        assert!(
+            parsed
+                .strings
+                .iter()
+                .all(|s| data[s.start..s.end].is_ascii() || s.role.is_lab_text())
+        );
+        let values = written::read("mnova", "doc.mnova!1/acqus", &data).unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].value, text);
     }
 }

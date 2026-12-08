@@ -28,8 +28,8 @@ pub use domain::{Domain, Grammar, OutOfDomain, Quantity, Scalar, Value};
 pub use file_free::FileFree;
 pub use measurement::{Counts, Measurement};
 pub use nmr::{
-    Fid, FnMode, FrequencyAxis, IndirectAxis, NmrExperiment, NmrNd, NmrParams, Nucleus, Part,
-    Points, PulseProgram, Quadrant, Ser, Solvent, Spectrum, SpectrumNd,
+    DetectionMode, Fid, FnMode, FrequencyAxis, IndirectAxis, NmrExperiment, NmrNd, NmrParams,
+    Nucleus, Part, Points, PulseProgram, Quadrant, Ser, Solvent, Spectrum, SpectrumNd,
 };
 pub use source::{Entry, Source};
 pub use text::{Decoded, Encoding, ReviewTexts, Text, contains_han};

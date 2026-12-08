@@ -1,15 +1,7 @@
 //! Typed records and byte-accounting structures for Bruker TopSpin non-signal files.
 
+use crate::document::{Encoding, contains_han};
 use crate::error::{InstrumentError, Result};
-
-/// Text encoding of a string field inside a Bruker TopSpin file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StringEncoding {
-    /// 7-bit ASCII text.
-    Ascii,
-    /// Valid UTF-8 text containing non-ASCII characters.
-    Utf8,
-}
 
 /// Semantic role of a string field within a Bruker TopSpin file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +78,7 @@ pub enum FieldKind {
     /// Contiguous numeric array (JCAMP numeric vector, XY points, binary numeric table).
     NumericArray,
     /// Decoded string payload bytes with encoding and semantic role.
-    String(StringEncoding, StringRole),
+    String(Encoding, StringRole),
 }
 
 /// One typed, non-empty byte span within a Bruker TopSpin file.
@@ -102,7 +94,7 @@ pub struct ByteSpan {
 pub struct StringField {
     pub start: usize,
     pub end: usize,
-    pub encoding: StringEncoding,
+    pub encoding: Encoding,
     pub role: StringRole,
 }
 
@@ -150,12 +142,32 @@ pub enum BrukerFileKind {
     BinaryInt,
 }
 
+/// Where one record of a JCAMP-DX file starts: a `##KEY=` or `##$KEY=` line, with `key` as written after `##` (so a
+/// private key keeps its `$`), or a `$$` comment line, with `key` `$$`. A record runs to the next record's start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    pub key: String,
+    pub start: usize,
+}
+
 /// Complete byte-accounted parse of a Bruker TopSpin non-signal file.
 #[derive(Debug, Clone)]
 pub struct ParsedBrukerFile {
     pub kind: BrukerFileKind,
     pub spans: Vec<ByteSpan>,
     pub strings: Vec<StringField>,
+    /// The records of a JCAMP-DX file, in file order; empty for every other kind.
+    pub records: Vec<Record>,
+}
+
+/// `role`, or a lab identifier when `role` is not lab text: the role of a string the parser cannot read as the vendor's,
+/// such as Han text or text in an 8-bit encoding, which no closed table holds.
+const fn masked(role: StringRole) -> StringRole {
+    if role.is_lab_text() {
+        role
+    } else {
+        StringRole::LabIdentifier
+    }
 }
 
 /// Contiguous byte-span builder that guarantees every byte from `0..data.len()` is accounted for
@@ -165,6 +177,10 @@ pub(crate) struct SpanBuilder<'a> {
     pos: usize,
     spans: Vec<ByteSpan>,
     strings: Vec<StringField>,
+    records: Vec<Record>,
+    /// Whether the file is not UTF-8, so each string past ASCII is read in the encoding [`Encoding::detect`] finds for
+    /// it alone.
+    foreign: bool,
 }
 
 impl<'a> SpanBuilder<'a> {
@@ -174,7 +190,22 @@ impl<'a> SpanBuilder<'a> {
             pos: 0,
             spans: Vec::new(),
             strings: Vec::new(),
+            records: Vec::new(),
+            foreign: false,
         }
+    }
+
+    /// Notes that the file is not UTF-8, so each string past ASCII is read in the encoding detected for it alone.
+    pub(crate) const fn set_foreign(&mut self, foreign: bool) {
+        self.foreign = foreign;
+    }
+
+    /// Records that a JCAMP-DX record keyed `key` starts at the current position.
+    pub(crate) fn mark(&mut self, key: &str) {
+        self.records.push(Record {
+            key: key.to_owned(),
+            start: self.pos,
+        });
     }
 
     pub(crate) const fn pos(&self) -> usize {
@@ -257,13 +288,20 @@ impl<'a> SpanBuilder<'a> {
             )));
         }
         let slice = &self.data[self.pos..end];
-        std::str::from_utf8(slice).map_err(|_| {
-            InstrumentError::InvalidBruker(format!("invalid UTF-8 at byte {}", self.pos))
-        })?;
-        let encoding = if slice.is_ascii() {
-            StringEncoding::Ascii
+        let (encoding, role) = if slice.is_ascii() {
+            (Encoding::Ascii, role)
+        } else if self.foreign {
+            (Encoding::detect(slice), masked(role))
         } else {
-            StringEncoding::Utf8
+            let text = std::str::from_utf8(slice).map_err(|_| {
+                InstrumentError::InvalidBruker(format!("invalid UTF-8 at byte {}", self.pos))
+            })?;
+            let role = if contains_han(text) {
+                masked(role)
+            } else {
+                role
+            };
+            (Encoding::Utf8, role)
         };
         let start = self.pos;
         self.emit(end, FieldKind::String(encoding, role))?;
@@ -317,6 +355,7 @@ impl<'a> SpanBuilder<'a> {
             kind,
             spans: self.spans,
             strings: self.strings,
+            records: self.records,
         })
     }
 }

@@ -1,4 +1,4 @@
-//! JCAMP-DX 6.0 NMR writer: a 1D FID as `NTUPLES NMR FID` and each processed spectrum as `XYDATA` or
+//! JCAMP-DX 6.0 NMR writer: a 1D FID as `NTUPLES NMR FID`, or `XYDATA` when its points are real, and each processed spectrum as `XYDATA` or
 //! `NTUPLES NMR SPECTRUM`, written from a neutral [`NmrExperiment`] that a reader builds.
 //!
 //! The writer is clean by construction. It takes no files and no strings from a lab file. Every label value it writes
@@ -92,20 +92,42 @@ pub fn write(experiment: &NmrExperiment, id: &ExportId) -> Result<Vec<OpenFile>,
     Ok(out)
 }
 
-/// Writes a FID as `NTUPLES NMR FID`, a page of real and a page of imaginary values, and checks it.
+/// Writes a FID and checks it: `NTUPLES NMR FID` with a page of real and a page of imaginary values for complex
+/// points, and `XYDATA` for real points.
 pub fn write_fid(fid: &Fid, params: &NmrParams, id: &ExportId) -> Result<Vec<u8>, Withheld> {
-    check_pair(&fid.real, Some(&fid.imag))?;
+    check_pair(&fid.real, fid.imag.as_ref())?;
     check_factor(fid.factor)?;
     if !(fid.dwell_s.is_finite() && fid.dwell_s > 0.0) {
         return Err(Withheld::InvalidAxis);
     }
     let n = fid.real.len();
     let f = fid.factor;
-    let first = [scaled(&fid.real, 0, f)?, scaled(&fid.imag, 0, f)?];
-    let last = [scaled(&fid.real, n - 1, f)?, scaled(&fid.imag, n - 1, f)?];
+    let last_t = (n - 1) as f64 * fid.dwell_s;
     let mut w = Writer::new();
+    let Some(imag) = &fid.imag else {
+        write_header(&mut w, id, "NMR FID", "XYDATA");
+        write_params(&mut w, params, params.observe_mhz);
+        w.label(".ACQUISITION MODE", fid.mode.jcamp());
+        w.number("$TD", n as f64);
+        w.label("XUNITS", "SECONDS");
+        w.label("YUNITS", "ARBITRARY UNITS");
+        w.number("XFACTOR", fid.dwell_s);
+        w.number("YFACTOR", f);
+        w.number("FIRSTX", 0.0);
+        w.number("LASTX", last_t);
+        w.number("DELTAX", fid.dwell_s);
+        w.number("FIRSTY", scaled(&fid.real, 0, f)?);
+        w.number("NPOINTS", n as f64);
+        w.label("XYDATA", "(X++(Y..Y))");
+        w.data(n, |i| i as f64, |i| point_text(&fid.real, i));
+        w.label("END", "");
+        return finish(w, id);
+    };
+    let first = [scaled(&fid.real, 0, f)?, scaled(imag, 0, f)?];
+    let last = [scaled(&fid.real, n - 1, f)?, scaled(imag, n - 1, f)?];
     write_header(&mut w, id, "NMR FID", "NTUPLES");
     write_params(&mut w, params, params.observe_mhz);
+    w.label(".ACQUISITION MODE", fid.mode.jcamp());
     w.number("$TD", 2.0 * n as f64);
     w.label("NTUPLES", "NMR FID");
     w.label("VAR_NAME", "TIME, FID/REAL, FID/IMAG, PAGE NUMBER");
@@ -115,10 +137,9 @@ pub fn write_fid(fid: &Fid, params: &NmrParams, id: &ExportId) -> Result<Vec<u8>
     w.numbers("VAR_DIM", &[n as f64, n as f64, n as f64, 2.0]);
     w.label("UNITS", "SECONDS, ARBITRARY UNITS, ARBITRARY UNITS, NONE");
     w.numbers("FIRST", &[0.0, first[0], first[1], 1.0]);
-    let last_t = (n - 1) as f64 * fid.dwell_s;
     w.numbers("LAST", &[last_t, last[0], last[1], 2.0]);
     w.numbers("FACTOR", &[fid.dwell_s, f, f, 1.0]);
-    for (page, symbol, values) in [(1, 'R', &fid.real), (2, 'I', &fid.imag)] {
+    for (page, symbol, values) in [(1, 'R', &fid.real), (2, 'I', imag)] {
         w.label("PAGE", if page == 1 { "N=1" } else { "N=2" });
         w.number("NPOINTS", n as f64);
         w.label(
@@ -370,6 +391,10 @@ const LABELS: Labels = Labels {
         optional(".OBSERVE FREQUENCY", Allowed::Number),
         optional(".SOLVENT NAME", Allowed::Check(is_solvent)),
         optional(".PULSE SEQUENCE", Allowed::Check(is_pulse_program)),
+        optional(
+            ".ACQUISITION MODE",
+            Allowed::Const(&["SINGLE", "SEQUENTIAL", "SIMULTANEOUS"]),
+        ),
         optional("$TE", Allowed::Number),
         optional("$SFO1", Allowed::Number),
         optional("$BF1", Allowed::Number),
@@ -420,7 +445,7 @@ const LABELS: Labels = Labels {
             "DATA TABLE",
             Allowed::Const(&["(X++(R..R)), XYDATA", "(X++(I..I)), XYDATA"]),
         ),
-        optional("XUNITS", Allowed::Const(&["HZ"])),
+        optional("XUNITS", Allowed::Const(&["HZ", "SECONDS"])),
         optional("YUNITS", Allowed::Const(&["ARBITRARY UNITS"])),
         optional("XFACTOR", Allowed::Number),
         optional("YFACTOR", Allowed::Number),

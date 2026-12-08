@@ -289,10 +289,11 @@ impl ole::ReadAt for PyRanges<'_> {
     }
 }
 
-/// Parses Bruker TopSpin `acqus` JCAMP-DX parameters.
+/// Parses Bruker TopSpin `acqus` JCAMP-DX parameters through the measurement document, raising when the reader
+/// refuses the file.
 #[pyfunction]
-fn bruker_parse_acqus(py: Python<'_>, text: &str) -> bruker::AcqusParams {
-    py.detach(|| bruker::parse_acqus_fields(text))
+fn bruker_parse_acqus(py: Python<'_>, text: &str) -> PyResult<bruker::AcqusParams> {
+    py_result(py.detach(|| bruker::parse_acqus(text)))
 }
 
 /// Parses Bruker processed `procs` and `1r` files (with optional `acqus`) into an `InstrumentReading`.

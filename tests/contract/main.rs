@@ -7,6 +7,7 @@
 
 mod andi;
 mod andi_writer;
+mod bruker;
 mod harness;
 mod omnic;
 mod toy;

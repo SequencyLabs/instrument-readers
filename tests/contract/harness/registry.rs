@@ -1,6 +1,6 @@
 //! Where each vendor format stands on the contract.
 
-use sequency_instruments::export::{NotWritten, andi};
+use sequency_instruments::export::{NotWritten, andi, jcamp_nmr};
 use sequency_instruments::types::VendorFormat;
 
 use super::Tally;
@@ -22,10 +22,9 @@ pub enum Contract {
 /// match does not place its [`super::Format::VENDOR`] on the contract.
 pub const fn contract(f: VendorFormat) -> Contract {
     match f {
-        VendorFormat::OmnicSpa | VendorFormat::AndiCdf => Contract::On,
+        VendorFormat::OmnicSpa | VendorFormat::AndiCdf | VendorFormat::BrukerNmr => Contract::On,
         VendorFormat::ShimadzuLcd
         | VendorFormat::ShimadzuLcm
-        | VendorFormat::BrukerNmr
         | VendorFormat::OpenLabAcaml
         | VendorFormat::OpenLabDx
         | VendorFormat::OpenLabRx
@@ -47,10 +46,8 @@ pub const fn contract(f: VendorFormat) -> Contract {
 /// skip [`super::NO_OPEN_WRITER_YET`], and [`super::check_fixture`] and [`super::injection`] count each skip in
 /// [`Tally::writer_gaps`], by format and gap. [`super::run`] fails when a read hits a gap not listed for its format,
 /// and when no fixture or probe of a format hits a gap listed for it, so the list names exactly the gaps reads reach.
-///
-/// The same list as #1678's `OPEN_WRITER_GAPS`, which keeps it in `harness/open.rs`; whichever of the two lands second
-/// merges onto the other. Unlike #1678, a fixture as read may hit a listed gap, so each gap has a fixture that shows
-/// it.
+/// A fixture as read may hit a listed gap; a format can also reach its gap only through injected probes, as Bruker
+/// TopSpin does, whose fixtures each write every measurement.
 pub const OPEN_WRITER_GAPS: &[(VendorFormat, NotWritten)] = &[
     (
         VendorFormat::AndiCdf,
@@ -71,6 +68,10 @@ pub const OPEN_WRITER_GAPS: &[(VendorFormat, NotWritten)] = &[
     (
         VendorFormat::AndiCdf,
         NotWritten::Channel(andi::Withheld::NoTemplateSlot),
+    ),
+    (
+        VendorFormat::BrukerNmr,
+        NotWritten::Nmr(jcamp_nmr::Withheld::UnsourcedTiming),
     ),
 ];
 
