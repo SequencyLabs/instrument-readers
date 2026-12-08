@@ -1,8 +1,8 @@
-"""The Rust mzML writer's golden documents, read back by an independent parser and validated against the standard.
+"""The Rust mzML writer's golden UV and diode-array documents, read back by an independent parser and validated against the standard.
 
 `tests/mzml_export.rs` writes each document under `tests/fixtures/mzml/` from a synthetic run, beside a `.json` of the
 run's numbers, and fails when either is stale. This reads each document with pyteomics and checks that it holds every
-scan, chromatogram and point of the run bit for bit, validates it against the mzML 1.1.0 XSD, and checks every
+absorption spectrum, absorption chromatogram and point of the run bit for bit, validates it against the mzML 1.1.0 XSD, and checks every
 controlled vocabulary term the writer can write (`src/export/mzml/cv.rs`) against the PSI-MS OBO.
 
 The XSD is not vendored, since it states no license: it is the copy psims ships (a test dependency, Apache 2.0),
@@ -39,17 +39,13 @@ def same_bits(got: np.ndarray, want: list[float]) -> bool:
     return a.shape == b.shape and np.array_equal(a.view(np.uint64), b.view(np.uint64))
 
 
-def polarity(item: dict) -> str | None:
-    return "positive" if "positive scan" in item else "negative" if "negative scan" in item else None
-
-
 def test_every_golden_document_has_its_expectation() -> None:
-    assert len(DOCUMENTS) >= 4
+    assert len(DOCUMENTS) >= 3
     assert {p.with_suffix(".json") for p in DOCUMENTS} == set(FIXTURES.glob("*.json"))
 
 
 @pytest.mark.parametrize("path", DOCUMENTS, ids=lambda p: p.stem)
-def test_pyteomics_reads_back_every_scan_chromatogram_and_point(path: Path) -> None:
+def test_pyteomics_reads_back_every_spectrum_chromatogram_and_point(path: Path) -> None:
     cv = ControlledVocabulary.from_obo(io.BytesIO(OBO))
     want = json.loads(path.with_suffix(".json").read_text())
     with mzml.MzML(str(path), use_index=False, decode_binary=True, cv=cv) as reader:
@@ -57,24 +53,8 @@ def test_pyteomics_reads_back_every_scan_chromatogram_and_point(path: Path) -> N
     with mzml.MzML(str(path), use_index=False, decode_binary=True, cv=cv) as reader:
         chromatograms = list(reader.iterfind("chromatogram"))
 
-    absorption = want.get("absorption", [])
-    assert len(spectra) == len(want["spectra"]) + len(absorption)
-    for i, (got, scan) in enumerate(zip(spectra, want["spectra"])):
-        assert got["index"] == i and got["id"] == f"scan={i + 1}"
-        assert got["ms level"] == scan["ms_level"]
-        assert got["scanList"]["scan"][0]["scan start time"] == scan["rt_minutes"]
-        assert polarity(got) == scan["polarity"]
-        assert ("centroid spectrum" in got) == scan["centroid"] and ("profile spectrum" in got) != scan["centroid"]
-        if scan["precursor_mz"] is None:
-            assert "precursorList" not in got
-        else:
-            ion = got["precursorList"]["precursor"][0]["selectedIonList"]["selectedIon"][0]
-            assert ion["selected ion m/z"] == scan["precursor_mz"]
-        assert got["defaultArrayLength"] == len(scan["mz"])
-        assert same_bits(got["m/z array"], scan["mz"])
-        assert same_bits(got["intensity array"], scan["intensity"])
-
-    for i, (got, uv) in enumerate(zip(spectra[len(want["spectra"]) :], absorption), start=len(want["spectra"])):
+    assert len(spectra) == len(want["absorption"])
+    for i, (got, uv) in enumerate(zip(spectra, want["absorption"])):
         assert got["index"] == i and got["id"] == f"scan={i + 1}"
         assert "electromagnetic radiation spectrum" in got and "ms level" not in got
         assert "profile spectrum" in got
@@ -86,17 +66,12 @@ def test_pyteomics_reads_back_every_scan_chromatogram_and_point(path: Path) -> N
             assert got["lowest observed wavelength"] == min(uv["wavelength_nm"])
             assert got["highest observed wavelength"] == max(uv["wavelength_nm"])
 
-    kinds = {
-        "tic": "total ion current chromatogram",
-        "sic": "selected ion current chromatogram",
-        "absorbance": "absorption chromatogram",
-    }
     assert len(chromatograms) == len(want["chromatograms"])
     for got, chrom in zip(chromatograms, want["chromatograms"]):
-        assert kinds[chrom["kind"]] in got
-        assert polarity(got) == chrom["polarity"]
+        assert "absorption chromatogram" in got
+        assert got.get("detection wavelength") == chrom["wavelength_nm"]
         assert same_bits(got["time array"], chrom["time"])
-        assert same_bits(got["intensity array"], chrom["intensity"])
+        assert same_bits(got["intensity array"], chrom["absorbance"])
 
 
 def test_every_golden_document_validates_against_the_mzml_1_1_0_xsd() -> None:

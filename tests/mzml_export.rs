@@ -1,4 +1,4 @@
-//! The mzML writer: golden documents, fidelity, and that nothing but its own bytes can reach or survive in its output.
+//! The mzML writer for UV and diode-array absorbance runs: golden documents, fidelity, and that nothing but its own bytes can reach or survive in its output.
 //!
 //! The golden documents under `tests/fixtures/mzml/` and their `.json` expectations are what `tests/python/test_mzml.py`
 //! reads back with pyteomics and validates against the mzML 1.1.0 XSD. Regenerate them with
@@ -12,9 +12,10 @@ use std::path::PathBuf;
 use roxmltree::Document;
 use sequency_instruments::export::id::{ExportId, NameKind, NamePart};
 use sequency_instruments::export::mzml::{
-    AbsorptionSpectrum, Checked, Chromatogram, ChromatogramKind, Compression, InstrumentModel,
-    MsRun, Polarity, Precursor, Representation, Scan, SourceFormat, Withheld, check, write,
+    AbsorbanceRun, AbsorptionChromatogram, AbsorptionSpectrum, Checked, Compression,
+    InstrumentModel, SourceFormat, Withheld, check, write,
 };
+use sequency_instruments::export::{AbsorbanceRoute, absorbance_route};
 use serde_json::json;
 
 /// The release name the golden documents' runs carry: the TypeID specification's example UUID, as step 1's first
@@ -81,152 +82,19 @@ fn awkward() -> Vec<f64> {
     ]
 }
 
-fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
-    let centroid = MsRun {
-        instrument: InstrumentModel::Thermo,
-        source_format: Some(SourceFormat::ThermoRaw),
-        scans: vec![
-            Scan {
-                ms_level: 1,
-                rt_minutes: 0.5,
-                polarity: Some(Polarity::Positive),
-                representation: Representation::Centroid,
-                precursor: None,
-                mz: vec![50.0, 91.0, 1234.5678],
-                intensity: vec![100.0, 500.0, 0.25],
-            },
-            Scan {
-                ms_level: 2,
-                rt_minutes: 0.51,
-                polarity: Some(Polarity::Positive),
-                representation: Representation::Centroid,
-                precursor: Some(Precursor {
-                    mz: 91.0,
-                    isolation_width: Some(1.6),
-                    collision_energy_ev: Some(25.0),
-                }),
-                mz: vec![39.0, 65.0],
-                intensity: vec![10.0, 20.0],
-            },
-            Scan {
-                ms_level: 2,
-                rt_minutes: 0.52,
-                polarity: Some(Polarity::Negative),
-                representation: Representation::Centroid,
-                precursor: Some(Precursor {
-                    mz: 255.2,
-                    isolation_width: None,
-                    collision_energy_ev: None,
-                }),
-                mz: Vec::new(),
-                intensity: Vec::new(),
-            },
-            Scan {
-                ms_level: 1,
-                rt_minutes: 1.5,
-                polarity: Some(Polarity::Negative),
-                representation: Representation::Centroid,
-                precursor: None,
-                mz: awkward().iter().map(|v| v.abs()).collect(),
-                intensity: awkward(),
-            },
-        ],
-        absorption: Vec::new(),
-        chromatograms: vec![
-            Chromatogram {
-                kind: ChromatogramKind::TotalIonCurrent,
-                polarity: Some(Polarity::Positive),
-                time_minutes: vec![0.5, 0.51],
-                intensity: vec![600.25, 30.0],
-            },
-            Chromatogram {
-                kind: ChromatogramKind::TotalIonCurrent,
-                polarity: Some(Polarity::Negative),
-                time_minutes: vec![0.52, 1.5],
-                intensity: vec![0.0, 1e300],
-            },
-        ],
-    };
-    let profile = MsRun {
-        instrument: InstrumentModel::Agilent6530A,
-        source_format: Some(SourceFormat::AgilentMassHunter),
-        scans: (0..3)
-            .map(|i| Scan {
-                ms_level: 1,
-                rt_minutes: 0.1 * f64::from(i),
-                polarity: Some(if i % 2 == 0 {
-                    Polarity::Positive
-                } else {
-                    Polarity::Negative
-                }),
-                representation: Representation::Profile,
-                precursor: None,
-                mz: ramp(400, 100.0 + f64::from(i), 0.0125),
-                intensity: (0..400).map(|k| f64::from((k * 37 + i) % 101)).collect(),
-            })
-            .collect(),
-        absorption: Vec::new(),
-        chromatograms: vec![
-            Chromatogram {
-                kind: ChromatogramKind::TotalIonCurrent,
-                polarity: None,
-                time_minutes: ramp(3, 0.0, 0.1),
-                intensity: vec![1.0, 2.0, 3.0],
-            },
-            Chromatogram {
-                kind: ChromatogramKind::Absorbance {
-                    wavelength_nm: Some(254.0),
-                },
-                polarity: None,
-                time_minutes: ramp(600, 0.0, 1.0 / 120.0),
-                intensity: (0..600)
-                    .map(|k| (f64::from(k) / 50.0).sin() * 0.5)
-                    .collect(),
-            },
-            Chromatogram {
-                kind: ChromatogramKind::Absorbance {
-                    wavelength_nm: None,
-                },
-                polarity: None,
-                time_minutes: vec![0.0, 0.5],
-                intensity: vec![-0.001, 0.002],
-            },
-        ],
-    };
-    let waters = MsRun {
-        instrument: InstrumentModel::WatersSqDetector2,
-        source_format: Some(SourceFormat::WatersRaw),
-        scans: vec![Scan {
-            ms_level: 1,
-            rt_minutes: 2.0,
-            polarity: None,
-            representation: Representation::Centroid,
-            precursor: None,
-            mz: vec![150.1, 300.2],
-            intensity: vec![1.0, 2.0],
-        }],
-        absorption: Vec::new(),
-        chromatograms: vec![Chromatogram {
-            kind: ChromatogramKind::SelectedIon { mz: 301.15 },
-            polarity: Some(Polarity::Positive),
-            time_minutes: vec![1.0, 2.0, 3.0],
-            intensity: vec![5.0, 50.0, 5.0],
-        }],
-    };
-    let uv_only = MsRun {
-        instrument: InstrumentModel::Unknown,
-        source_format: None,
-        scans: Vec::new(),
-        absorption: Vec::new(),
-        chromatograms: vec![Chromatogram {
-            kind: ChromatogramKind::Absorbance {
-                wavelength_nm: Some(210.5),
-            },
-            polarity: None,
-            time_minutes: vec![0.0, 0.25, 0.5],
-            intensity: vec![0.0, 0.75, 0.0],
-        }],
-    };
+fn chromatogram(
+    wavelength_nm: Option<f64>,
+    time_minutes: Vec<f64>,
+    absorbance: Vec<f64>,
+) -> AbsorptionChromatogram {
+    AbsorptionChromatogram {
+        wavelength_nm,
+        time_minutes,
+        absorbance,
+    }
+}
+
+fn fixtures() -> Vec<(&'static str, AbsorbanceRun, Compression)> {
     let cube = |n: usize| -> Vec<AbsorptionSpectrum> {
         (0..n)
             .map(|t| AbsorptionSpectrum {
@@ -238,19 +106,15 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
             })
             .collect()
     };
-    let mut dad_only = MsRun {
+    let mut dad_only = AbsorbanceRun {
         instrument: InstrumentModel::Unknown,
         source_format: None,
-        scans: Vec::new(),
         absorption: cube(3),
-        chromatograms: vec![Chromatogram {
-            kind: ChromatogramKind::Absorbance {
-                wavelength_nm: Some(254.0),
-            },
-            polarity: None,
-            time_minutes: ramp(3, 0.0, 1.0 / 60.0),
-            intensity: vec![0.0, 0.5, -0.125],
-        }],
+        chromatograms: vec![chromatogram(
+            Some(254.0),
+            ramp(3, 0.0, 1.0 / 60.0),
+            vec![0.0, 0.5, -0.125],
+        )],
     };
     dad_only.absorption.push(AbsorptionSpectrum {
         rt_minutes: 1.0,
@@ -262,113 +126,59 @@ fn fixtures() -> Vec<(&'static str, MsRun, Compression)> {
         wavelength_nm: Vec::new(),
         absorbance: Vec::new(),
     });
-    let lcms_dad = MsRun {
-        instrument: InstrumentModel::Agilent6530,
+    let profile_uv = AbsorbanceRun {
+        instrument: InstrumentModel::Agilent,
         source_format: Some(SourceFormat::AgilentMassHunter),
-        scans: vec![Scan {
-            ms_level: 1,
-            rt_minutes: 0.0,
-            polarity: Some(Polarity::Positive),
-            representation: Representation::Centroid,
-            precursor: None,
-            mz: vec![195.0877, 217.0696],
-            intensity: vec![1.0e6, 2.5e4],
-        }],
+        absorption: cube(2),
+        chromatograms: vec![
+            chromatogram(
+                Some(254.0),
+                ramp(600, 0.0, 1.0 / 120.0),
+                (0..600)
+                    .map(|k| (f64::from(k) / 50.0).sin() * 0.5)
+                    .collect(),
+            ),
+            chromatogram(Some(280.0), vec![0.0, 0.5], vec![-0.001, 0.002]),
+            chromatogram(None, vec![0.0, 0.5], vec![-0.001, 0.002]),
+        ],
+    };
+    let uv_only = AbsorbanceRun {
+        instrument: InstrumentModel::Unknown,
+        source_format: None,
+        absorption: Vec::new(),
+        chromatograms: vec![chromatogram(
+            Some(210.5),
+            vec![0.0, 0.25, 0.5],
+            vec![0.0, 0.75, 0.0],
+        )],
+    };
+    let cube_only = AbsorbanceRun {
+        instrument: InstrumentModel::Thermo,
+        source_format: Some(SourceFormat::ThermoRaw),
         absorption: cube(2),
         chromatograms: Vec::new(),
     };
-    let mut every_model = Vec::new();
-    for (i, instrument) in [
-        InstrumentModel::Waters,
-        InstrumentModel::Agilent,
-        InstrumentModel::WatersAcquityQda,
-        InstrumentModel::Agilent6530,
-        InstrumentModel::Agilent6530B,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        every_model.push(MsRun {
-            instrument,
-            source_format: None,
-            scans: vec![Scan {
-                ms_level: 1,
-                rt_minutes: i as f64,
-                polarity: None,
-                representation: Representation::Profile,
-                precursor: None,
-                mz: vec![100.0],
-                intensity: vec![1.0],
-            }],
-            absorption: Vec::new(),
-            chromatograms: Vec::new(),
-        });
-    }
-    let mut out = vec![
-        ("centroid_ms1_ms2", centroid, Compression::None),
-        ("profile_uv_zlib", profile, Compression::Zlib),
-        ("waters_sir", waters, Compression::None),
-        ("uv_only", uv_only, Compression::Zlib),
+    vec![
         ("dad_only", dad_only, Compression::None),
-        ("lcms_dad_zlib", lcms_dad, Compression::Zlib),
-    ];
-    let names = [
-        "model_waters",
-        "model_agilent",
-        "model_qda",
-        "model_6530",
-        "model_6530b",
-    ];
-    out.extend(
-        names
-            .into_iter()
-            .zip(every_model)
-            .map(|(n, r)| (n, r, Compression::None)),
-    );
-    out
+        ("profile_uv_zlib", profile_uv, Compression::Zlib),
+        ("uv_only", uv_only, Compression::Zlib),
+        ("cube_only", cube_only, Compression::None),
+    ]
 }
 
-fn expected_json(run: &MsRun) -> serde_json::Value {
-    let polarity = |p: Option<Polarity>| match p {
-        Some(Polarity::Positive) => json!("positive"),
-        Some(Polarity::Negative) => json!("negative"),
-        None => json!(null),
-    };
-    let mut doc = json!({
-        "spectra": run.scans.iter().map(|s| json!({
-            "ms_level": s.ms_level,
-            "rt_minutes": s.rt_minutes,
-            "polarity": polarity(s.polarity),
-            "centroid": s.representation == Representation::Centroid,
-            "precursor_mz": s.precursor.map(|p| p.mz),
-            "mz": s.mz,
-            "intensity": s.intensity,
+fn expected_json(run: &AbsorbanceRun) -> serde_json::Value {
+    json!({
+        "absorption": run.absorption.iter().map(|a| json!({
+            "rt_minutes": a.rt_minutes,
+            "wavelength_nm": a.wavelength_nm,
+            "absorbance": a.absorbance,
         })).collect::<Vec<_>>(),
         "chromatograms": run.chromatograms.iter().map(|c| json!({
-            "kind": match c.kind {
-                ChromatogramKind::TotalIonCurrent => "tic",
-                ChromatogramKind::SelectedIon { .. } => "sic",
-                ChromatogramKind::Absorbance { .. } => "absorbance",
-            },
-            "polarity": polarity(c.polarity),
+            "wavelength_nm": c.wavelength_nm,
             "time": c.time_minutes,
-            "intensity": c.intensity,
+            "absorbance": c.absorbance,
         })).collect::<Vec<_>>(),
-    });
-    if !run.absorption.is_empty() {
-        doc["absorption"] = run
-            .absorption
-            .iter()
-            .map(|a| {
-                json!({
-                    "rt_minutes": a.rt_minutes,
-                    "wavelength_nm": a.wavelength_nm,
-                    "absorbance": a.absorbance,
-                })
-            })
-            .collect();
-    }
-    doc
+    })
 }
 
 fn fixture_dir() -> PathBuf {
@@ -507,11 +317,12 @@ fn same_bits(a: &[f64], b: &[f64]) -> bool {
 }
 
 #[test]
-fn every_scan_and_point_is_written_bit_for_bit() {
-    let mut runs: Vec<(MsRun, Compression)> =
+fn every_spectrum_chromatogram_and_point_is_written_bit_for_bit() {
+    let mut runs: Vec<(AbsorbanceRun, Compression)> =
         fixtures().into_iter().map(|(_, r, c)| (r, c)).collect();
     let mut odd = fixtures().remove(0).1;
-    odd.scans[0].intensity = vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    odd.absorption[0].wavelength_nm = vec![200.0, 210.0, 220.0];
+    odd.absorption[0].absorbance = vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
     runs.push((odd.clone(), Compression::None));
     runs.push((odd, Compression::Zlib));
     for (run, compression) in runs {
@@ -521,10 +332,9 @@ fn every_scan_and_point_is_written_bit_for_bit() {
             checked,
             Checked {
                 spectra: run
-                    .scans
+                    .absorption
                     .iter()
-                    .map(|s| s.mz.len())
-                    .chain(run.absorption.iter().map(|a| a.wavelength_nm.len()))
+                    .map(|a| a.wavelength_nm.len())
                     .collect(),
                 chromatograms: run
                     .chromatograms
@@ -534,16 +344,13 @@ fn every_scan_and_point_is_written_bit_for_bit() {
             }
         );
         let (spectra, chroms) = read_back(&xml);
-        assert_eq!(spectra.len(), run.scans.len() + run.absorption.len());
+        assert_eq!(spectra.len(), run.absorption.len());
         assert_eq!(chroms.len(), run.chromatograms.len());
-        for (got, scan) in spectra.iter().zip(&run.scans) {
-            assert!(same_bits(&got[0], &scan.mz) && same_bits(&got[1], &scan.intensity));
-        }
-        for (got, a) in spectra[run.scans.len()..].iter().zip(&run.absorption) {
+        for (got, a) in spectra.iter().zip(&run.absorption) {
             assert!(same_bits(&got[0], &a.wavelength_nm) && same_bits(&got[1], &a.absorbance));
         }
         for (got, c) in chroms.iter().zip(&run.chromatograms) {
-            assert!(same_bits(&got[0], &c.time_minutes) && same_bits(&got[1], &c.intensity));
+            assert!(same_bits(&got[0], &c.time_minutes) && same_bits(&got[1], &c.absorbance));
         }
     }
 }
@@ -557,70 +364,30 @@ fn scalars(xml: &str, accession: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Every scalar reads back with its exact bits. Each isolation offset is half the width, so the width reads back exactly
-/// unless it is the smallest subnormal, whose half rounds to zero.
+/// Every scalar reads back with its exact bits: a spectrum's time and its lowest and highest wavelengths, and a
+/// chromatogram's detection wavelength.
 #[test]
 fn every_scalar_is_written_bit_for_bit() {
     let mut values = awkward();
     values.extend([-5e-324, f64::MIN, 1e21, 1e-7]);
     for v in values {
-        let precursor = Precursor {
-            mz: v,
-            isolation_width: Some(v.abs()),
-            collision_energy_ev: Some(v),
-        };
-        let run = MsRun {
+        let run = AbsorbanceRun {
             instrument: InstrumentModel::Unknown,
             source_format: None,
-            scans: vec![Scan {
-                ms_level: u8::MAX,
+            absorption: vec![AbsorptionSpectrum {
                 rt_minutes: v,
-                polarity: None,
-                representation: Representation::Profile,
-                precursor: Some(precursor),
-                mz: vec![v],
-                intensity: vec![v],
+                wavelength_nm: vec![v],
+                absorbance: vec![v],
             }],
-            absorption: Vec::new(),
-            chromatograms: vec![
-                Chromatogram {
-                    kind: ChromatogramKind::SelectedIon { mz: v },
-                    polarity: None,
-                    time_minutes: Vec::new(),
-                    intensity: Vec::new(),
-                },
-                Chromatogram {
-                    kind: ChromatogramKind::Absorbance {
-                        wavelength_nm: Some(v),
-                    },
-                    polarity: None,
-                    time_minutes: vec![v],
-                    intensity: vec![v],
-                },
-            ],
+            chromatograms: vec![chromatogram(Some(v), vec![v], vec![v])],
         };
         let xml = String::from_utf8(write(&run, &id(), Compression::None).unwrap()).unwrap();
-        let bits = |accession: &str| -> Vec<u64> {
-            scalars(&xml, accession)
+        for accession in ["MS:1000016", "MS:1000619", "MS:1000618", "MS:1004058"] {
+            let bits: Vec<u64> = scalars(&xml, accession)
                 .iter()
                 .map(|x| x.to_bits())
-                .collect()
-        };
-        assert_eq!(bits("MS:1000511"), [f64::from(u8::MAX).to_bits()]);
-        for (accession, n) in [
-            ("MS:1000016", 1),
-            ("MS:1000744", 1),
-            ("MS:1000045", 1),
-            ("MS:1004058", 1),
-            ("MS:1000827", 2),
-        ] {
-            assert_eq!(bits(accession), vec![v.to_bits(); n], "{accession} {v:e}");
-        }
-        for offset in ["MS:1000828", "MS:1000829"] {
-            let half = scalars(&xml, offset)[0];
-            if v.abs() != 5e-324 {
-                assert_eq!((half * 2.0).to_bits(), v.abs().to_bits(), "{v:e}");
-            }
+                .collect();
+            assert_eq!(bits, [v.to_bits()], "{accession} {v:e}");
         }
     }
 }
@@ -850,7 +617,7 @@ fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
     assert!(check(plain.as_bytes(), &id()).is_ok() && check(zlib.as_bytes(), &id()).is_ok());
 
     let mut tampered: Vec<(&str, Vec<u8>)> = vec![
-        ("a name for a term's name", replace_once(&plain, "name=\"MS1 spectrum\"", "name=\"Zhang Wei\"").into()),
+        ("a name for a term's name", replace_once(&plain, "name=\"electromagnetic radiation spectrum\"", "name=\"Zhang Wei\"").into()),
         ("a userParam", replace_once(&plain, "<scan>", "<scan>\n<userParam name=\"sample\" value=\"NB-2401-A\"/>").into()),
         ("a comment", replace_once(&plain, "<scan>", "<scan><!-- NB-2401-A -->").into()),
         ("a processing instruction", replace_once(&plain, "<scan>", "<scan><?pi NB-2401-A?>").into()),
@@ -860,12 +627,12 @@ fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
         ("a lab spectrum id", replace_once(&plain, "id=\"scan=1\"", "id=\"scan=NB-2401-A\"").into()),
         ("an out-of-order spectrum id", replace_once(&plain, "id=\"scan=1\"", "id=\"scan=7\"").into()),
         ("a chromatogram id with text", replace_once(&plain, "id=\"chromatogram=1\"", "id=\"tic NB-2401-A\"").into()),
-        ("Chinese in a number", replace_once(&plain, "name=\"ms level\" value=\"1\"", "name=\"ms level\" value=\"张三\"").into()),
+        ("Chinese in a number", replace_once(&plain, "name=\"detection wavelength\" value=\"254\"", "name=\"detection wavelength\" value=\"张三\"").into()),
         ("full-width digits", replace_once(&plain, "index=\"0\"", "index=\"０\"").into()),
-        ("a word for a number", replace_once(&plain, "name=\"ms level\" value=\"1\"", "name=\"ms level\" value=\"one\"").into()),
-        ("an exponent number", replace_once(&plain, "name=\"ms level\" value=\"1\"", "name=\"ms level\" value=\"1e0\"").into()),
-        ("a value on a flag", replace_once(&plain, "name=\"MS1 spectrum\" value=\"\"", "name=\"MS1 spectrum\" value=\"NB\"").into()),
-        ("an unknown accession", replace_once(&plain, "accession=\"MS:1000579\"", "accession=\"MS:1000586\"").into()),
+        ("a word for a number", replace_once(&plain, "name=\"detection wavelength\" value=\"254\"", "name=\"detection wavelength\" value=\"one\"").into()),
+        ("an exponent number", replace_once(&plain, "name=\"detection wavelength\" value=\"254\"", "name=\"detection wavelength\" value=\"2.54e2\"").into()),
+        ("a value on a flag", replace_once(&plain, "name=\"electromagnetic radiation spectrum\" value=\"\"", "name=\"electromagnetic radiation spectrum\" value=\"NB\"").into()),
+        ("an unknown accession", replace_once(&plain, "accession=\"MS:1000804\"", "accession=\"MS:1000579\"").into()),
         ("a lab file name", replace_once(&plain, "name=\"source_1\"", "name=\"NB-2401-A.raw\"").into()),
         ("a lab location", replace_once(&plain, "location=\"file:///\"", "location=\"file:///C:/Data/\"").into()),
         ("an extra attribute", replace_once(&plain, "<spectrum index=\"0\"", "<spectrum spotID=\"NB-2401-A\" index=\"0\"").into()),
@@ -878,7 +645,7 @@ fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
         ("text between elements", replace_once(&plain, "<scan>\n", "<scan>NB-2401-A\n").into()),
         ("an element out of place", replace_once(&plain, "<scan>", "<scan><binary>Zm9v</binary>").into()),
         ("a sample list", replace_once(&plain, "<softwareList", "<sampleList count=\"1\"><sample id=\"s\" name=\"NB-2401-A\"/></sampleList>\n<softwareList").into()),
-        ("a wrong count", replace_once(&plain, "<spectrumList count=\"4\"", "<spectrumList count=\"5\"").into()),
+        ("a wrong count", replace_once(&plain, "<spectrumList count=\"5\"", "<spectrumList count=\"6\"").into()),
         ("an extra binary array", replace_once(&plain, "</binaryDataArrayList>", "<binaryDataArray encodedLength=\"0\"><cvParam cvRef=\"MS\" accession=\"MS:1000523\" name=\"64-bit float\" value=\"\"/><cvParam cvRef=\"MS\" accession=\"MS:1000576\" name=\"no compression\" value=\"\"/><cvParam cvRef=\"MS\" accession=\"MS:1000515\" name=\"intensity array\" value=\"\"/><binary></binary></binaryDataArray></binaryDataArrayList>").into()),
         ("text for base64", replace_once(&plain, "<binary>", "<binary>TkItMjQwMS1B").into()),
         ("base64 with a newline", replace_once(&plain, "<binary>", "<binary>\n").into()),
@@ -891,8 +658,8 @@ fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
         "a foreign cvParam attribute",
         replace_once(
             &plain,
-            "<cvParam cvRef=\"MS\" accession=\"MS:1000579\"",
-            "<cvParam type=\"NB-2401-A\" cvRef=\"MS\" accession=\"MS:1000579\"",
+            "<cvParam cvRef=\"MS\" accession=\"MS:1000804\"",
+            "<cvParam type=\"NB-2401-A\" cvRef=\"MS\" accession=\"MS:1000804\"",
         )
         .into(),
     ));
@@ -909,18 +676,19 @@ fn the_self_check_refuses_every_foreign_byte_planted_in_the_output() {
         replace_once(&plain, " defaultArrayLength=\"3\"", "").into(),
     ));
     let third = "<binaryDataArray encodedLength=\"32\"><cvParam cvRef=\"MS\" accession=\"MS:1000523\" name=\"64-bit float\" value=\"\"/><cvParam cvRef=\"MS\" accession=\"MS:1000576\" name=\"no compression\" value=\"\"/><cvParam cvRef=\"MS\" accession=\"MS:1000595\" name=\"time array\" value=\"\"/><binary>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</binary></binaryDataArray></binaryDataArrayList>";
+    let chromatogram = plain.find("<chromatogram ").unwrap();
+    let with_third = replace_once(
+        &replace_once(
+            &plain[chromatogram..],
+            "<binaryDataArrayList count=\"2\">",
+            "<binaryDataArrayList count=\"3\">",
+        ),
+        "</binaryDataArrayList>",
+        third,
+    );
     tampered.push((
         "a third array with its count",
-        replace_once(
-            &replace_once(
-                &plain,
-                "<binaryDataArrayList count=\"2\">",
-                "<binaryDataArrayList count=\"3\">",
-            ),
-            "</binaryDataArrayList>",
-            third,
-        )
-        .into(),
+        format!("{}{with_third}", &plain[..chromatogram]).into(),
     ));
     tampered.push(("a fourth term in an array", replace_once(&plain, "<binary>", "<cvParam cvRef=\"MS\" accession=\"MS:1000795\" name=\"no combination\" value=\"\"/><binary>").into()));
     let padded = plain.find("==</binary>").unwrap();
@@ -966,73 +734,51 @@ fn dad(rt_minutes: f64, nm: f64) -> AbsorptionSpectrum {
 }
 
 #[test]
-fn a_diode_array_run_with_no_scans_is_written_and_an_empty_one_is_withheld() {
+fn an_absorbance_run_has_no_mass_spectrometry_terms_and_an_empty_one_is_withheld() {
     let mut run = fixtures().remove(0).1;
-    run.scans.clear();
-    run.chromatograms.clear();
-    run.absorption = vec![dad(0.25, 254.0)];
     let xml = String::from_utf8(write(&run, &id(), Compression::None).unwrap()).unwrap();
     assert!(xml.contains("accession=\"MS:1000804\" name=\"electromagnetic radiation spectrum\""));
     assert!(xml.contains("accession=\"MS:1000617\" name=\"wavelength array\""));
-    assert!(!xml.contains("ms level"));
+    assert!(xml.contains("accession=\"MS:1000812\" name=\"absorption chromatogram\""));
+    for ms in [
+        "ms level",
+        "m/z",
+        "MS1 spectrum",
+        "precursor",
+        "polarity",
+        "positive scan",
+    ] {
+        assert!(!xml.contains(ms), "{ms}");
+    }
     run.absorption.clear();
+    run.chromatograms.clear();
     assert_eq!(write(&run, &id(), Compression::None), Err(Withheld::Empty));
 }
 
 #[test]
 fn a_run_that_cannot_be_written_whole_is_withheld_with_a_closed_reason() {
     let base = fixtures().remove(0).1;
-    type Mutation = Box<dyn Fn(&mut MsRun)>;
+    type Mutation = Box<dyn Fn(&mut AbsorbanceRun)>;
     let cases: Vec<(Withheld, Mutation)> = vec![
         (
             Withheld::Empty,
             Box::new(|r| {
-                r.scans.clear();
+                r.absorption.clear();
                 r.chromatograms.clear();
             }),
         ),
         (
             Withheld::NonFinite,
-            Box::new(|r| r.scans[0].rt_minutes = f64::NAN),
+            Box::new(|r| r.chromatograms[0].wavelength_nm = Some(f64::NAN)),
         ),
         (
             Withheld::NonFinite,
-            Box::new(|r| r.scans[1].precursor.as_mut().unwrap().mz = f64::INFINITY),
-        ),
-        (
-            Withheld::NonFinite,
-            Box::new(|r| r.scans[1].precursor.as_mut().unwrap().isolation_width = Some(-1.0)),
-        ),
-        (
-            Withheld::NonFinite,
-            Box::new(|r| r.chromatograms[0].kind = ChromatogramKind::SelectedIon { mz: f64::NAN }),
-        ),
-        (
-            Withheld::NonFinite,
-            Box::new(|r| {
-                r.chromatograms[0].kind = ChromatogramKind::Absorbance {
-                    wavelength_nm: Some(f64::NAN),
-                }
-            }),
-        ),
-        (
-            Withheld::InvalidMsLevel,
-            Box::new(|r| r.scans[0].ms_level = 0),
-        ),
-        (
-            Withheld::InvalidMsLevel,
-            Box::new(|r| r.scans[0].precursor = r.scans[1].precursor),
+            Box::new(|r| r.chromatograms[0].wavelength_nm = Some(f64::INFINITY)),
         ),
         (
             Withheld::ArrayLengthMismatch,
             Box::new(|r| {
-                r.scans[0].mz.pop();
-            }),
-        ),
-        (
-            Withheld::ArrayLengthMismatch,
-            Box::new(|r| {
-                r.chromatograms[1].time_minutes.push(9.0);
+                r.chromatograms[0].time_minutes.push(9.0);
             }),
         ),
         (
@@ -1058,4 +804,98 @@ fn a_run_that_cannot_be_written_whole_is_withheld_with_a_closed_reason() {
         assert_eq!(write(&run, &id(), Compression::None), Err(reason));
         assert!(!reason.code().is_empty() && reason.to_string().starts_with(reason.code()));
     }
+}
+
+#[test]
+fn a_cube_only_run_writes_no_chromatogram_list() {
+    let (name, run, compression) = fixtures().remove(3);
+    assert_eq!(name, "cube_only");
+    assert!(run.chromatograms.is_empty() && !run.absorption.is_empty());
+    let xml = String::from_utf8(write(&run, &id(), compression).unwrap()).unwrap();
+    assert!(!xml.contains("<chromatogramList"));
+    assert!(!xml.contains("absorption chromatogram"));
+    assert!(xml.contains("<spectrumList count=\"2\""));
+}
+
+#[test]
+fn a_chromatogram_without_a_wavelength_writes_no_detection_wavelength() {
+    let run = AbsorbanceRun {
+        instrument: InstrumentModel::Unknown,
+        source_format: None,
+        absorption: Vec::new(),
+        chromatograms: vec![chromatogram(None, vec![0.0, 0.5], vec![-0.001, 0.002])],
+    };
+    let xml = String::from_utf8(write(&run, &id(), Compression::None).unwrap()).unwrap();
+    assert!(xml.contains("name=\"absorption chromatogram\""));
+    assert!(!xml.contains("detection wavelength"));
+}
+
+#[test]
+fn every_vendor_model_and_source_format_writes_its_term() {
+    let base = fixtures().remove(2).1;
+    for (instrument, term) in [
+        (
+            InstrumentModel::Unknown,
+            "accession=\"MS:1000031\" name=\"instrument model\"",
+        ),
+        (
+            InstrumentModel::Thermo,
+            "accession=\"MS:1000483\" name=\"Thermo Fisher Scientific instrument model\"",
+        ),
+        (
+            InstrumentModel::Waters,
+            "accession=\"MS:1000126\" name=\"Waters instrument model\"",
+        ),
+        (
+            InstrumentModel::Agilent,
+            "accession=\"MS:1000490\" name=\"Agilent instrument model\"",
+        ),
+    ] {
+        let run = AbsorbanceRun {
+            instrument,
+            ..base.clone()
+        };
+        let xml = String::from_utf8(write(&run, &id(), Compression::None).unwrap()).unwrap();
+        assert!(xml.contains(term), "{instrument:?}");
+    }
+    for (format, term) in [
+        (
+            SourceFormat::ThermoRaw,
+            "accession=\"MS:1000563\" name=\"Thermo RAW format\"",
+        ),
+        (
+            SourceFormat::WatersRaw,
+            "accession=\"MS:1000526\" name=\"Waters raw format\"",
+        ),
+        (
+            SourceFormat::AgilentMassHunter,
+            "accession=\"MS:1001509\" name=\"Agilent MassHunter format\"",
+        ),
+    ] {
+        let run = AbsorbanceRun {
+            source_format: Some(format),
+            ..base.clone()
+        };
+        let xml = String::from_utf8(write(&run, &id(), Compression::None).unwrap()).unwrap();
+        assert!(xml.contains(term), "{format:?}");
+    }
+}
+
+#[test]
+fn a_trace_goes_to_andi_only_without_a_wavelength_and_with_32_bit_points() {
+    let f32s = [0.0, -0.25, f64::from(0.002_f32), f64::NAN];
+    assert_eq!(
+        absorbance_route(None, &f32s, &[0.0, 0.5]),
+        AbsorbanceRoute::Andi
+    );
+    assert_eq!(absorbance_route(None, &[], &[]), AbsorbanceRoute::Andi);
+    assert_eq!(
+        absorbance_route(Some(254.0), &f32s, &[0.0, 0.5]),
+        AbsorbanceRoute::Mzml
+    );
+    assert_eq!(
+        absorbance_route(None, &[-0.001, 0.002], &[0.0, 0.5]),
+        AbsorbanceRoute::Mzml
+    );
+    assert_eq!(absorbance_route(None, &f32s, &[0.1]), AbsorbanceRoute::Mzml);
 }

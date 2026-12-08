@@ -1,19 +1,18 @@
 {
+  "absorption": [],
   "chromatograms": [
     {
-      "intensity": [
+      "absorbance": [
         0.0,
         0.75,
         0.0
       ],
-      "kind": "absorbance",
-      "polarity": null,
       "time": [
         0.0,
         0.25,
         0.5
-      ]
+      ],
+      "wavelength_nm": 210.5
     }
-  ],
-  "spectra": []
+  ]
 }

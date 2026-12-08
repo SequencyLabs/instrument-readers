@@ -12,6 +12,9 @@ This section overrides the rest of this file where they differ:
 - every other metadata byte is a dropped region. It needs no source, no typing and no text slot.
 - the flip checks apply to what is read. A dropped region passes when its flips leave the document as it was.
 - vendor-format writers are dropped. A vendor file ships only when a buyer picks it instead of open data, with known person fields masked.
+- mass spectrometry data ships as vendor files only. No open writer takes it: buyers convert vendor MS files with ProteoWizard `msconvert`.
+- UV and diode-array absorbance with its wavelength goes to mzML, since the ANDI template has no place for a wavelength. A UV trace with no wavelength goes to mzML too when a point or a time is not exactly a 32-bit float, the ANDI template's type.
+- other detector channels go to ANDI, when the template and the reader's closed tables have a place for all they hold.
 
 This replaces cleaning in place: copying the lab's file and masking what the cleaner recognizes. Formats move to this contract one at a time. A format still on the old cleaner keeps it until its writers pass the checks below.
 
@@ -105,9 +108,10 @@ Bruker TopSpin, Chromeleon, OpenLab, LabSolutions and MestReNova have no reader 
 
 The open writer turns the document into a set of neutral measurements, then writes each in an open format:
 
-- a mass spectrometry run: one mzML file holding every scan with its full m/z and intensity arrays, the run's mass chromatograms (total ion and selected ion), and its diode-array data as one absorption spectrum per time point with every wavelength, as ProteoWizard writes it: an "electromagnetic radiation spectrum" and a "profile spectrum" with a "wavelength array" in nanometers, after the MS scans, with no MS level. Its intensity array is in absorbance units, where ProteoWizard writes detector counts.
-- a detector channel that is not mass spectrometry, such as a UV trace: netCDF in the ANDI chromatography layout, one file per channel, when the template and the reader's closed tables have a place for all it holds
-- a diode-array run with no mass spectrometry: mzML, absorption spectra only
+- UV and diode-array absorbance with its wavelengths, an `AbsorbanceRun`: one mzML file holding each absorption chromatogram with its detection wavelength when known, and the diode-array cube as one absorption spectrum per time point with every wavelength, as ProteoWizard writes it: an "electromagnetic radiation spectrum" and a "profile spectrum" with a "wavelength array" in nanometers, with no MS level. Its intensity arrays are in absorbance units, where ProteoWizard writes detector counts. The file has no mass spectra. Its instrument is the vendor's instrument model term and its source file the vendor container's format term, from closed enums, or the generic terms when unknown.
+- any other detector channel, such as a UV trace with no wavelength and 32-bit points: netCDF in the ANDI chromatography layout, one file per channel, when the template and the reader's closed tables have a place for all it holds
+
+A reader emits a UV trace that has a wavelength as an absorption chromatogram in an `AbsorbanceRun`, not as an ANDI `Channel`. `export::absorbance_route` is the one rule for where a UV trace goes, and every reader that emits one calls it.
 - NMR: JCAMP-DX, with the FID and every processed spectrum at full resolution, 1D and 2D
 - infrared and ultraviolet spectra: JCAMP-DX, every point
 
@@ -193,7 +197,6 @@ The harness lives in the crate's tests, so every probe a reviewer writes becomes
 
 The open writer can only write what the reader decoded. A reader must decode the full measurement, not the subset a plot needs:
 
-- every mass spectrum scan, profile or centroid as stored, not a total ion current or a binned grid
 - every chromatogram channel, including pump and oven traces
 - the full diode-array cube, every wavelength at every time
 - the NMR FID and every processed spectrum, real and imaginary, 1D and 2D

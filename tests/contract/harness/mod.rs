@@ -42,7 +42,7 @@ pub const NO_OPEN_WRITER_YET: &[&str] = &[];
 /// A measurement's kind, as [`NO_OPEN_WRITER_YET`] lists it.
 fn kind(m: &Measurement) -> &'static str {
     match m {
-        Measurement::MsRun(_) => "mzML run",
+        Measurement::AbsorbanceRun(_) => "mzML absorbance run",
         Measurement::Channel(_) => "ANDI channel",
         Measurement::Nmr(_) => "JCAMP-DX NMR",
         Measurement::NmrNd(_) => "JCAMP-DX multidimensional NMR",
@@ -656,19 +656,14 @@ impl Page {
 fn arrays_of(m: &Measurement) -> Vec<Array> {
     let f64s = |arrays: Vec<Vec<f64>>| arrays.into_iter().map(Array::F64).collect();
     match m {
-        Measurement::MsRun(run) => f64s(
-            run.scans
+        Measurement::AbsorbanceRun(run) => f64s(
+            run.absorption
                 .iter()
-                .flat_map(|s| [s.mz.clone(), s.intensity.clone()])
-                .chain(
-                    run.absorption
-                        .iter()
-                        .flat_map(|a| [a.wavelength_nm.clone(), a.absorbance.clone()]),
-                )
+                .flat_map(|a| [a.wavelength_nm.clone(), a.absorbance.clone()])
                 .chain(
                     run.chromatograms
                         .iter()
-                        .flat_map(|c| [c.time_minutes.clone(), c.intensity.clone()]),
+                        .flat_map(|c| [c.time_minutes.clone(), c.absorbance.clone()]),
                 )
                 .collect(),
         ),

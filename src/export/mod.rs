@@ -26,7 +26,7 @@ pub struct OpenFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotWritten {
     #[error("mzML: {0}")]
-    MsRun(mzml::Withheld),
+    AbsorbanceRun(mzml::Withheld),
     #[error("ANDI chromatography: {0}")]
     Channel(andi::Withheld),
     #[error("JCAMP-DX NMR: {0}")]
@@ -43,7 +43,36 @@ pub enum NotWritten {
     NoWriterYet,
 }
 
-/// File name of the mzML file [`write`] makes for a run.
+/// Where a UV/Vis absorbance trace is written, as [`absorbance_route`] decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbsorbanceRoute {
+    /// ANDI chromatography netCDF: a [`Measurement::Channel`].
+    Andi,
+    /// mzML: an absorption chromatogram in a [`Measurement::AbsorbanceRun`].
+    Mzml,
+}
+
+/// The one rule for where a UV/Vis absorbance trace goes, so a reader that emits one never loses it to a writer's gap.
+/// A trace with a detection wavelength goes to mzML, since the ANDI template has no place for one
+/// ([`andi::Withheld::NoTemplateSlot`]). A trace without one goes to ANDI when each of its `values` and `times` (every
+/// time variable the source stores) is a NaN or exactly a 32-bit float, the template's type. Otherwise it goes to
+/// mzML, whose arrays are 64-bit floats, rather than being withheld as [`andi::Withheld::NotF32Exact`].
+#[must_use]
+pub fn absorbance_route(
+    wavelength_nm: Option<f64>,
+    values: &[f64],
+    times: &[f64],
+) -> AbsorbanceRoute {
+    #[allow(clippy::cast_possible_truncation)]
+    let f32_exact = |v: &f64| v.is_nan() || f64::from(*v as f32).to_bits() == v.to_bits();
+    if wavelength_nm.is_none() && values.iter().chain(times).all(f32_exact) {
+        AbsorbanceRoute::Andi
+    } else {
+        AbsorbanceRoute::Mzml
+    }
+}
+
+/// File name of the mzML file [`write()`] makes for a run.
 pub const MZML_NAME: &str = "run.mzML";
 
 /// The ID each of `measurements`' open files takes, in order: a detector channel's is `id` with
@@ -117,9 +146,10 @@ pub fn write_all(measurements: &[Measurement], id: &ExportId) -> Written {
 /// named by `id`, so a caller that writes several channels of one run gives each its own ID, as [`write_all`] does.
 pub fn write(measurement: &Measurement, id: &ExportId) -> Result<Vec<OpenFile>, NotWritten> {
     match measurement {
-        Measurement::MsRun(run) => Ok(vec![OpenFile {
+        Measurement::AbsorbanceRun(run) => Ok(vec![OpenFile {
             name: MZML_NAME.to_owned(),
-            bytes: mzml::write(run, id, mzml::Compression::None).map_err(NotWritten::MsRun)?,
+            bytes: mzml::write(run, id, mzml::Compression::None)
+                .map_err(NotWritten::AbsorbanceRun)?,
         }]),
         Measurement::Nmr(e) => jcamp_nmr::write(e, id).map_err(NotWritten::Nmr),
         Measurement::NmrNd(e) => jcamp_nmr_2d::write(e, id).map_err(NotWritten::Nmr),

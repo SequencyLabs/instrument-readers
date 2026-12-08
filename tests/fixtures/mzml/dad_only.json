@@ -304,19 +304,17 @@
   ],
   "chromatograms": [
     {
-      "intensity": [
+      "absorbance": [
         0.0,
         0.5,
         -0.125
       ],
-      "kind": "absorbance",
-      "polarity": null,
       "time": [
         0.0,
         0.016666666666666666,
         0.03333333333333333
-      ]
+      ],
+      "wavelength_nm": 254.0
     }
-  ],
-  "spectra": []
+  ]
 }

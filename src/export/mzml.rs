@@ -1,15 +1,19 @@
-//! An mzML 1.1 writer for a neutral mass spectrometry or diode-array run, clean by construction.
+//! An mzML 1.1 writer for a neutral UV or diode-array absorbance run, clean by construction.
 //!
-//! [`write`] takes an [`MsRun`]: numbers and closed enums only. It holds no string, so no sample name, file name,
+//! Mass spectrometry ships as vendor files only, so this writer takes no mass spectra. It writes the absorbance data
+//! the ANDI chromatography template has no place for: an absorption chromatogram with its detection wavelength, and
+//! the diode-array cube as absorption spectra with their wavelength arrays.
+//!
+//! [`write()`] takes an [`AbsorbanceRun`]: numbers only. It holds no string, so no sample name, file name,
 //! method, operator, path or comment from a lab file can reach the output. The writer composes every byte itself:
 //!
 //! - Metadata is PSI-MS and Unit Ontology terms alone (`cv.rs`), with typed numbers as their values. The instrument
-//!   model is a closed enum ([`InstrumentModel`]) mapped to a CV term.
+//!   model and the source file's format are closed enums ([`InstrumentModel`], [`SourceFormat`]) mapped to CV terms.
 //! - The only identifiers are the run's [`ExportId`], minted by [`crate::export::id`] and never a caller's string, the
 //!   writer's fixed IDs, and `scan=N` and `chromatogram=N` from each spectrum's and chromatogram's position.
 //! - Arrays are little-endian 64-bit floats, base64-encoded, uncompressed or zlib-compressed ([`Compression`]).
 //!
-//! Before returning, [`write`] re-parses its output with [`check`], a default-deny check of every element, attribute
+//! Before returning, [`write()`] re-parses its output with [`check`], a default-deny check of every element, attribute
 //! and text, and compares the counts it reads back with the run's. Any departure withholds the run ([`Withheld`]),
 //! whose reasons are closed and never quote the document.
 
@@ -57,23 +61,8 @@ pub(crate) const CV_UO: (&str, &str, &str) = (
 /// mzML's `defaultArrayLength` is an `xs:int`, so no array may be longer.
 pub const MAX_ARRAY_LENGTH: usize = i32::MAX as usize;
 
-/// The polarity of a scan or chromatogram.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Polarity {
-    Positive,
-    Negative,
-}
-
-/// How a spectrum's points were stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Representation {
-    /// One point per detected peak.
-    Centroid,
-    /// Points sampled along the m/z axis.
-    Profile,
-}
-
-/// The file format a run was read from, written as the source file's format term.
+/// The file format a run was read from, written as the source file's format term. Each of these vendor containers can
+/// hold a run's UV or diode-array data beside its mass spectra.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceFormat {
     ThermoRaw,
@@ -81,19 +70,14 @@ pub enum SourceFormat {
     AgilentMassHunter,
 }
 
-/// The instrument model, from the readers' closed vendor tables. A model with no term of its own is written as its
-/// vendor's generic term, and an unknown vendor as the generic "instrument model".
+/// The instrument's vendor, from the readers' closed vendor tables, written as that vendor's instrument model term. An
+/// unknown vendor is written as the generic "instrument model".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstrumentModel {
     Unknown,
     Thermo,
     Waters,
     Agilent,
-    WatersSqDetector2,
-    WatersAcquityQda,
-    Agilent6530,
-    Agilent6530A,
-    Agilent6530B,
 }
 
 impl InstrumentModel {
@@ -103,65 +87,23 @@ impl InstrumentModel {
             Self::Thermo => cv::THERMO_MODEL,
             Self::Waters => cv::WATERS_MODEL,
             Self::Agilent => cv::AGILENT_MODEL,
-            Self::WatersSqDetector2 => cv::SQ_DETECTOR_2,
-            Self::WatersAcquityQda => cv::ACQUITY_QDA,
-            Self::Agilent6530 => cv::AGILENT_6530,
-            Self::Agilent6530A => cv::AGILENT_6530A,
-            Self::Agilent6530B => cv::AGILENT_6530B,
         }
     }
 }
 
-/// The precursor an MSn scan fragmented.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Precursor {
-    /// The selected ion's m/z.
-    pub mz: f64,
-    /// The full width of the isolation window in m/z, centered on `mz`, when known.
-    pub isolation_width: Option<f64>,
-    /// The collision energy in electronvolts of collision-induced dissociation, when known. Without it the activation
-    /// is left unstated.
-    pub collision_energy_ev: Option<f64>,
-}
-
-/// One spectrum: every point the instrument stored for one scan.
+/// One absorption chromatogram: the absorbance over the run's minutes, at one detection wavelength when known.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Scan {
-    /// 1 for MS1, 2 or more for MSn.
-    pub ms_level: u8,
-    /// Scan start time in minutes.
-    pub rt_minutes: f64,
-    pub polarity: Option<Polarity>,
-    pub representation: Representation,
-    /// The precursor of an MSn scan; None for MS1.
-    pub precursor: Option<Precursor>,
-    pub mz: Vec<f64>,
-    pub intensity: Vec<f64>,
-}
-
-/// What a chromatogram traces.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ChromatogramKind {
-    /// The total ion current of the MS scans.
-    TotalIonCurrent,
-    /// The current of one selected ion, at this m/z.
-    SelectedIon { mz: f64 },
-    /// A UV/Vis absorbance trace, at this wavelength in nanometers when known. Intensities are in absorbance units.
-    Absorbance { wavelength_nm: Option<f64> },
-}
-
-/// One chromatogram: a signal over the run's minutes.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Chromatogram {
-    pub kind: ChromatogramKind,
-    pub polarity: Option<Polarity>,
+pub struct AbsorptionChromatogram {
+    /// The detection wavelength in nanometers, when known.
+    pub wavelength_nm: Option<f64>,
     pub time_minutes: Vec<f64>,
-    pub intensity: Vec<f64>,
+    /// Absorbance at each time, in absorbance units.
+    pub absorbance: Vec<f64>,
 }
 
 /// One diode-array spectrum: the absorbance at every wavelength at one time point. Written as ProteoWizard writes a
 /// PDA or DAD scan: an "electromagnetic radiation spectrum", a "profile spectrum" since the mzML mapping rules require
-/// a spectrum representation, with a "wavelength array" in nanometers, after the MS scans, with no MS level.
+/// a spectrum representation, with a "wavelength array" in nanometers, with no MS level.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AbsorptionSpectrum {
     /// Scan start time in minutes.
@@ -171,15 +113,14 @@ pub struct AbsorptionSpectrum {
     pub absorbance: Vec<f64>,
 }
 
-/// A whole LC-MS, MS or diode-array run, as neutral numbers and closed enums.
+/// A UV or diode-array run's absorbance data, as neutral numbers.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MsRun {
+pub struct AbsorbanceRun {
     pub instrument: InstrumentModel,
     pub source_format: Option<SourceFormat>,
-    pub scans: Vec<Scan>,
-    /// The diode-array cube, one spectrum per time point, written after the scans.
+    /// The diode-array cube, one spectrum per time point.
     pub absorption: Vec<AbsorptionSpectrum>,
-    pub chromatograms: Vec<Chromatogram>,
+    pub chromatograms: Vec<AbsorptionChromatogram>,
 }
 
 /// How binary arrays are compressed.
@@ -193,14 +134,11 @@ pub enum Compression {
 /// Why a run is withheld rather than written. Every reason is closed: none quotes the run or the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Withheld {
-    /// The run has no scans, no absorption spectra and no chromatograms.
-    #[error("empty: the run has no scans, no absorption spectra and no chromatograms")]
+    /// The run has no absorption spectra and no chromatograms.
+    #[error("empty: the run has no absorption spectra and no chromatograms")]
     Empty,
-    /// A scan's MS level is 0, or an MS1 scan has a precursor.
-    #[error("invalid_ms_level: an MS level is 0, or an MS1 scan has a precursor")]
-    InvalidMsLevel,
-    /// A scalar value (a time, m/z, width, energy or wavelength) is not finite, or a width is negative.
-    #[error("non_finite: a scalar value is not finite, or a width is negative")]
+    /// A scalar value, a time or a wavelength, is not finite.
+    #[error("non_finite: a scalar value is not finite")]
     NonFinite,
     /// Paired arrays differ in length.
     #[error("array_length_mismatch: paired arrays differ in length")]
@@ -223,7 +161,6 @@ impl Withheld {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Empty => "empty",
-            Self::InvalidMsLevel => "invalid_ms_level",
             Self::NonFinite => "non_finite",
             Self::ArrayLengthMismatch => "array_length_mismatch",
             Self::TooLarge => "too_large",
@@ -233,8 +170,8 @@ impl Withheld {
     }
 }
 
-fn validate(run: &MsRun) -> Result<(), Withheld> {
-    if run.scans.is_empty() && run.absorption.is_empty() && run.chromatograms.is_empty() {
+fn validate(run: &AbsorbanceRun) -> Result<(), Withheld> {
+    if run.absorption.is_empty() && run.chromatograms.is_empty() {
         return Err(Withheld::Empty);
     }
     let finite = |v: f64| v.is_finite().then_some(()).ok_or(Withheld::NonFinite);
@@ -247,29 +184,8 @@ fn validate(run: &MsRun) -> Result<(), Withheld> {
             Ok(())
         }
     };
-    if run.scans.len().saturating_add(run.absorption.len()) > MAX_ARRAY_LENGTH
-        || run.chromatograms.len() > MAX_ARRAY_LENGTH
-    {
+    if run.absorption.len() > MAX_ARRAY_LENGTH || run.chromatograms.len() > MAX_ARRAY_LENGTH {
         return Err(Withheld::TooLarge);
-    }
-    for scan in &run.scans {
-        if scan.ms_level == 0 || (scan.ms_level == 1 && scan.precursor.is_some()) {
-            return Err(Withheld::InvalidMsLevel);
-        }
-        finite(scan.rt_minutes)?;
-        if let Some(p) = scan.precursor {
-            finite(p.mz)?;
-            if let Some(w) = p.isolation_width {
-                finite(w)?;
-                if w < 0.0 {
-                    return Err(Withheld::NonFinite);
-                }
-            }
-            if let Some(e) = p.collision_energy_ev {
-                finite(e)?;
-            }
-        }
-        paired(&scan.mz, &scan.intensity)?;
     }
     for a in &run.absorption {
         finite(a.rt_minutes)?;
@@ -279,24 +195,21 @@ fn validate(run: &MsRun) -> Result<(), Withheld> {
         paired(&a.wavelength_nm, &a.absorbance)?;
     }
     for c in &run.chromatograms {
-        match c.kind {
-            ChromatogramKind::TotalIonCurrent
-            | ChromatogramKind::Absorbance {
-                wavelength_nm: None,
-            } => {}
-            ChromatogramKind::SelectedIon { mz } => finite(mz)?,
-            ChromatogramKind::Absorbance {
-                wavelength_nm: Some(nm),
-            } => finite(nm)?,
+        if let Some(nm) = c.wavelength_nm {
+            finite(nm)?;
         }
-        paired(&c.time_minutes, &c.intensity)?;
+        paired(&c.time_minutes, &c.absorbance)?;
     }
     Ok(())
 }
 
 /// Writes `run` as an mzML 1.1.0 document whose `run` ID is `id`, then checks it ([`check`]) and returns its bytes,
 /// or why the run is withheld.
-pub fn write(run: &MsRun, id: &ExportId, compression: Compression) -> Result<Vec<u8>, Withheld> {
+pub fn write(
+    run: &AbsorbanceRun,
+    id: &ExportId,
+    compression: Compression,
+) -> Result<Vec<u8>, Withheld> {
     validate(run)?;
     let mut w = Writer {
         out: String::new(),
@@ -307,10 +220,9 @@ pub fn write(run: &MsRun, id: &ExportId, compression: Compression) -> Result<Vec
     let checked = check(&bytes, id)?;
     let wrote = Checked {
         spectra: run
-            .scans
+            .absorption
             .iter()
-            .map(|s| s.mz.len())
-            .chain(run.absorption.iter().map(|a| a.wavelength_nm.len()))
+            .map(|a| a.wavelength_nm.len())
             .collect(),
         chromatograms: run
             .chromatograms
@@ -349,8 +261,8 @@ impl Writer {
     }
 
     /// A term with a number as its value.
-    fn valued(&mut self, term: Term, value: f64, unit: Option<Term>) {
-        self.cv_param(term, &number(value), unit);
+    fn valued(&mut self, term: Term, value: f64, unit: Term) {
+        self.cv_param(term, &number(value), Some(unit));
     }
 
     fn cv_param(&mut self, term: Term, value: &str, unit: Option<Term>) {
@@ -373,15 +285,7 @@ impl Writer {
         self.out.push_str("/>\n");
     }
 
-    fn polarity(&mut self, polarity: Option<Polarity>) {
-        match polarity {
-            Some(Polarity::Positive) => self.param(cv::POSITIVE_SCAN),
-            Some(Polarity::Negative) => self.param(cv::NEGATIVE_SCAN),
-            None => {}
-        }
-    }
-
-    fn document(&mut self, run: &MsRun, id: &ExportId) -> Result<(), Withheld> {
+    fn document(&mut self, run: &AbsorbanceRun, id: &ExportId) -> Result<(), Withheld> {
         self.out.push_str(DECLARATION);
         let _ = writeln!(self.out, "<mzML xmlns=\"{NAMESPACE}\" version=\"1.1.0\">");
         self.line("<cvList count=\"2\">");
@@ -395,23 +299,10 @@ impl Writer {
 
         self.line("<fileDescription>");
         self.line("<fileContent>");
-        if run.scans.iter().any(|s| s.ms_level == 1) {
-            self.param(cv::MS1_SPECTRUM);
-        }
-        if run.scans.iter().any(|s| s.ms_level > 1) {
-            self.param(cv::MSN_SPECTRUM);
-        }
         if !run.absorption.is_empty() {
             self.param(cv::EMR_SPECTRUM);
         }
-        let has = |f: fn(&ChromatogramKind) -> bool| run.chromatograms.iter().any(|c| f(&c.kind));
-        if has(|k| matches!(k, ChromatogramKind::TotalIonCurrent)) {
-            self.param(cv::TIC_CHROMATOGRAM);
-        }
-        if has(|k| matches!(k, ChromatogramKind::SelectedIon { .. })) {
-            self.param(cv::SIC_CHROMATOGRAM);
-        }
-        if has(|k| matches!(k, ChromatogramKind::Absorbance { .. })) {
+        if !run.chromatograms.is_empty() {
             self.param(cv::ABSORPTION_CHROMATOGRAM);
         }
         self.line("</fileContent>");
@@ -468,13 +359,10 @@ impl Writer {
         let _ = writeln!(
             self.out,
             "<spectrumList count=\"{}\" defaultDataProcessingRef=\"{DATA_PROCESSING_ID}\">",
-            run.scans.len() + run.absorption.len()
+            run.absorption.len()
         );
-        for (index, scan) in run.scans.iter().enumerate() {
-            self.spectrum(index, scan)?;
-        }
-        for (i, a) in run.absorption.iter().enumerate() {
-            self.absorption(run.scans.len() + i, a)?;
+        for (index, a) in run.absorption.iter().enumerate() {
+            self.absorption(index, a)?;
         }
         self.line("</spectrumList>");
         if !run.chromatograms.is_empty() {
@@ -493,62 +381,6 @@ impl Writer {
         Ok(())
     }
 
-    fn spectrum(&mut self, index: usize, scan: &Scan) -> Result<(), Withheld> {
-        let _ = writeln!(
-            self.out,
-            "<spectrum index=\"{index}\" id=\"scan={}\" defaultArrayLength=\"{}\">",
-            index + 1,
-            scan.mz.len()
-        );
-        self.param(if scan.ms_level == 1 {
-            cv::MS1_SPECTRUM
-        } else {
-            cv::MSN_SPECTRUM
-        });
-        self.valued(cv::MS_LEVEL, f64::from(scan.ms_level), None);
-        self.polarity(scan.polarity);
-        self.param(match scan.representation {
-            Representation::Centroid => cv::CENTROID_SPECTRUM,
-            Representation::Profile => cv::PROFILE_SPECTRUM,
-        });
-        self.line("<scanList count=\"1\">");
-        self.param(cv::NO_COMBINATION);
-        self.line("<scan>");
-        self.valued(cv::SCAN_START_TIME, scan.rt_minutes, Some(cv::MINUTE));
-        self.line("</scan>");
-        self.line("</scanList>");
-        if let Some(p) = scan.precursor {
-            self.line("<precursorList count=\"1\">");
-            self.line("<precursor>");
-            if let Some(width) = p.isolation_width {
-                self.line("<isolationWindow>");
-                self.valued(cv::ISOLATION_TARGET_MZ, p.mz, Some(cv::MZ));
-                self.valued(cv::ISOLATION_LOWER_OFFSET, width / 2.0, Some(cv::MZ));
-                self.valued(cv::ISOLATION_UPPER_OFFSET, width / 2.0, Some(cv::MZ));
-                self.line("</isolationWindow>");
-            }
-            self.line("<selectedIonList count=\"1\">");
-            self.line("<selectedIon>");
-            self.valued(cv::SELECTED_ION_MZ, p.mz, Some(cv::MZ));
-            self.line("</selectedIon>");
-            self.line("</selectedIonList>");
-            self.line("<activation>");
-            if let Some(energy) = p.collision_energy_ev {
-                self.param(cv::CID);
-                self.valued(cv::COLLISION_ENERGY, energy, Some(cv::ELECTRONVOLT));
-            }
-            self.line("</activation>");
-            self.line("</precursor>");
-            self.line("</precursorList>");
-        }
-        self.line("<binaryDataArrayList count=\"2\">");
-        self.array(&scan.mz, cv::MZ_ARRAY, cv::MZ)?;
-        self.array(&scan.intensity, cv::INTENSITY_ARRAY, cv::DETECTOR_COUNTS)?;
-        self.line("</binaryDataArrayList>");
-        self.line("</spectrum>");
-        Ok(())
-    }
-
     fn absorption(&mut self, index: usize, a: &AbsorptionSpectrum) -> Result<(), Withheld> {
         let _ = writeln!(
             self.out,
@@ -562,13 +394,13 @@ impl Writer {
             a.wavelength_nm.iter().copied().reduce(f64::min),
             a.wavelength_nm.iter().copied().reduce(f64::max),
         ) {
-            self.valued(cv::LOWEST_OBSERVED_WAVELENGTH, low, Some(cv::NANOMETER));
-            self.valued(cv::HIGHEST_OBSERVED_WAVELENGTH, high, Some(cv::NANOMETER));
+            self.valued(cv::LOWEST_OBSERVED_WAVELENGTH, low, cv::NANOMETER);
+            self.valued(cv::HIGHEST_OBSERVED_WAVELENGTH, high, cv::NANOMETER);
         }
         self.line("<scanList count=\"1\">");
         self.param(cv::NO_COMBINATION);
         self.line("<scan>");
-        self.valued(cv::SCAN_START_TIME, a.rt_minutes, Some(cv::MINUTE));
+        self.valued(cv::SCAN_START_TIME, a.rt_minutes, cv::MINUTE);
         self.line("</scan>");
         self.line("</scanList>");
         self.line("<binaryDataArrayList count=\"2\">");
@@ -579,43 +411,20 @@ impl Writer {
         Ok(())
     }
 
-    fn chromatogram(&mut self, index: usize, c: &Chromatogram) -> Result<(), Withheld> {
+    fn chromatogram(&mut self, index: usize, c: &AbsorptionChromatogram) -> Result<(), Withheld> {
         let _ = writeln!(
             self.out,
             "<chromatogram index=\"{index}\" id=\"chromatogram={}\" defaultArrayLength=\"{}\">",
             index + 1,
             c.time_minutes.len()
         );
-        let mut product = None;
-        let unit = match c.kind {
-            ChromatogramKind::TotalIonCurrent => {
-                self.param(cv::TIC_CHROMATOGRAM);
-                cv::DETECTOR_COUNTS
-            }
-            ChromatogramKind::SelectedIon { mz } => {
-                self.param(cv::SIC_CHROMATOGRAM);
-                product = Some(mz);
-                cv::DETECTOR_COUNTS
-            }
-            ChromatogramKind::Absorbance { wavelength_nm } => {
-                self.param(cv::ABSORPTION_CHROMATOGRAM);
-                if let Some(nm) = wavelength_nm {
-                    self.valued(cv::DETECTION_WAVELENGTH, nm, Some(cv::NANOMETER));
-                }
-                cv::ABSORBANCE_UNIT
-            }
-        };
-        self.polarity(c.polarity);
-        if let Some(mz) = product {
-            self.line("<product>");
-            self.line("<isolationWindow>");
-            self.valued(cv::ISOLATION_TARGET_MZ, mz, Some(cv::MZ));
-            self.line("</isolationWindow>");
-            self.line("</product>");
+        self.param(cv::ABSORPTION_CHROMATOGRAM);
+        if let Some(nm) = c.wavelength_nm {
+            self.valued(cv::DETECTION_WAVELENGTH, nm, cv::NANOMETER);
         }
         self.line("<binaryDataArrayList count=\"2\">");
         self.array(&c.time_minutes, cv::TIME_ARRAY, cv::MINUTE)?;
-        self.array(&c.intensity, cv::INTENSITY_ARRAY, unit)?;
+        self.array(&c.absorbance, cv::INTENSITY_ARRAY, cv::ABSORBANCE_UNIT)?;
         self.line("</binaryDataArrayList>");
         self.line("</chromatogram>");
         Ok(())

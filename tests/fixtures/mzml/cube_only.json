@@ -179,22 +179,5 @@
       ]
     }
   ],
-  "chromatograms": [],
-  "spectra": [
-    {
-      "centroid": true,
-      "intensity": [
-        1000000.0,
-        25000.0
-      ],
-      "ms_level": 1,
-      "mz": [
-        195.0877,
-        217.0696
-      ],
-      "polarity": "positive",
-      "precursor_mz": null,
-      "rt_minutes": 0.0
-    }
-  ]
+  "chromatograms": []
 }

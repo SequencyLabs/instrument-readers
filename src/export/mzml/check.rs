@@ -13,7 +13,7 @@
 //!   array's `encodedLength` and that decodes (and inflates) to exactly the parent's `defaultArrayLength` 64-bit
 //!   floats, with no bytes after a zlib stream;
 //! - any list whose `count` differs from its children, and any spectrum or chromatogram whose arrays are not exactly
-//!   a pair the writer writes: m/z or wavelength and intensity for a spectrum, time and intensity for a chromatogram.
+//!   a pair the writer writes: wavelength and intensity for a spectrum, time and intensity for a chromatogram.
 //!
 //! It checks what each value may be, not which terms sit where: any term from the table may appear in any `cvParam`
 //! slot, any number of times. So it proves no string but the writer's can be in the document, and that each array
@@ -118,8 +118,6 @@ fn attributes(name: &str) -> &'static [(&'static str, Rule)] {
         | "instrumentConfigurationList"
         | "dataProcessingList"
         | "scanList"
-        | "precursorList"
-        | "selectedIonList"
         | "binaryDataArrayList" => &[COUNT],
         "spectrumList" | "chromatogramList" => &[
             COUNT,
@@ -187,19 +185,10 @@ fn children(parent: &str) -> &'static [&'static str] {
         "dataProcessing" => &["processingMethod"],
         "run" => &["spectrumList", "chromatogramList"],
         "spectrumList" => &["spectrum"],
-        "spectrum" => &[
-            "cvParam",
-            "scanList",
-            "precursorList",
-            "binaryDataArrayList",
-        ],
+        "spectrum" => &["cvParam", "scanList", "binaryDataArrayList"],
         "scanList" => &["cvParam", "scan"],
-        "precursorList" => &["precursor"],
-        "precursor" => &["isolationWindow", "selectedIonList", "activation"],
-        "selectedIonList" => &["selectedIon"],
         "chromatogramList" => &["chromatogram"],
-        "chromatogram" => &["cvParam", "product", "binaryDataArrayList"],
-        "product" => &["isolationWindow"],
+        "chromatogram" => &["cvParam", "binaryDataArrayList"],
         "binaryDataArrayList" => &["binaryDataArray"],
         "binaryDataArray" => &["cvParam", "binary"],
         "fileContent"
@@ -207,10 +196,7 @@ fn children(parent: &str) -> &'static [&'static str] {
         | "software"
         | "instrumentConfiguration"
         | "processingMethod"
-        | "scan"
-        | "isolationWindow"
-        | "selectedIon"
-        | "activation" => &["cvParam"],
+        | "scan" => &["cvParam"],
         _ => &[],
     }
 }
@@ -226,8 +212,6 @@ fn counted(list: &str) -> Option<&'static str> {
         "spectrumList" => "spectrum",
         "chromatogramList" => "chromatogram",
         "scanList" => "scan",
-        "precursorList" => "precursor",
-        "selectedIonList" => "selectedIon",
         "binaryDataArrayList" => "binaryDataArray",
         _ => return None,
     })
@@ -330,13 +314,10 @@ impl Context<'_> {
             self.node(child, name)?;
         }
         let pairs: &[&[&str]] = match name {
-            "spectrum" => &[
-                &[cv::MZ_ARRAY.accession, cv::INTENSITY_ARRAY.accession],
-                &[
-                    cv::WAVELENGTH_ARRAY.accession,
-                    cv::INTENSITY_ARRAY.accession,
-                ],
-            ],
+            "spectrum" => &[&[
+                cv::WAVELENGTH_ARRAY.accession,
+                cv::INTENSITY_ARRAY.accession,
+            ]],
             "chromatogram" => &[&[cv::TIME_ARRAY.accession, cv::INTENSITY_ARRAY.accession]],
             _ => return Ok(()),
         };
@@ -453,12 +434,7 @@ impl Context<'_> {
         let (Some(_), Some(compression), Some(kind)) = (
             one_of(&[cv::FLOAT_64]),
             one_of(&[cv::NO_COMPRESSION, cv::ZLIB_COMPRESSION]),
-            one_of(&[
-                cv::MZ_ARRAY,
-                cv::WAVELENGTH_ARRAY,
-                cv::INTENSITY_ARRAY,
-                cv::TIME_ARRAY,
-            ]),
+            one_of(&[cv::WAVELENGTH_ARRAY, cv::INTENSITY_ARRAY, cv::TIME_ARRAY]),
         ) else {
             return fail(
                 at,

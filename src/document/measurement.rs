@@ -3,15 +3,16 @@
 use crate::document::{NmrExperiment, NmrNd};
 use crate::export::andi::Channel;
 use crate::export::jcamp_spectrum::Spectrum1D;
-use crate::export::mzml::MsRun;
+use crate::export::mzml::AbsorbanceRun;
 
 /// One neutral measurement: numbers, closed enums and nothing a lab wrote.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Measurement {
-    /// A mass spectrometry run, with any diode-array data as absorption spectra; or a diode-array run alone. mzML.
-    MsRun(MsRun),
-    /// One detector channel that is not mass spectrometry, such as a single UV wavelength, a pump pressure or an oven
-    /// temperature. netCDF in the ANDI chromatography layout.
+    /// A UV or diode-array run's absorbance data with its wavelengths: absorption chromatograms and the diode-array
+    /// cube. mzML.
+    AbsorbanceRun(AbsorbanceRun),
+    /// One other detector channel, such as a UV trace that [`crate::export::absorbance_route`] sends to ANDI. netCDF in
+    /// the ANDI chromatography layout, when the template and the reader's closed tables have a place for all it holds.
     Channel(Channel),
     /// An NMR experiment: its FID and every processed spectrum. JCAMP-DX.
     Nmr(Box<NmrExperiment>),
@@ -26,8 +27,8 @@ pub enum Measurement {
 /// declares with the measurements' and the open files'.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
-    /// Spectra: mass spectra, absorption spectra, processed NMR spectra and 1D spectra. Each part of a
-    /// multidimensional processed spectrum, such as a `2ri`, counts as a spectrum, since each has a file of its own.
+    /// Spectra: absorption spectra, processed NMR spectra and 1D spectra. Each part of a multidimensional processed
+    /// spectrum, such as a `2ri`, counts as a spectrum, since each has a file of its own.
     pub spectra: usize,
     /// Chromatograms and detector channels.
     pub chromatograms: usize,
@@ -62,16 +63,15 @@ impl Measurement {
     #[must_use]
     pub fn counts(&self) -> Counts {
         match self {
-            Self::MsRun(run) => Counts {
-                spectra: run.scans.len() + run.absorption.len(),
+            Self::AbsorbanceRun(run) => Counts {
+                spectra: run.absorption.len(),
                 chromatograms: run.chromatograms.len(),
                 fids: 0,
-                points: run.scans.iter().map(|s| s.mz.len()).sum::<usize>()
-                    + run
-                        .absorption
-                        .iter()
-                        .map(|s| s.wavelength_nm.len())
-                        .sum::<usize>()
+                points: run
+                    .absorption
+                    .iter()
+                    .map(|s| s.wavelength_nm.len())
+                    .sum::<usize>()
                     + run
                         .chromatograms
                         .iter()

@@ -140,38 +140,11 @@ subset: core
 relationship: part_of MS:1000463 ! instrument
 
 [Term]
-id: MS:1000040
-name: m/z
-def: "Three-character symbol m/z is used to denote the quantity formed by dividing the mass of an ion in unified atomic mass units by its charge number (regardless of sign). The symbol is written in italicized lower case letters with no spaces. Note 1: The term mass-to-charge-ratio is deprecated. Mass-to-charge ratio has been used for the abscissa of a mass spectrum, although the quantity measured is not the quotient of the ion's mass to its electric charge. The three-character symbol m/z is recommended for the quantity that is the independent variable in a mass spectrum Note 2: The proposed unit thomson (Th) is deprecated." [PSI:MS]
-subset: core
-synonym: "mass-to-charge ratio" EXACT []
-synonym: "Th" EXACT []
-synonym: "thomson" EXACT []
-is_a: UO:0000000 ! unit
-
-[Term]
 id: MS:1000043
 name: intensity unit
 def: "Intensity units are commonly arbitrary. Detected in counts per second (cps) when using counting detectors, but measured in volts when using analog detectors." [PSI:MS]
 subset: core
 is_a: UO:0000000 ! unit
-
-[Term]
-id: MS:1000044
-name: dissociation method
-def: "Fragmentation method used for dissociation or fragmentation." [PSI:MS]
-subset: core
-synonym: "Activation Method" RELATED []
-relationship: part_of MS:1000456 ! precursor activation
-
-[Term]
-id: MS:1000045
-name: collision energy
-def: "Energy for an ion experiencing collision with a stationary gas particle resulting in dissociation of the ion." [PSI:MS]
-subset: core
-is_a: MS:1000510 ! precursor activation attribute
-relationship: has_units UO:0000266 ! electronvolt
-relationship: has_value_type xsd:float ! The allowed value-type for this CV term
 
 [Term]
 id: MS:1000126
@@ -181,14 +154,6 @@ subset: core
 is_a: MS:1000031 ! instrument model
 
 [Term]
-id: MS:1000127
-name: centroid spectrum
-def: "A spectrum representation in which each peak is recorded as a single discrete data point at a distinct coordinate value (e.g. m/z; wavelength; drift time) with a corresponding intensity." [PSI:MS]
-subset: core
-synonym: "Discrete Mass Spectrum" EXACT []
-is_a: MS:1000525 ! spectrum representation
-
-[Term]
 id: MS:1000128
 name: profile spectrum
 def: "A spectrum representation in which ion signal for each peak is recorded as a distribution of intensity values across the coordinate range (e.g. m/z; wavelength; drift time)." [PSI:MS]
@@ -196,22 +161,6 @@ subset: core
 synonym: "continuous mass spectrum" EXACT []
 synonym: "Continuum Mass Spectrum" EXACT []
 is_a: MS:1000525 ! spectrum representation
-
-[Term]
-id: MS:1000129
-name: negative scan
-def: "Polarity of the scan is negative." [PSI:MS]
-subset: core
-is_a: MS:1000465 ! scan polarity
-is_a: MS:1000808 ! chromatogram attribute
-
-[Term]
-id: MS:1000130
-name: positive scan
-def: "Polarity of the scan is positive." [PSI:MS]
-subset: core
-is_a: MS:1000465 ! scan polarity
-is_a: MS:1000808 ! chromatogram attribute
 
 [Term]
 id: MS:1000131
@@ -227,32 +176,6 @@ def: "The magnitude of a peak or measurement element expressed in terms of the p
 subset: core
 is_a: MS:1000043 ! intensity unit
 relationship: has_value_type xsd:float ! The allowed value-type for this CV term
-
-[Term]
-id: MS:1000133
-name: collision-induced dissociation
-def: "The dissociation of an ion after collisional excitation. The term collisional-activated dissociation is not recommended." [PSI:MS]
-subset: core
-synonym: "CID" EXACT []
-synonym: "CAD" EXACT []
-synonym: "collisionally activated dissociation" EXACT []
-is_a: MS:1000044 ! dissociation method
-
-[Term]
-id: MS:1000235
-name: total ion current chromatogram
-def: "Representation of the total ion current detected in each of a series of mass spectra versus time." [PSI:MS]
-subset: core
-synonym: "TIC chromatogram" EXACT []
-is_a: MS:1000810 ! ion current chromatogram
-
-[Term]
-id: MS:1000294
-name: mass spectrum
-def: "A plot of the relative abundance of a beam or other collection of ions as a function of the mass-to-charge ratio (m/z)." [PSI:MS]
-subset: core
-is_a: MS:1000524 ! data file content
-is_a: MS:1000559 ! spectrum type
 
 [Term]
 id: MS:1000441
@@ -277,35 +200,12 @@ synonym: "data processing" EXACT []
 relationship: part_of MS:1001458 ! spectrum generation information
 
 [Term]
-id: MS:1000455
-name: ion selection attribute
-def: "Ion selection properties that are associated with a value." [PSI:MS]
-subset: core
-is_a: MS:1000547 ! object attribute
-relationship: part_of MS:1000442 ! spectrum
-
-[Term]
-id: MS:1000456
-name: precursor activation
-def: "Terms to describe the precursor activation." [PSI:MS]
-subset: core
-synonym: "activation" EXACT []
-relationship: part_of MS:1000442 ! spectrum
-
-[Term]
 id: MS:1000463
 name: instrument
 def: "Description of the instrument or the mass spectrometer." [PSI:MS]
 subset: core
 synonym: "instrument configuration" EXACT []
 relationship: part_of MS:1001458 ! spectrum generation information
-
-[Term]
-id: MS:1000465
-name: scan polarity
-def: "Relative orientation of the electromagnetic field during the selection and detection of ions in the mass spectrometer." [PSI:MS]
-subset: core
-relationship: part_of MS:1000441 ! scan
 
 [Term]
 id: MS:1000483
@@ -338,37 +238,12 @@ is_a: MS:1000547 ! object attribute
 relationship: part_of MS:1000441 ! scan
 
 [Term]
-id: MS:1000510
-name: precursor activation attribute
-def: "Precursor Activation Attribute." [PSI:MS]
-subset: core
-relationship: part_of MS:1000456 ! precursor activation
-
-[Term]
-id: MS:1000511
-name: ms level
-def: "Stage number achieved in a multi stage mass spectrometry acquisition." [PSI:MS]
-subset: core
-is_a: MS:1000499 ! spectrum attribute
-relationship: has_value_type xsd:int ! The allowed value-type for this CV term
-
-[Term]
 id: MS:1000513
 name: binary data array
 def: "A data array of values." [PSI:MS]
 subset: core
 relationship: part_of MS:1000442 ! spectrum
 relationship: part_of MS:1000625 ! chromatogram
-
-[Term]
-id: MS:1000514
-name: m/z array
-def: "A data array of m/z values." [PSI:MS]
-subset: core
-xref: binary-data-type:MS\:1000521 "32-bit float"
-xref: binary-data-type:MS\:1000523 "64-bit float"
-is_a: MS:1000513 ! binary data array
-relationship: has_units MS:1000040 ! m/z
 
 [Term]
 id: MS:1000515
@@ -508,27 +383,6 @@ relationship: part_of MS:1001458 ! spectrum generation information
 is_a: MS:1000499 ! spectrum attribute
 
 [Term]
-id: MS:1000579
-name: MS1 spectrum
-def: "Mass spectrum created by a single-stage MS experiment or the first stage of a multi-stage experiment." [PSI:MS]
-subset: core
-synonym: "full spectrum" EXACT []
-synonym: "Q1 spectrum" EXACT []
-synonym: "Q3 spectrum" EXACT []
-synonym: "Single-Stage Mass Spectrometry" EXACT []
-is_a: MS:1000294 ! mass spectrum
-
-[Term]
-id: MS:1000580
-name: MSn spectrum
-def: "MSn refers to multi-stage MS2 experiments designed to record product ion spectra where n is the number of product ion stages (progeny ions). For ion traps, sequential MS/MS experiments can be undertaken where n > 2 whereas for a simple triple quadrupole system n=2. Use the term ms level (MS:1000511) for specifying n." [PSI:MS]
-subset: core
-synonym: "multiple-stage mass spectrometry spectrum" EXACT []
-synonym: "nth generation product ion spectrum" EXACT []
-synonym: "product ion spectrum" EXACT []
-is_a: MS:1000294 ! mass spectrum
-
-[Term]
 id: MS:1000595
 name: time array
 def: "A data array of relative time offset values from a reference time." [PSI:MS]
@@ -584,23 +438,6 @@ subset: core
 relationship: part_of MS:1000625 ! chromatogram
 
 [Term]
-id: MS:1000627
-name: selected ion current chromatogram
-def: "Representation of an array of the measurements of a specific single ion current versus time." [PSI:MS]
-subset: core
-synonym: "SIC chromatogram" EXACT []
-is_a: MS:1000810 ! ion current chromatogram
-
-[Term]
-id: MS:1000744
-name: selected ion m/z
-def: "Mass-to-charge ratio of an selected ion." [PSI:MS]
-subset: core
-is_a: MS:1000455 ! ion selection attribute
-relationship: has_units MS:1000040 ! m/z
-relationship: has_value_type xsd:float ! The allowed value-type for this CV term
-
-[Term]
 id: MS:1000767
 name: native spectrum identifier format
 def: "Describes how the native spectrum identifiers are formatted." [PSI:MS]
@@ -615,14 +452,6 @@ def: "Native format defined by scan=xsd:nonNegativeInteger." [PSI:MS]
 subset: core
 comment: Used for conversion from mzXML, or DTA folder where native scan numbers can be derived.
 is_a: MS:1000767 ! native spectrum identifier format
-
-[Term]
-id: MS:1000792
-name: isolation window attribute
-def: "Isolation window parameter." [PSI:MS]
-subset: core
-is_a: MS:1000547 ! object attribute
-relationship: part_of MS:1000441 ! scan
 
 [Term]
 id: MS:1000795
@@ -657,14 +486,6 @@ is_a: MS:1000547 ! object attribute
 relationship: part_of MS:1000625 ! chromatogram
 
 [Term]
-id: MS:1000810
-name: ion current chromatogram
-def: "Representation of the current of ions versus time." [PSI:MS]
-subset: core
-is_a: MS:1000524 ! data file content
-is_a: MS:1000626 ! chromatogram type
-
-[Term]
 id: MS:1000811
 name: electromagnetic radiation chromatogram
 def: "Representation of electromagnetic properties versus time." [PSI:MS]
@@ -686,33 +507,6 @@ name: counts per second
 def: "The number of counted events observed per second in one or a group of elements of a detector." [PSI:MS]
 subset: core
 is_a: MS:1000043 ! intensity unit
-
-[Term]
-id: MS:1000827
-name: isolation window target m/z
-def: "The primary or reference m/z about which the isolation window is defined." [PSI:MS]
-subset: core
-is_a: MS:1000792 ! isolation window attribute
-relationship: has_units MS:1000040 ! m/z
-relationship: has_value_type xsd:float ! The allowed value-type for this CV term
-
-[Term]
-id: MS:1000828
-name: isolation window lower offset
-def: "The extent of the isolation window in m/z below the isolation window target m/z. The lower and upper offsets may be asymmetric about the target m/z." [PSI:MS]
-subset: core
-is_a: MS:1000792 ! isolation window attribute
-relationship: has_units MS:1000040 ! m/z
-relationship: has_value_type xsd:float ! The allowed value-type for this CV term
-
-[Term]
-id: MS:1000829
-name: isolation window upper offset
-def: "The extent of the isolation window in m/z above the isolation window target m/z. The lower and upper offsets may be asymmetric about the target m/z." [PSI:MS]
-subset: core
-is_a: MS:1000792 ! isolation window attribute
-relationship: has_units MS:1000040 ! m/z
-relationship: has_value_type xsd:float ! The allowed value-type for this CV term
 
 [Term]
 id: MS:1000905
@@ -758,14 +552,6 @@ subset: core
 is_a: MS:1000560 ! mass spectrometer file format
 
 [Term]
-id: MS:1002274
-name: SQ Detector 2
-def: "Waters quadrupole based SQ Detector 2." [PSI:MS]
-subset: core
-is_a: MS:1003950 ! quadrupole instrument
-is_a: MS:1000126 ! Waters instrument model
-
-[Term]
 id: MS:1002345
 name: PSM-level attribute
 def: "Attribute of a single peptide-spectrum match." [PSI:PI]
@@ -795,22 +581,6 @@ subset: core
 is_a: MS:1002693 ! identification attribute
 
 [Term]
-id: MS:1002786
-name: 6530A Q-TOF LC/MS
-def: "The 6530A Quadrupole Time-of-Flight LC/MS is a Agilent liquid chromatography instrument combined with a Agilent time of flight mass spectrometer." [PSI:MS]
-subset: core
-is_a: MS:1003763 ! quadrupole time-of-flight instrument
-is_a: MS:1000490 ! Agilent instrument model
-
-[Term]
-id: MS:1002787
-name: 6530B Q-TOF LC/MS
-def: "The 6530B Quadrupole Time-of-Flight LC/MS is a Agilent liquid chromatography instrument combined with a Agilent time of flight mass spectrometer." [PSI:MS]
-subset: core
-is_a: MS:1003763 ! quadrupole time-of-flight instrument
-is_a: MS:1000490 ! Agilent instrument model
-
-[Term]
 id: MS:1003058
 name: spectrum property
 def: "Inherent or measurable characteristic of a spectrum." [PSI:PI]
@@ -831,44 +601,6 @@ def: "Result of a comparison of an observed fragment ion spectrum to the theoret
 subset: core
 is_a: MS:1003300 ! spectrum match
 synonym: "PSM" EXACT []
-
-[Term]
-id: MS:1003505
-name: ACQUITY QDa
-def: "Waters ACQUITY QDa quadrupole mass spectrometer." [PSI:MS]
-subset: core
-is_a: MS:1003950 ! quadrupole instrument
-is_a: MS:1000126 ! Waters instrument model
-
-[Term]
-id: MS:1003533
-name: 6530 Q-TOF LC/MS
-def: "Agilent 6530 Q-TOF LC/MS quadrupole time-of-flight mass spectrometer." [PSI:MS]
-subset: core
-is_a: MS:1003763 ! quadrupole time-of-flight instrument
-is_a: MS:1000490 ! Agilent instrument model
-
-[Term]
-id: MS:1003761
-name: instrument class
-def: "Instruments classified based on their architecture with respect to mass analyzers." [PSI:MS]
-subset: core
-relationship: part_of MS:1000463 ! instrument
-
-[Term]
-id: MS:1003763
-name: quadrupole time-of-flight instrument
-def: "A hybrid instrument that combines a quadrupole mass filter for precursor ion selection with a time-of-flight mass analyzer for high-resolution, accurate-mass detection of product ions." [PSI:MS]
-subset: core
-synonym: "Q-TOF" EXACT []
-is_a: MS:1003761 ! instrument class
-
-[Term]
-id: MS:1003950
-name: quadrupole instrument
-def: "An instrument that uses a single quadrupole mass analyzer as its primary means of mass analysis." [PSI:MS]
-subset: core
-is_a: MS:1003761 ! instrument class
 
 [Term]
 id: MS:1004058
@@ -948,16 +680,6 @@ is_a: UO:0000000
 created_by: george gkoutos
 
 [Term]
-id: UO:0000111
-name: energy unit
-namespace: unit.ontology
-def: "A unit which is a standard measure of the work done by a certain force (gravitational, electric, magnetic, force of inertia, etc)." [NIST:NIST]
-subset: UO
-subset: unit_group_slim
-is_a: UO:0000000
-created_by: george gkoutos
-
-[Term]
 id: UO:0000186
 name: dimensionless unit
 namespace: unit.ontology
@@ -965,18 +687,6 @@ def: "A unit which is a standard measure of physical quantity consisting of only
 subset: UO
 subset: unit_group_slim
 is_a: UO:0000000
-created_by: george gkoutos
-
-[Term]
-id: UO:0000266
-name: electronvolt
-namespace: unit.ontology
-def: "A non-SI unit of energy (eV) defined as the energy acquired by a single unbound electron when it passes through an electrostatic potential difference of one volt. An electronvolt is equal to 1.602 176 53(14) x 10^-19 J." [Wikipedia:Wikipedia]
-subset: UO
-subset: unit_slim
-synonym: "electron volt" EXACT []
-synonym: "eV" EXACT []
-is_a: UO:0000111
 created_by: george gkoutos
 
 [Term]
