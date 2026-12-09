@@ -2,7 +2,7 @@
 //! the `sequency-instruments` crate's manifest and sources, its readers among them, and every file
 //! of this bridge's `src`. So the version of what the cleaner makes changes with its code
 //! (`sequency_engine.masking.VERSION`). And it names the commit the API processor's deploy built it for, from
-//! `SEQUENCY_DEPLOYED` (infra/runner/api-processor/deploy.sh), in `SEQUENCY_DEPLOYED`, empty for any other build, so a
+//! `SEQUENCY_DEPLOYED` (infra/runner/deploy.sh), in `SEQUENCY_DEPLOYED`, empty for any other build, so a
 //! cleaner built from a branch is never taken for the deployed one (`sequency_engine.clean.built_for_deploy`).
 
 use std::fs;
