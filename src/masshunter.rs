@@ -244,13 +244,22 @@ pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
         })
         .collect();
 
+    let meta = run::read_run(
+        find("sample_info.xml"),
+        find("Contents.xml"),
+        find("Devices.xml"),
+        find("MSTS.xml"),
+        find("AcqMethod.xml"),
+    )
+    .unwrap_or_default();
+
     Ok(InstrumentReading {
         technique: Technique::LcMs,
         vendor_format: VendorFormat::AgilentMassHunter,
-        sample_name: None,
-        instrument: None,
+        sample_name: meta.sample_name,
+        instrument: meta.instrument,
         method: InstrumentMethod::default(),
-        acquired_at: None,
+        acquired_at: meta.acquired,
         traces,
         peaks: Vec::new(),
     })

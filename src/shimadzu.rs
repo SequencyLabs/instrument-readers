@@ -249,12 +249,16 @@ fn decode_property_value(raw: &[u8]) -> String {
 /// Converts a Windows `FILETIME` split across two signed 32-bit decimal strings into ISO-8601 UTC.
 #[must_use]
 pub fn parse_filetime(low: Option<&str>, high: Option<&str>) -> Option<String> {
-    let lo_i32: i32 = low?.trim().parse().ok()?;
+    let lo_str = low?.trim();
+    let lo_u32 = lo_str
+        .parse::<u32>()
+        .or_else(|_| lo_str.parse::<i32>().map(|v| v as u32))
+        .ok()?;
     let hi_i32: i32 = high?.trim().parse().ok()?;
     if hi_i32 <= 0 {
         return None;
     }
-    let ticks = ((hi_i32 as u64) << 32) | (lo_i32 as u32 as u64);
+    let ticks = ((hi_i32 as u64) << 32) | u64::from(lo_u32);
     let micros = ticks / 10;
     let total_secs = i64::try_from(micros / 1_000_000).ok()?;
     let subsec_us = micros % 1_000_000;

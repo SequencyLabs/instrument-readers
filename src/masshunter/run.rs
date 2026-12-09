@@ -124,7 +124,7 @@ pub fn read_run(
     Ok(MassHunterRun {
         sample_name: nonempty(field("Sample Name")),
         sample_type: nonempty(field("Sample Type")),
-        acquired: acquired.or_else(|| field("AcqTime").map(str::to_owned)),
+        acquired: acquired.or_else(|| nonempty(field("AcqTime"))),
         operator: field("OperatorName").unwrap_or_default().to_owned(),
         instrument,
         polarity: method_polarity(acq_method_xml),
