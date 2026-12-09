@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use sequency_instruments::{andi, chromeleon, omnic, thermo, uvspe, uvtext, waters};
+use sequency_instruments::{andi, bruker, chromeleon, omnic, thermo, uvspe, uvtext, waters};
 
 use crate::{Peak, Trace, f64_bytes, packed, py_result};
 
@@ -41,6 +41,32 @@ pub fn andi_parse_cdf(py: Python<'_>, data: &[u8]) -> PyResult<AndiDataset> {
         peaks: ds.peaks.into_iter().map(|p| p.into_peak()).collect(),
         traces: ds.traces.into_iter().map(Into::into).collect(),
     })
+}
+
+/// Parses compact numeric 1D NMR peaks from Bruker `pdata/1/peaklist.xml`, stripping all text attributes.
+#[pyfunction]
+#[pyo3(signature = (data, max_peaks=50))]
+pub fn bruker_parse_peaklist_xml(
+    py: Python<'_>,
+    data: &[u8],
+    max_peaks: usize,
+) -> PyResult<Vec<bruker::BrukerPeak>> {
+    py_result(py.detach(|| bruker::parse_peaklist_xml(data, max_peaks)))
+}
+
+/// Extracts compact numeric 1D NMR peaks from a Bruker dataset, preferring `peaklist.xml` and falling back
+/// to prominent peaks over `procs` + `1r`.
+#[pyfunction]
+#[pyo3(signature = (peaklist_xml=None, procs=None, data_1r=None, acqus=None, max_peaks=50))]
+pub fn bruker_extract_peaks(
+    py: Python<'_>,
+    peaklist_xml: Option<&[u8]>,
+    procs: Option<&[u8]>,
+    data_1r: Option<&[u8]>,
+    acqus: Option<&[u8]>,
+    max_peaks: usize,
+) -> PyResult<Vec<bruker::BrukerPeak>> {
+    py_result(py.detach(|| bruker::extract_peaks(peaklist_xml, procs, data_1r, acqus, max_peaks)))
 }
 
 /// Extracts the channel name from a Thermo Chromeleon `SignHdr` buffer.
@@ -338,6 +364,7 @@ pub fn waters_read_polarities(
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<AndiDataset>()?;
+    m.add_class::<bruker::BrukerPeak>()?;
     m.add_class::<chromeleon::ChromeleonInjection>()?;
     m.add_class::<chromeleon::ChromeleonSequence>()?;
     m.add_class::<chromeleon::ChromeleonHeader>()?;
@@ -357,6 +384,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<WatersUvChannel>()?;
     m.add_class::<WatersPolarityRun>()?;
     m.add_function(wrap_pyfunction!(andi_parse_cdf, m)?)?;
+    m.add_function(wrap_pyfunction!(bruker_parse_peaklist_xml, m)?)?;
+    m.add_function(wrap_pyfunction!(bruker_extract_peaks, m)?)?;
     m.add_function(wrap_pyfunction!(chromeleon_signal_name, m)?)?;
     m.add_function(wrap_pyfunction!(chromeleon_decode_signal, m)?)?;
     m.add_function(wrap_pyfunction!(chromeleon_read_header, m)?)?;

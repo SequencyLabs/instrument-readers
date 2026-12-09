@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::binary::{decode_text_auto, format_unix_plus_0800};
 use crate::error::{InstrumentError, Result};
-use crate::types::{InstrumentMethod, InstrumentReading, Technique, Trace, VendorFormat};
+use crate::types::{
+    InstrumentMethod, InstrumentReading, Technique, Trace, VendorFormat, prominent_peaks,
+};
 
 mod audit;
 mod binary;
@@ -594,6 +596,125 @@ fn read_optional_file(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// One NMR peak chemical shift in ppm and normalized relative intensity (strictly numeric, no text attributes).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
+pub struct BrukerPeak {
+    pub ppm: f64,
+    pub intensity: f64,
+}
+
+fn normalize_and_cap_peaks(mut peaks: Vec<BrukerPeak>, max_peaks: usize) -> Vec<BrukerPeak> {
+    if max_peaks == 0 || peaks.is_empty() {
+        return Vec::new();
+    }
+    if peaks.len() > max_peaks {
+        peaks.sort_by(|a, b| {
+            b.intensity
+                .abs()
+                .total_cmp(&a.intensity.abs())
+                .then_with(|| b.ppm.total_cmp(&a.ppm))
+        });
+        peaks.truncate(max_peaks);
+    }
+    let max_abs = peaks
+        .iter()
+        .map(|p| p.intensity.abs())
+        .fold(0.0_f64, f64::max);
+    if max_abs > 0.0 {
+        for p in &mut peaks {
+            p.intensity /= max_abs;
+        }
+    }
+    peaks.sort_by(|a, b| b.ppm.total_cmp(&a.ppm));
+    peaks
+}
+
+/// Parses numeric 1D peak positions (`F1` ppm) and normalized intensities from Bruker `pdata/1/peaklist.xml`,
+/// stripping all text, `creator`, `owner`, `source`, `annotation`, `comment`, and `label` attributes.
+pub fn parse_peaklist_xml(data: &[u8], max_peaks: usize) -> Result<Vec<BrukerPeak>> {
+    if max_peaks == 0 {
+        return Ok(Vec::new());
+    }
+    let text = decode_text_auto(data);
+    let doc = roxmltree::Document::parse(&text)
+        .map_err(|e| InstrumentError::InvalidBruker(format!("invalid peaklist.xml: {e}")))?;
+
+    let mut peaks = Vec::new();
+    for node in doc.descendants() {
+        if !node.is_element() || node.tag_name().name() != "Peak1D" {
+            continue;
+        }
+        let Some(ppm) = node
+            .attribute("F1")
+            .or_else(|| node.attribute("F1_ppm"))
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+        else {
+            continue;
+        };
+        let Some(intensity) = node
+            .attribute("intensity")
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+        else {
+            continue;
+        };
+        peaks.push(BrukerPeak { ppm, intensity });
+    }
+    Ok(normalize_and_cap_peaks(peaks, max_peaks))
+}
+
+/// Extracts compact numeric 1D NMR peaks from a Bruker dataset, preferring `pdata/1/peaklist.xml` when present
+/// and falling back to prominent peaks over `read_pdata(acqus, procs, data_1r)` when `peaklist.xml` is absent
+/// or empty.
+pub fn extract_peaks(
+    peaklist_xml: Option<&[u8]>,
+    procs: Option<&[u8]>,
+    data_1r: Option<&[u8]>,
+    acqus: Option<&[u8]>,
+    max_peaks: usize,
+) -> Result<Vec<BrukerPeak>> {
+    if max_peaks == 0 {
+        return Ok(Vec::new());
+    }
+    let mut xml_err = None;
+    if let Some(xml) = peaklist_xml {
+        match parse_peaklist_xml(xml, max_peaks) {
+            Ok(peaks) if !peaks.is_empty() => return Ok(peaks),
+            Ok(_) => {}
+            Err(err) => xml_err = Some(err),
+        }
+    }
+    if let (Some(procs_bytes), Some(raw_1r)) = (procs, data_1r) {
+        let reading = read_pdata(acqus, procs_bytes, raw_1r)?;
+        let Some(trace) = reading.traces.first() else {
+            return Ok(Vec::new());
+        };
+        if trace.points.len() < 3 {
+            return Ok(Vec::new());
+        }
+        let x: Vec<f64> = trace.points.iter().map(|&(ppm, _)| ppm).collect();
+        let signal: Vec<f64> = trace.points.iter().map(|&(_, y)| y).collect();
+        let span_ppm = (x[0] - x[x.len() - 1]).abs();
+        let min_spacing = (span_ppm * 0.0005).max(0.005);
+        let indices = prominent_peaks(&x, &signal, max_peaks, min_spacing, 0.01);
+        let peaks: Vec<BrukerPeak> = indices
+            .into_iter()
+            .filter_map(|i| {
+                let (ppm, intensity) = (x[i], signal[i]);
+                (ppm.is_finite() && intensity.is_finite() && intensity > 0.0)
+                    .then_some(BrukerPeak { ppm, intensity })
+            })
+            .collect();
+        return Ok(normalize_and_cap_peaks(peaks, max_peaks));
+    }
+    if let Some(err) = xml_err {
+        return Err(err);
+    }
+    Ok(Vec::new())
+}
+
 /// Integrates signal intensity between `lo` and `hi` ppm after subtracting median flank baseline.
 ///
 /// Mirrors `sequency_lab_data.instruments.bruker.integral`.
@@ -858,5 +979,63 @@ mod tests {
             err.contains("a size other than the SI points its proc files declare in 1r"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn parse_peaklist_xml_strips_text_normalizes_and_caps() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<PeakList modified="2026-01-02T03:04:05">
+  <PeakList1D>
+    <PeakList1DHeader creator="alice" owner="lab_user" source="D:/data/alice/1"/>
+    <Peak1D F1="1.2500" intensity="25.0" type="0" annotation="methyl" comment="secret"/>
+    <Peak1D F1="7.2600" intensity="100.0" type="0" label="CDCl3"/>
+    <Peak1D F1="3.8000" intensity="50.0" type="0"/>
+    <Peak1D F1="0.9000" intensity="10.0" type="0"/>
+  </PeakList1D>
+</PeakList>"#;
+        let peaks = parse_peaklist_xml(xml, 3).unwrap();
+        assert_eq!(peaks.len(), 3);
+        assert!((peaks[0].ppm - 7.26).abs() < 1e-9);
+        assert!((peaks[0].intensity - 1.0).abs() < 1e-9);
+        assert!((peaks[1].ppm - 3.80).abs() < 1e-9);
+        assert!((peaks[1].intensity - 0.5).abs() < 1e-9);
+        assert!((peaks[2].ppm - 1.25).abs() < 1e-9);
+        assert!((peaks[2].intensity - 0.25).abs() < 1e-9);
+        assert!(parse_peaklist_xml(xml, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn extract_peaks_falls_back_to_pdata_when_peaklist_absent_or_empty() {
+        let procs = b"##TITLE= Parameter file\n\
+##$BYTORDP= 0\n\
+##$DTYPP= 0\n\
+##$NC_proc= 0\n\
+##$OFFSET= 10\n\
+##$SF= 500\n\
+##$SW_p= 5000\n\
+##$SI= 64\n\
+##$AXNUC= <1H>\n\
+##END=\n";
+        let mut values = vec![10_i32; 64];
+        values[12] = 1000;
+        values[40] = 500;
+        let data_1r = i32_le(&values);
+
+        let from_pdata = extract_peaks(None, Some(procs), Some(&data_1r), None, 10).unwrap();
+        assert_eq!(from_pdata.len(), 2);
+        assert!(from_pdata[0].ppm > from_pdata[1].ppm);
+        assert!((from_pdata[0].intensity - 1.0).abs() < 1e-9);
+        assert!((from_pdata[1].intensity - 0.5).abs() < 1e-9);
+
+        let empty_xml = b"<PeakList><PeakList1D/></PeakList>";
+        let fallback =
+            extract_peaks(Some(empty_xml), Some(procs), Some(&data_1r), None, 10).unwrap();
+        assert_eq!(fallback, from_pdata);
+
+        let bad_xml = b"<not valid xml";
+        assert!(extract_peaks(Some(bad_xml), None, None, None, 10).is_err());
+        let fallback_on_bad =
+            extract_peaks(Some(bad_xml), Some(procs), Some(&data_1r), None, 10).unwrap();
+        assert_eq!(fallback_on_bad, from_pdata);
     }
 }
