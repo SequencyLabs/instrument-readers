@@ -762,25 +762,28 @@ fn scan_record_layout(
     }
     let body = msscan_bin.len() - rec_start;
 
-    let candidates: Vec<usize> = (1..=MAX_SPECTRUM_BLOCKS)
+    if layout.full_rec == 0 || layout.block_size == 0 {
+        return Err(invalid("zero MSScan.bin record stride"));
+    }
+
+    let candidates: Vec<(usize, usize)> = (1..=MAX_SPECTRUM_BLOCKS)
         .filter_map(|n| {
-            layout
+            let stride = layout
                 .scalar_size
-                .checked_add(n.checked_mul(layout.block_size)?)
+                .checked_add(n.checked_mul(layout.block_size)?)?;
+            (stride > 0).then_some((stride, n))
         })
         .collect();
 
-    let mut stride: Option<usize> = None;
+    let mut resolved: Option<(usize, usize)> = None;
     if let Some(n) = num_hint
         && n > 0
         && body.is_multiple_of(n)
     {
         let hinted = body / n;
-        if candidates.contains(&hinted) {
-            stride = Some(hinted);
-        }
+        resolved = candidates.iter().copied().find(|&(s, _)| s == hinted);
     }
-    if stride.is_none()
+    if resolved.is_none()
         && let Some(declared_blocks) = read_u32_le(msscan_bin, 0x4C)
             .map(|n| n as usize)
             .filter(|&n| (1..=MAX_SPECTRUM_BLOCKS).contains(&n))
@@ -790,30 +793,24 @@ fn scan_record_layout(
         && declared_stride > 0
         && body.is_multiple_of(declared_stride)
     {
-        stride = Some(declared_stride);
+        resolved = Some((declared_stride, declared_blocks));
     }
-    if stride.is_none() {
-        let divisors: Vec<usize> = candidates
+    if resolved.is_none() {
+        resolved = candidates
             .iter()
             .copied()
-            .filter(|&s| s > 0 && body.is_multiple_of(s))
-            .collect();
-        if !divisors.is_empty() {
-            stride = divisors.into_iter().min_by_key(|&s| match num_hint {
+            .filter(|&(s, _)| body.is_multiple_of(s))
+            .min_by_key(|&(s, _)| match num_hint {
                 Some(n) => (body / s).abs_diff(n),
                 None => s,
             });
-        }
     }
 
-    let step = stride.unwrap_or(layout.full_rec);
-    if step == 0 || layout.full_rec == 0 || layout.block_size == 0 {
-        return Err(invalid("zero MSScan.bin record stride"));
-    }
-    let n_blocks = step
-        .checked_sub(layout.scalar_size)
-        .filter(|rem| rem.is_multiple_of(layout.block_size))
-        .map_or(1, |rem| (rem / layout.block_size).max(1));
+    let (step, n_blocks) = resolved.ok_or_else(|| {
+        invalid(format!(
+            "MSScan.bin body ({body} bytes) does not match any record stride for 1..={MAX_SPECTRUM_BLOCKS} spectrum blocks"
+        ))
+    })?;
 
     let mut offsets = Vec::with_capacity(body / step);
     let mut pos = rec_start;
@@ -927,4 +924,40 @@ fn parse_default_masscal(xml: &[u8]) -> DefaultMassCal {
 
 fn invalid(msg: impl Into<String>) -> InstrumentError {
     InstrumentError::InvalidMassHunter(msg.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_record_layout_refuses_unmatched_record_stride() {
+        let slot = FieldSlot {
+            offset: 0,
+            ty: XsdType::Int,
+        };
+        let layout = ScanLayout {
+            full_rec: 16,
+            block_size: 4,
+            scalar_size: 8,
+            scan_time: slot,
+            ion_polarity: slot,
+            ms_level: slot,
+            tic: slot,
+            calibration_id: None,
+            spectrum_format_id: slot,
+            spectrum_offset: slot,
+            byte_count: slot,
+            point_count: slot,
+        };
+        let rec_start = 0x60usize;
+        let mut bin = vec![0u8; rec_start + 13];
+        bin[0x58..0x5C].copy_from_slice(&(rec_start as u32).to_le_bytes());
+
+        let err = scan_record_layout(&bin, &layout, None).unwrap_err();
+        assert!(
+            matches!(err, InstrumentError::InvalidMassHunter(ref msg) if msg.contains("record stride")),
+            "unexpected error: {err:?}"
+        );
+    }
 }
