@@ -1,18 +1,3 @@
-//! Pure-Rust binary instrument file readers for analytical chemistry formats.
-//!
-//! Provides unified metadata, method/gradient, peak-table, and trace extraction for:
-//! - Shimadzu LabSolutions `.lcd` run files and `.lcm` method files (OLE2 Compound File Binary Format)
-//! - Bruker TopSpin NMR (`acqus`, `procs`, and `1r` binary real spectra, and the full `fid`, `ser` and processed
-//!   spectra of an experiment as one typed document)
-//! - Agilent OpenLab CDS (`.acaml` XML metadata and zipped `.dx`/`.rx` containers)
-//! - Agilent ChemStation `.D` folders, standalone `.ch` chromatograms, and `.ms` mass spectra
-//! - ANDI Chromatography netCDF-3 (`.cdf` CDF-1 and CDF-2 chromatograms and peak tables)
-//! - Thermo Chromeleon 7 `SignHdr` `.raw` detector signal streams
-//! - Waters MassLynx `.raw` LC-MS directories (`_HEADER.TXT`, `_extern.inf`, `_FUNC*.IDX`/`.DAT`)
-//! - Newstyle (Qingbohua) NU3000 prep-HPLC XML datasets (`.Data`, `.FilterData`, `.icm`, `.sys`)
-//! - JCAMP-DX 6.0 NMR export of a neutral FID and processed spectrum (`export::jcamp_nmr`)
-//! - Automatic format detection by filename and magic bytes, plus min-max bin downsampling.
-
 #![cfg_attr(not(test), deny(clippy::panic))]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 

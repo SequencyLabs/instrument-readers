@@ -1,6 +1,3 @@
-//! The rest of the known private `##$` parameter names that start with `SHAPE_` or `SHL_`.
-
-/// Names not found in the manuals that start with `SHAPE_` or `SHL_`, sorted for binary search.
 pub const SHAPE_PREFIXED_KEYS: &[&str] = &[
     "SHAPE_ADDPHASE",
     "SHAPE_AMP",

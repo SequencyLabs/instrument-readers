@@ -1,13 +1,3 @@
-//! Byte-complete, fail-closed schema reader and masker for Agilent MassHunter XML files.
-//!
-//! Parses every MassHunter XML document (all 23 outer schemas and 9 embedded escaped-XML schemas)
-//! strictly against the closed element/attribute tables in `xml_tables.rs` and closed vendor
-//! vocabularies in `xml_vocab.rs`. Every byte in `[0..data.len())` is assigned to a typed
-//! [`ByteSpan`], and any unknown root element, element path, attribute, namespace declaration,
-//! prefix, comment, processing instruction, `SampleInfo` field name, `Method` parameter ID,
-//! `DSRdlReport` parameter ID, `NewDataSet` section ID, `DeviceConfigInformation` resource ID,
-//! non-numeric value in a numeric field, or out-of-vocabulary ASCII text fails closed.
-
 use roxmltree::{Document, Node, ParsingOptions};
 
 use super::types::{ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole};
@@ -34,10 +24,6 @@ fn invalid(msg: impl Into<String>) -> InstrumentError {
     InstrumentError::InvalidMassHunter(msg.into())
 }
 
-/// Parses a MassHunter XML file byte-for-byte against the closed MassHunter schemas.
-///
-/// Every byte of `data` is assigned to a typed [`ByteSpan`]. [`ParsedFile::mask_spans`] lists
-/// every byte range whose semantic role requires in-place masking.
 pub fn parse_xml_file(data: &[u8]) -> Result<ParsedFile> {
     let (bom_len, body) = match data.strip_prefix(UTF8_BOM) {
         Some(rest) => (UTF8_BOM.len(), rest),
@@ -156,8 +142,6 @@ fn is_xmlspy_developer_comment(body: &str) -> bool {
         || (body.len() == XMLSPY_DEVELOPER_COMMENT.len() && body.bytes().all(|b| b == b'X'))
 }
 
-/// Validates that bytes outside the root element consist strictly of XML whitespace, an optional
-/// leading UTF-8 XML declaration, and already-validated XML comments.
 fn verify_prolog_and_epilog(text: &str, root_range: std::ops::Range<usize>) -> Result<()> {
     let mut prolog = text[..root_range.start].trim_start_matches(is_xml_ws);
     if prolog.starts_with("<?xml") {
@@ -174,8 +158,6 @@ fn verify_prolog_and_epilog(text: &str, root_range: std::ops::Range<usize>) -> R
     verify_only_ws_and_comments(&text[root_range.end..])
 }
 
-/// Whether `decl` is one of the XML declarations Agilent software writes, byte for byte: version 1.0, with or
-/// without a UTF-8 or UTF-16 encoding and a standalone flag. Any other declaration holds text no field accounts for.
 fn is_vendor_xml_declaration(decl: &str) -> bool {
     let Some(rest) = decl.strip_prefix("<?xml version=\"1.0\"") else {
         return false;
@@ -208,7 +190,6 @@ fn verify_only_ws_and_comments(mut slice: &str) -> Result<()> {
     }
 }
 
-/// Validates element namespace declarations and confirms the opening tag uses no namespace prefix.
 fn verify_element_namespaces_and_prefix(
     doc_text: &str,
     node: Node<'_, '_>,
@@ -783,8 +764,6 @@ fn apply_value_rule(
     Ok(())
 }
 
-/// Validates that a `ValueRule::Number` field holds an ASCII number, boolean, timestamp, or
-/// one of the two observed Agilent sentinel tokens.
 fn is_valid_number_value(s: &str, where_at: &str, context_key: Option<&str>) -> bool {
     if where_at == "ParameterSet/Parameters/Parameter/Value/IntegrationEventValue/Parameter/Value"
         && s == "OFF"
@@ -803,8 +782,6 @@ fn is_valid_number_value(s: &str, where_at: &str, context_key: Option<&str>) -> 
     is_ascii_number(s) || is_iso_timestamp(s) || is_us_timestamp(s)
 }
 
-/// Whether `s` is a GUID, an identifier a numeric field may hold, which is masked rather than kept, or one already
-/// masked (all `X`).
 fn is_uuid(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 36
@@ -944,8 +921,6 @@ fn is_stream_name(s: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Validates every `ValueRule::Vendor` value against its exact closed vocabulary or strict syntax.
-/// Unknown fields or out-of-vocabulary values fail closed.
 fn is_valid_vendor_value(
     s: &str,
     root_tag: &str,
@@ -1025,7 +1000,6 @@ fn is_valid_vendor_value(
     }
 }
 
-/// Validates ASCII text inside `ValueRule::Localized` fields against closed vendor defaults.
 fn is_valid_localized_ascii(
     s: &str,
     root_tag: &str,
@@ -1053,8 +1027,6 @@ fn is_valid_localized_ascii(
         .is_some_and(|i| LOCALIZED_ASCII_VALUES[i].2.binary_search(&s).is_ok())
 }
 
-/// Validates Chinese text inside Agilent-localized `ValueRule::Localized` fields against the
-/// closed per-field zh-CN vendor vocabularies in `xml_vocab.rs`. Anything outside fails closed.
 fn is_valid_localized_zh(
     s: &str,
     root_tag: &str,
@@ -1079,8 +1051,6 @@ fn is_valid_localized_zh(
         .is_some_and(|i| LOCALIZED_ZH_VALUES[i].2.binary_search(&s).is_ok())
 }
 
-/// Unescapes an XML text slice while recording the exact raw `[start, end)` byte range of the
-/// source token that produced every byte of the unescaped UTF-8 string.
 struct UnescapedXml {
     text: String,
     raw_starts: Vec<usize>,
@@ -1215,8 +1185,6 @@ fn parse_embedded_xml(
     Ok(())
 }
 
-/// Builds the full partition of `data` from disjoint typed value spans, verifying that every
-/// intervening markup gap holds only validated ASCII XML syntax (no Chinese or raw drive paths).
 fn build_verified_spans(data: &[u8], mut value_spans: Vec<ByteSpan>) -> Result<Vec<ByteSpan>> {
     value_spans.sort_unstable_by_key(|s| (s.start, s.end));
     let mut out = Vec::with_capacity(value_spans.len() * 2 + 1);

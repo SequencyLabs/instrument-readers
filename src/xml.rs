@@ -1,5 +1,3 @@
-//! Shared `roxmltree` parsing and query helpers.
-
 use std::borrow::Cow;
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
@@ -50,9 +48,6 @@ pub(crate) fn elements<'a, 'input, 't>(
         .filter(move |n| n.is_element() && n.tag_name().name() == tag)
 }
 
-/// An XML file's text as Python's expat reads it: by its byte order mark, else the encoding its declaration names,
-/// else UTF-8. `None` when its bytes are not text in that encoding, or the encoding takes more than a byte a
-/// character and is not Unicode, which expat cannot read.
 pub(crate) fn decode_xml(data: &[u8]) -> Option<Cow<'_, str>> {
     let (encoding, body) = if let Some(rest) = data.strip_prefix(b"\xEF\xBB\xBF") {
         (UTF_8, rest)
@@ -100,7 +95,6 @@ fn declared_encoding(data: &[u8]) -> Option<&[u8]> {
     Some(&value[..value.iter().position(|&b| b == quote)?])
 }
 
-/// Parses an XML file's text ([`decode_xml`]) strictly, as `xml.etree.ElementTree.fromstring` does.
 pub(crate) fn parse_strict(text: &str) -> Result<Document<'_>, roxmltree::Error> {
     Document::parse_with_options(
         text,
@@ -111,7 +105,6 @@ pub(crate) fn parse_strict(text: &str) -> Result<Document<'_>, roxmltree::Error>
     )
 }
 
-/// The element children of `node` named `tag` in no namespace, as ElementTree's `iter` and `find` match a tag.
 pub(crate) fn named_children<'a, 'input, 't>(
     node: Node<'a, 'input>,
     tag: &'t str,
@@ -119,7 +112,6 @@ pub(crate) fn named_children<'a, 'input, 't>(
     node.children().filter(move |n| is_named(*n, tag))
 }
 
-/// `node` and its descendants named `tag` in no namespace, in document order, as ElementTree's `iter`.
 pub(crate) fn named_descendants<'a, 'input, 't>(
     node: Node<'a, 'input>,
     tag: &'t str,
@@ -131,7 +123,6 @@ fn is_named(node: Node<'_, '_>, tag: &str) -> bool {
     node.is_element() && node.tag_name().namespace().is_none() && node.tag_name().name() == tag
 }
 
-/// The first element down `path` from `node`, a child at each step, as ElementTree's `find("a/b/c")`.
 pub(crate) fn find_path<'a, 'input>(
     node: Node<'a, 'input>,
     path: &[&str],
@@ -142,8 +133,6 @@ pub(crate) fn find_path<'a, 'input>(
     named_children(node, first).find_map(|child| find_path(child, rest))
 }
 
-/// The text before an element's first child element, as ElementTree's `text` holds it: comments and processing
-/// instructions drop out.
 pub(crate) fn leading_text(node: Node<'_, '_>) -> String {
     node.children()
         .take_while(|c| !c.is_element())
@@ -151,7 +140,6 @@ pub(crate) fn leading_text(node: Node<'_, '_>) -> String {
         .collect()
 }
 
-/// ElementTree's `findtext(path)`: the leading text of the first element down `path`, `None` when there is none.
 pub(crate) fn find_text(node: Node<'_, '_>, path: &[&str]) -> Option<String> {
     find_path(node, path).map(leading_text)
 }

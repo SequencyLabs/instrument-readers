@@ -1,25 +1,14 @@
-//! A numeric variable's values: the checks that refuse a variable whose attributes `Variable::values` could not apply
-//! as written, and `Variable::values` itself. The attributes it applies are the entries of `VARIABLE_ATTRIBUTES`
-//! marked `applies`, each with its type and count of values.
-
 use super::document::{CharValue, Chars, Values, Variable};
 use super::vocabulary::{Term, UNAPPLIED_ATTRIBUTES, VARIABLE_ATTRIBUTES, entry};
 use crate::error::Result;
 use crate::netcdf::{NcType, WalkedAttr, invalid};
 
-/// The attributes `Variable::values` applies.
 fn applied() -> impl Iterator<Item = &'static Term> {
     VARIABLE_ATTRIBUTES.iter().filter(|t| t.applies)
 }
 
-/// Prefixes of attribute names that scale or bound a variable's values in some convention: the netCDF conventions'
-/// `valid_` attributes, and the AIA draft template's `ordinate_` and `abscissa_` scaling.
 const LOOKALIKE_PREFIXES: &[&str] = &["valid_", "ordinate_", "abscissa_"];
 
-/// Whether `name`, in any case, names an attribute that changes a variable's values: one `applied` gives, or any name
-/// that starts with one of `LOOKALIKE_PREFIXES`. A netCDF library matches names exactly, so a reader that drops
-/// `Scale_Factor` as unlisted would read the values unscaled, while the software that wrote it may have meant it to
-/// apply.
 fn scaling_lookalike(name: &[u8]) -> bool {
     let name = name.to_ascii_lowercase();
     applied().any(|t| t.name.as_bytes().eq_ignore_ascii_case(&name))
@@ -28,11 +17,6 @@ fn scaling_lookalike(name: &[u8]) -> bool {
             .any(|p| name.starts_with(p.as_bytes()))
 }
 
-/// Refuses attributes on variable `name` of `nc_type` that `Variable::values` could not apply as written: an attribute outside the
-/// vocabulary that
-/// `scaling_lookalike` matches on a numeric variable, one that `UNAPPLIED_ATTRIBUTES` lists, `_Unsigned` on a type
-/// with no unsigned reading, or a `valid_range` beside `valid_min` or `valid_max`, which the conventions forbid. Each
-/// attribute's type and count of values are checked where it is read, against its entry.
 pub(super) fn check_value_attributes(
     name: &str,
     nc_type: NcType,
@@ -66,8 +50,6 @@ pub(super) fn check_value_attributes(
     Ok(())
 }
 
-/// The netCDF default fill value of a variable of `nc_type`, which marks an element never written. An ANDI variable
-/// is a short, an int or a float, so no other type has one here.
 pub(super) fn default_fill(nc_type: NcType) -> Option<f64> {
     match nc_type {
         NcType::Short => Some(-32767.0),
@@ -77,11 +59,8 @@ pub(super) fn default_fill(nc_type: NcType) -> Option<f64> {
     }
 }
 
-/// The magnitude from which a float with no `_FillValue` holds no value: just under the netCDF default
-/// fill, 9.969 × 10^36.
 const FLOAT_FILL_MAGNITUDE: f64 = 9.9e36;
 
-/// Reads each negative stored number as unsigned, by adding `span`, the count of values its type holds.
 fn read_unsigned(numbers: &mut [f64], span: f64) {
     for v in numbers {
         if *v < 0.0 {
@@ -95,8 +74,6 @@ impl Variable {
         self.attribute(name)?.to_f64()?.first().copied()
     }
 
-    /// The numbers of attribute `name` as stored numbers: read as unsigned, as the variable's are, when the variable
-    /// is unsigned. Its entry gives it the variable's type.
     fn stored(&self, name: &str, unsigned: Option<f64>) -> Option<Vec<f64>> {
         let mut numbers = self.attribute(name)?.to_f64()?;
         if let Some(span) = unsigned {
@@ -105,18 +82,6 @@ impl Variable {
         Some(numbers)
     }
 
-    /// Each element's value, or None for an element that holds no value, read as the netCDF conventions give, in this
-    /// order:
-    ///
-    /// 1. `_Unsigned = "true"` reads a short or int as unsigned, and its fill, missing and valid values of the
-    ///    same type with it.
-    /// 2. An element that is not finite, equals `_FillValue` (or, with none, a short's or int's default fill as
-    ///    written), is a float of the default fill's magnitude or more, equals a `missing_value`, or lies outside `valid_range` or `valid_min` and `valid_max`
-    ///    holds no value. These attributes are in the stored numbers.
-    /// 3. Every other element is multiplied by `scale_factor`, then `add_offset` is added, each only when the
-    ///    variable has it, so with neither an element is its stored value, `-0.0` too.
-    ///
-    /// None for a `CHAR` variable.
     #[must_use]
     pub fn values(&self) -> Option<Vec<Option<f64>>> {
         let written = self.data.to_f64()?;

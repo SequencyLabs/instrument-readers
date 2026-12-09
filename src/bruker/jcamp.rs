@@ -1,11 +1,3 @@
-//! Byte-complete parser for Bruker TopSpin JCAMP-DX parameter files, waveform/gradient tables,
-//! relaxation `.dx` files, and `audita.txt` / `auditp.txt` audit trails.
-//!
-//! It refuses only what it cannot frame: a record with no `=`, a line that is no record, a non-number in a numeric
-//! array, content after `##END=`, and an audit line outside its forms. A value outside a closed allowlist, an unknown
-//! `##$` key's name and an unknown `$$` comment are unmasked lab text (`LabIdentifier`). In a file that is not UTF-8, each
-//! string past ASCII is a `LabIdentifier` tagged with the encoding `Encoding::detect` finds for that string alone.
-
 use crate::bruker::constants::{
     self, VENDOR_AUDIT_PROCESSES, VENDOR_AUNM, VENDOR_AUNMP, VENDOR_CPDPRG, VENDOR_LAYOUTS,
     VENDOR_NUCLEI, VENDOR_PULPROGS, VENDOR_SHAPE_PARAMETERS, VENDOR_SHAPES, VENDOR_SOLVENTS,
@@ -14,7 +6,6 @@ use crate::bruker::constants::{
 use crate::bruker::types::{BrukerFileKind, ParsedBrukerFile, SpanBuilder, StringRole};
 use crate::error::{InstrumentError, Result};
 
-/// Parses a Bruker JCAMP-DX parameter file, shape/gradient file, `.dx` file, or audit trail.
 pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
     let ascii;
     let (text, foreign) = match std::str::from_utf8(data) {
@@ -113,8 +104,6 @@ pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(kind)
 }
 
-/// Parses a standalone audit trail fragment without a `##TITLE=` header, such as an audit
-/// entry tuple or a timestamped `by user '...'` entry.
 pub fn parse_standalone_audit(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("audit file is not valid UTF-8".to_owned()))?;
@@ -2165,7 +2154,6 @@ pub(crate) fn is_jcamp_date(val: &str) -> bool {
         && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// `HH:MM:SS` with an optional `.` and fraction of digits.
 pub(crate) fn is_jcamp_time(val: &str) -> bool {
     let (base, fraction) = val.split_once('.').unwrap_or((val, "0"));
     let parts: Vec<&str> = base.split(':').collect();
@@ -2503,8 +2491,6 @@ pub(crate) fn is_md5_spaced_hex(s: &str) -> bool {
     })
 }
 
-/// Matches `YYYY-MM-DD HH:MM:SS[.fff] [+-]ZZZZ` followed by whitespace and a `login@HOST` stamp,
-/// returning `(timestamp_len, login_start_offset)`.
 pub(crate) fn parse_stamp_parts(s: &str) -> Option<(usize, usize)> {
     let ts_len = timestamp_prefix_len(s)?;
     let rest = &s[ts_len..];
@@ -2570,9 +2556,6 @@ fn array_spec_end(val: &str) -> Option<usize> {
     Some(4 + digits + 1)
 }
 
-/// `data` with each byte past ASCII replaced by `?`, so a file that is not UTF-8 parses at the same byte offsets. No
-/// syntax, number or closed-table value holds `?`, so those bytes can only fall in strings, which
-/// [`SpanBuilder::emit_string`] reads from `data` in the file's own encoding.
 fn ascii_copy(data: &[u8]) -> String {
     data.iter()
         .map(|&b| if b.is_ascii() { char::from(b) } else { '?' })

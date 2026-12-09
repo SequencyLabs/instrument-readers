@@ -5,7 +5,6 @@ fn id() -> ExportId {
     ExportId::release_name(NameKind::Product, 7, &[NamePart::Serial(2)])
 }
 
-/// Evenly spaced times in minutes, each scalar as stored.
 fn uniform(delay: f64, interval: f64, run_length: f64) -> Times {
     Times {
         unit: StoredUnit::Named(Unit::Minute),
@@ -16,7 +15,6 @@ fn uniform(delay: f64, interval: f64, run_length: f64) -> Times {
     }
 }
 
-/// Listed times in seconds, with a stored delay of the first, an interval of 0 and a run length of the last.
 fn listed(t: Vec<f64>) -> Times {
     Times {
         unit: StoredUnit::Named(Unit::Second),
@@ -27,8 +25,6 @@ fn listed(t: Vec<f64>) -> Times {
     }
 }
 
-/// A UV channel with no wavelength, its times in minutes: the first at 0.25 min, then every 0.125 min, and a stored
-/// run length of 1 min, which is not the last point's time.
 fn uv(values: Vec<f64>) -> Channel {
     Channel {
         detector: Some(Detector::Absorbance {
@@ -45,7 +41,6 @@ fn walk(bytes: &[u8]) -> Walk<'_> {
     Walk::new(bytes).unwrap()
 }
 
-/// The bytes of variable `name`.
 fn raw(bytes: &[u8], name: &str) -> Vec<u8> {
     let w = walk(bytes);
     let v = w.vars.iter().find(|v| v.name == name.as_bytes()).unwrap();
@@ -53,7 +48,6 @@ fn raw(bytes: &[u8], name: &str) -> Vec<u8> {
     bytes[begin..begin + v.vsize as usize].to_vec()
 }
 
-/// The value bytes of global attribute `name`.
 fn global<'a>(bytes: &'a [u8], name: &str) -> Option<&'a [u8]> {
     walk(bytes)
         .globals
@@ -130,7 +124,6 @@ fn writes_every_value_bit_for_bit_as_a_float() {
     assert_eq!(ordinate.attrs[0].value, b"N");
 }
 
-/// A NaN point, a missing one, is written as the fill value, which `_FillValue` declares.
 #[test]
 fn a_missing_point_is_written_as_the_fill_value() {
     assert_eq!(FILL_F32.to_bits(), netcdf3::NC_FILL_F32.to_bits());
@@ -223,8 +216,6 @@ fn refuses_what_it_cannot_write() {
     assert_eq!(write(&nan_time, &id()), Err(Withheld::NotFinite));
 }
 
-/// A point, or a time, that is not exactly a `float` withholds the channel: the writer does not round. A stored run
-/// length of 2^24 + 1 s is not a float.
 #[test]
 fn a_value_that_is_not_exactly_a_float_withholds_the_channel() {
     assert_eq!(
@@ -249,8 +240,6 @@ fn a_value_that_is_not_exactly_a_float_withholds_the_channel() {
     }
 }
 
-/// A channel holding what the template has no slot for, or a detector or unit no closed table spells, is withheld
-/// whole.
 #[test]
 fn a_value_the_template_has_no_slot_for_withholds_the_channel() {
     let mut cases = Vec::new();
@@ -292,7 +281,6 @@ fn a_value_the_template_has_no_slot_for_withholds_the_channel() {
     }
 }
 
-/// One point is a channel, its time variables written as stored.
 #[test]
 fn a_single_point_is_written() {
     let bytes = write(&uv(vec![7.0]), &id()).unwrap();
@@ -305,8 +293,6 @@ fn a_single_point_is_written() {
     assert_eq!(raw(&bytes, "actual_sampling_interval"), be(&[0.0]));
 }
 
-/// With no detector the file has no `detector_name`, which the template does not require; with no unit,
-/// `detector_unit`, which it requires, is the empty string.
 #[test]
 fn no_detector_or_unit_omits_or_empties_its_attribute() {
     let mut channel = uv(vec![1.0, 2.0]);
@@ -318,10 +304,6 @@ fn no_detector_or_unit_omits_or_empties_its_attribute() {
     self_check(&bytes, &id()).unwrap();
 }
 
-/// Times are written in the unit they are stored in, bit for bit, with `retention_unit` naming it: minutes as minutes,
-/// seconds as seconds, and a float in minutes whose seconds would not be a float, such as Shimadzu's 0.25 s interval as
-/// minutes, too. Milliseconds, which the time unit table does not spell, withhold the channel. Times in no unit the
-/// source names are written with no `retention_unit`.
 #[test]
 fn times_are_written_in_their_stored_unit() {
     let interval = f64::from(0.25_f32 / 60.0);
@@ -357,14 +339,12 @@ fn times_are_written_in_their_stored_unit() {
     assert_eq!(raw(&bytes, "actual_sampling_interval"), be(&[0.125]));
 }
 
-/// Each channel's file is named by its own ID.
 #[test]
 fn the_file_name_is_the_id() {
     let channel = id().with_part(NamePart::Channel(3));
     assert_eq!(file_name(&channel), format!("{}-C3.cdf", id().as_str()));
 }
 
-/// Replaces `from` with `to`, of the same length, once.
 fn swap(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let at = bytes.windows(from.len()).position(|w| w == from).unwrap();
@@ -373,7 +353,6 @@ fn swap(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `bytes` with four bytes of `fill` between the header and the first variable, every offset moved to match.
 fn gap(bytes: &[u8], fill: u8) -> Vec<u8> {
     let w = walk(bytes);
     let header = w.header_end;
@@ -420,8 +399,6 @@ fn the_self_check_refuses_a_foreign_name_text_or_byte() {
     }
 }
 
-/// The bytes before the first variable are exactly the header its walked values encode to, so the self-check refuses
-/// a header the walk reads past: text in the padding after a name or a value. A foreign `numrecs` the walk refuses.
 #[test]
 fn the_self_check_refuses_text_the_walk_skips() {
     let good = write(&uv(vec![1.0, 2.0, 3.0]), &id()).unwrap();
@@ -442,8 +419,6 @@ fn the_self_check_refuses_text_the_walk_skips() {
     }
 }
 
-/// The self-check accepts exactly the spellings the writer gives: the first of each table's spellings of a value, so
-/// another spelling the reader reads, such as a second detector name for UV/Vis absorbance, is refused.
 #[test]
 fn the_self_check_accepts_only_the_spellings_the_writer_gives() {
     use crate::andi::vocabulary::{writes_detector, writes_signal_unit, writes_time_unit};
@@ -460,8 +435,6 @@ fn the_self_check_accepts_only_the_spellings_the_writer_gives() {
     assert!(!writes_signal_unit(b"Minutes"));
 }
 
-/// A file with a variable entry repeated, its data after the file's so the two do not overlap, is refused for that,
-/// though the walk reads it and the header encodes back to its own bytes.
 #[test]
 fn the_self_check_refuses_a_repeated_variable() {
     let good = write(&uv(vec![1.0, 2.0, 3.0]), &id()).unwrap();
@@ -504,8 +477,6 @@ fn the_self_check_refuses_a_repeated_variable() {
     );
 }
 
-/// [`axis`] writes a channel whose stored times place every point, each stored scalar as stored and none derived, and
-/// withholds one whose times do not, as [`Withheld::TimeAbsent`].
 #[test]
 fn the_axis_holds_what_is_stored_when_it_places_every_point() {
     let full = uniform(0.25, 0.125, 1.0);
@@ -606,7 +577,6 @@ fn the_axis_holds_what_is_stored_when_it_places_every_point() {
     }
 }
 
-/// A time variable the source does not store is left out of the file, and the rest are written as stored.
 #[test]
 fn a_time_not_stored_is_left_out() {
     let mut c = uv(vec![1.0, 2.0, 3.0]);

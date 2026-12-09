@@ -1,46 +1,26 @@
-//! Typed records and byte-accounting structures for Bruker TopSpin non-signal files.
-
 use crate::document::{Encoding, contains_han};
 use crate::error::{InstrumentError, Result};
 
-/// Semantic role of a string field within a Bruker TopSpin file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StringRole {
-    /// JCAMP `##OWNER=` account name.
     Owner,
-    /// User or login name (`##$USER*`, `ICON-NMR User ID`, table `USER=`, `uxnmr.info` `User`).
     User,
-    /// Timestamp stamp attribution (`login@HOST`).
     LoginStamp,
-    /// Audit trail actor (`<who>` tuple field or `by user '...'`).
     AuditWho,
-    /// XML `creator` or `owner` attribute.
     XmlPerson,
-    /// Filesystem, dataset, or preprocessor path.
     Path,
-    /// Computer or host name (`<where>` tuple field, `(<host>)`, `uxnmr.info` `Host`).
     AuditHost,
-    /// Dataset, sample, or custom shape name (`##$NAME*`, table `NAME=`, XML `name`, `.stc`).
     DatasetName,
-    /// Free-text sample title or user comment (`title`, `##$TI=`, `auditc.txt`, `##$SAMPLEID=`).
     SampleTitle,
-    /// Lab-defined identifier (`##$FQ*LIST`, `##$DETAILS`, `##$Location`, `##$USERA*`/`##$USERP*`).
     LabIdentifier,
-    /// Standard JCAMP or TopSpin header string (`##TITLE=`, `##ORIGIN=`, `##DATATYPE=`, etc.).
     VendorHeader,
-    /// Instrument, method, or hardware parameter string (`SOLVENT`, `NUC1`, etc.).
     VendorParam,
-    /// Audit trail process name, TopSpin version, or structured command description.
     AuditProcess,
-    /// Date or timestamp text.
     Timestamp,
-    /// Hash-allowlisted vendor constant content (`.incl`, `lists/pp/*`, `au/src/*`, `lists/cpd/*`).
     VendorConstant,
 }
 
 impl StringRole {
-    /// Whether a lab writes this role's text: a person, a path, a host, a dataset name, a title or an identifier,
-    /// rather than the vendor. Only a person's is masked (`is_personal`).
     #[must_use]
     pub const fn is_lab_text(self) -> bool {
         matches!(
@@ -58,7 +38,6 @@ impl StringRole {
         )
     }
 
-    /// Whether bytes in this role identify a person and are recorded in `identity.taken_out`.
     #[must_use]
     pub const fn is_personal(self) -> bool {
         matches!(
@@ -68,20 +47,14 @@ impl StringRole {
     }
 }
 
-/// High-level byte classification assigned to every byte range of a Bruker TopSpin file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
-    /// Structural framing, keywords, delimiters, line endings, tags, flags, or hashes.
     Fixed,
-    /// Scalar numeric field (integer, float, or boolean literal).
     Number,
-    /// Contiguous numeric array (JCAMP numeric vector, XY points, binary numeric table).
     NumericArray,
-    /// Decoded string payload bytes with encoding and semantic role.
     String(Encoding, StringRole),
 }
 
-/// One typed, non-empty byte span within a Bruker TopSpin file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteSpan {
     pub start: usize,
@@ -89,7 +62,6 @@ pub struct ByteSpan {
     pub kind: FieldKind,
 }
 
-/// One decoded string field located in a Bruker TopSpin file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StringField {
     pub start: usize,
@@ -98,7 +70,6 @@ pub struct StringField {
     pub role: StringRole,
 }
 
-/// TopSpin non-signal file class identified by the byte-complete reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrukerFileKind {
     Empty,
@@ -142,26 +113,20 @@ pub enum BrukerFileKind {
     BinaryInt,
 }
 
-/// Where one record of a JCAMP-DX file starts: a `##KEY=` or `##$KEY=` line, with `key` as written after `##` (so a
-/// private key keeps its `$`), or a `$$` comment line, with `key` `$$`. A record runs to the next record's start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub key: String,
     pub start: usize,
 }
 
-/// Complete byte-accounted parse of a Bruker TopSpin non-signal file.
 #[derive(Debug, Clone)]
 pub struct ParsedBrukerFile {
     pub kind: BrukerFileKind,
     pub spans: Vec<ByteSpan>,
     pub strings: Vec<StringField>,
-    /// The records of a JCAMP-DX file, in file order; empty for every other kind.
     pub records: Vec<Record>,
 }
 
-/// `role`, or a lab identifier when `role` is not lab text: the role of a string the parser cannot read as the vendor's,
-/// such as Han text or text in an 8-bit encoding, which no closed table holds.
 const fn as_lab_text(role: StringRole) -> StringRole {
     if role.is_lab_text() {
         role
@@ -170,16 +135,12 @@ const fn as_lab_text(role: StringRole) -> StringRole {
     }
 }
 
-/// Contiguous byte-span builder that guarantees every byte from `0..data.len()` is accounted for
-/// with no gaps and no overlaps.
 pub(crate) struct SpanBuilder<'a> {
     data: &'a [u8],
     pos: usize,
     spans: Vec<ByteSpan>,
     strings: Vec<StringField>,
     records: Vec<Record>,
-    /// Whether the file is not UTF-8, so each string past ASCII is read in the encoding [`Encoding::detect`] finds for
-    /// it alone.
     foreign: bool,
 }
 
@@ -195,12 +156,10 @@ impl<'a> SpanBuilder<'a> {
         }
     }
 
-    /// Notes that the file is not UTF-8, so each string past ASCII is read in the encoding detected for it alone.
     pub(crate) const fn set_foreign(&mut self, foreign: bool) {
         self.foreign = foreign;
     }
 
-    /// Records that a JCAMP-DX record keyed `key` starts at the current position.
     pub(crate) fn mark(&mut self, key: &str) {
         self.records.push(Record {
             key: key.to_owned(),
@@ -212,7 +171,6 @@ impl<'a> SpanBuilder<'a> {
         self.pos
     }
 
-    /// Emits `expected` as a `Fixed` span, refusing if the bytes at `self.pos` do not match exactly.
     pub(crate) fn emit_fixed(&mut self, expected: &[u8]) -> Result<()> {
         if !self.data[self.pos..].starts_with(expected) {
             return Err(InstrumentError::InvalidBruker(format!(
@@ -223,7 +181,6 @@ impl<'a> SpanBuilder<'a> {
         self.emit(self.pos + expected.len(), FieldKind::Fixed)
     }
 
-    /// Emits `self.pos..end` as a `Fixed` span only if every byte is ASCII whitespace.
     pub(crate) fn emit_whitespace(&mut self, end: usize) -> Result<()> {
         if end < self.pos || end > self.data.len() {
             return Err(InstrumentError::InvalidBruker(format!(
@@ -245,7 +202,6 @@ impl<'a> SpanBuilder<'a> {
         self.emit(end, FieldKind::Fixed)
     }
 
-    /// Emits `self.pos..end` as a `Fixed` span only if every byte is in `allowed` or ASCII whitespace.
     pub(crate) fn emit_rule_chars(&mut self, end: usize, allowed: &[u8]) -> Result<()> {
         if end < self.pos || end > self.data.len() {
             return Err(InstrumentError::InvalidBruker(format!(
@@ -360,7 +316,6 @@ impl<'a> SpanBuilder<'a> {
     }
 }
 
-/// Verifies that `spans` partition `0..len` contiguously without gaps or overlaps.
 pub fn verify_byte_coverage(len: usize, spans: &[ByteSpan]) -> Result<()> {
     let mut cursor = 0usize;
     for span in spans {

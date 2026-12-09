@@ -1,9 +1,3 @@
-//! The old cleaner's allowlists, which record no source: `jcamp.rs` and `text.rs` keep a value in one unmasked. They go
-//! with the cleaner (`WRITERS.md`), and the measurement document names no value from them.
-
-/// The old cleaner's allowlist of Bruker TopSpin solvent names, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_SOLVENTS: &[&str] = &[
     "Acetic",
     "Acetone",
@@ -24,9 +18,6 @@ pub const VENDOR_SOLVENTS: &[&str] = &[
     "Pyr",
     "TFA-d",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin pulse program names, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_PULPROGS: &[&str] = &[
     "19oneshot45cpd1d",
     "cosycwgppsqf",
@@ -79,9 +70,6 @@ pub const VENDOR_PULPROGS: &[&str] = &[
     "zgpg30",
     "zgpr",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin acquisition AU programs, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_AUNM: &[&str] = &[
     "au_assure",
     "au_dosy",
@@ -97,9 +85,6 @@ pub const VENDOR_AUNM: &[&str] = &[
     "au_zg_wlogsy",
     "au_zgonly",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin processing AU programs, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_AUNMP: &[&str] = &[
     "cmc_proc1h_dsup",
     "cmc_proc1h_qNMR",
@@ -120,9 +105,6 @@ pub const VENDOR_AUNMP: &[&str] = &[
     "proc_no",
     "splitx_au",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin plot layout paths, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_LAYOUTS: &[&str] = &[
     "+/1D_BB.xwp",
     "+/1D_H.xwp",
@@ -138,9 +120,6 @@ pub const VENDOR_LAYOUTS: &[&str] = &[
     "+/layouts.LC/1H-sup.xwp",
     "+/topbatt.xwp",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin solvent region list names, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_SREGLST: &[&str] = &[
     "119Sn.DMSO",
     "11B.D2O",
@@ -188,9 +167,6 @@ pub const VENDOR_SREGLST: &[&str] = &[
     "7Li.D2O",
     "7Li.DMSO",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin SHAPE_PARAMETERS descriptions, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_SHAPE_PARAMETERS: &[&str] = &[
     "Pulselength equal to a 720° pulse at the used B1 field, Inversion Bandwidth: +/- 50% of B1 field, compensated for 20% B1 field inhomogeneity",
     "Type: CompositeSmoothedChirp Add Const. Phase -84.0",
@@ -206,9 +182,6 @@ pub const VENDOR_SHAPE_PARAMETERS: &[&str] = &[
     "Type: SmoothedChirp ; Total Sweep-Width [Hz] 60000.0 ; Length of Pulse [usec] 500.0 ; % to be smoothed 20.0 ; 1=High to low field, -1=Low to high field -1.0 ; smoothing 0.0",
     "Type: SmoothedSquare",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin standard shaped pulse names, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_SHAPES: &[&str] = &[
     "0.0",
     "Bip720,100,10.1",
@@ -253,9 +226,6 @@ pub const VENDOR_SHAPES: &[&str] = &[
     "Squa100.1000",
     "gauss",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin decoupling program names, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_CPDPRG: &[&str] = &[
     "bi_p5m4sp_4sp.2",
     "garp",
@@ -267,14 +237,10 @@ pub const VENDOR_CPDPRG: &[&str] = &[
     "waltz16",
     "waltz65",
 ];
-/// The old cleaner's allowlist of Bruker TopSpin nucleus identifiers, sorted for binary search. `jcamp.rs` and `text.rs`
-/// keep a value in it unmasked, and mask any other. It is not a closed table of the measurement document: its entries record no
-/// source, and the document names values only from the sourced tables below. It goes with the cleaner (`WRITERS.md`).
 pub const VENDOR_NUCLEI: &[&str] = &[
     "119Sn", "11B", "127I", "13C", "14N", "15N", "17O", "19F", "1H", "203Tl", "205Tl", "23Na",
     "25Mg", "29Si", "2H", "31P", "39K", "3He", "79Br", "7Li", "81Br", "9Be", "off",
 ];
-/// Closed set of Bruker TopSpin shim coil and lock parameter names, sorted for binary search.
 pub const SHIM_COIL_NAMES: &[&str] = &[
     "(X2-Y2)",
     "(X2-Y2)Z",
@@ -323,7 +289,6 @@ pub const SHIM_COIL_NAMES: &[&str] = &[
     "Z7",
     "Z8",
 ];
-/// Closed set of Bruker TopSpin audit trail process names, sorted for binary search.
 pub const VENDOR_AUDIT_PROCESSES: &[&str] = &[
     "AU:au_getlcosy",
     "apkm",
@@ -345,7 +310,6 @@ pub const VENDOR_AUDIT_PROCESSES: &[&str] = &[
     "xwish3",
 ];
 
-/// Returns whether `val` is in the sorted closed set `set`.
 #[must_use]
 pub fn in_closed_set(set: &[&str], val: &str) -> bool {
     set.binary_search(&val).is_ok()

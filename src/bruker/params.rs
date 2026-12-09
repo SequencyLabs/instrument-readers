@@ -1,13 +1,3 @@
-//! The values of a Bruker JCAMP-DX parameter file by key, read from the spans the byte-complete parser in `jcamp.rs`
-//! types. A value is never reparsed from the text: a number is a span `jcamp.rs` typed `Number` or `NumericArray`, a
-//! string is a span it typed `String` with a role, and a flag (`yes`, `no`) or an empty string (`<>`) is a token of a
-//! value's `Fixed` syntax. A file `jcamp.rs` refuses has no values at all.
-//!
-//! Every value of every record is an [`Item`], so the document can type each one. The view notes which records and
-//! which `$$` comment spans a dedicated field took ([`Params::rest`] gives the others). What is not an item is structure
-//! a writer recomputes: `##` framing, keys, `=`, `<` and `>`, whitespace, line breaks, the `(0..N)` count of an array,
-//! `##END=`, and the `$$ hash MD5` checksum lines.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,34 +8,22 @@ use super::types::{BrukerFileKind, FieldKind, StringRole};
 use crate::document::{Encoding, Value as DocValue};
 use crate::error::{InstrumentError, Result};
 
-/// One record's value, as the spans of its record give it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
-    /// One number span: `##$TD= 65536`.
     Number(String),
-    /// Every number of a `(0..N)` numeric array, which holds `N + 1` of them.
     Numbers(Vec<String>),
-    /// The string spans of the record, each with its role and its first byte: `##$NUC1= <1H>` holds one, and a
-    /// `(0..N)` array of strings each non-empty item. A `(0..N)` array of only `<>` items holds none.
     Strings(Vec<(String, StringRole, usize)>),
-    /// A record with no number or string, such as `##$NAME= <>` or `##$LOCKED= no`.
     Empty,
 }
 
-/// What one value of a record holds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Raw {
-    /// A number, as `jcamp.rs` matched its grammar. [`Params::read`] has checked it is a finite `f64`.
     Number(String),
-    /// A TopSpin flag, `yes` or `no`.
     Flag(bool),
-    /// An empty string, `<>`.
     Empty,
-    /// A string, with the role `jcamp.rs` gave it.
     String(String, StringRole),
 }
 
-/// One value of a record, with its byte range and, for a string, its encoding.
 #[derive(Debug, Clone)]
 pub(crate) struct Item {
     pub(crate) start: usize,
@@ -54,19 +32,14 @@ pub(crate) struct Item {
     pub(crate) encoding: Encoding,
 }
 
-/// One record: its key as written after `##` (`$TD`, `TITLE`) or `$$`, its declared array count and its values in byte
-/// order.
 #[derive(Debug)]
 pub(crate) struct Entry {
     pub(crate) key: String,
-    /// The bytes of the key's name and their encoding, when `jcamp.rs` does not know the key: the name is lab text.
     pub(crate) unknown_key: Option<(usize, usize, Encoding)>,
-    /// `N + 1` for a `(0..N)` array.
     pub(crate) count: Option<usize>,
     pub(crate) items: Vec<Item>,
 }
 
-/// A parameter file's records, with a note of which ones, and which `$$` spans, a dedicated field took.
 #[derive(Debug)]
 pub(crate) struct Params {
     pub(crate) name: String,
@@ -77,8 +50,6 @@ pub(crate) struct Params {
     taken: RefCell<BTreeSet<usize>>,
 }
 
-/// `text`, a number `jcamp.rs` matched, typed by its grammar: an integer when it is digits with an optional sign and
-/// fits an `i64`, else a finite decimal.
 pub(crate) fn grammar_value(text: &str) -> Option<DocValue> {
     if whole_spelling(text)
         && let Ok(v) = text.parse::<i64>()
@@ -91,11 +62,6 @@ pub(crate) fn grammar_value(text: &str) -> Option<DocValue> {
         .map(DocValue::Decimal)
 }
 
-/// How every line of `data` ends, or why the reader refuses it. Outside `strings`, the byte ranges of its `<...>` strings,
-/// `jcamp.rs` reads a space, tab, CR, LF and form feed alike as whitespace, so one bit could turn a CR into a tab or a
-/// form feed, or a tab into a CR, and read as the same file. So every line must end the same way, `\n` or `\r\n`; a
-/// CR must end a line; and a vertical tab or form feed, which no lab file holds, is refused. A tab and a space are
-/// more than one bit apart, as is either from a line ending, so which separates two values needs no field.
 fn line_ending(
     data: &[u8],
     strings: &[(usize, usize)],
@@ -126,14 +92,11 @@ fn line_ending(
     Ok(ending.unwrap_or(LineEnding::Lf))
 }
 
-/// Whether `text` is digits with an optional sign.
 fn whole_spelling(text: &str) -> bool {
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// `text`, a number `jcamp.rs` matched, as a finite `f64` and as [`grammar_value`] types it. Fails for a value an
-/// `f64` does not hold: infinite, or a whole number past `2^53`.
 fn number(text: &str) -> Option<(f64, DocValue)> {
     let value = grammar_value(text)?;
     match value {
@@ -144,7 +107,6 @@ fn number(text: &str) -> Option<(f64, DocValue)> {
     }
 }
 
-/// The standard JCAMP-DX keys `jcamp.rs` frames, written after `##` without `$`. The name of any other is lab text.
 const STANDARD_KEYS: &[&str] = &[
     "BLOCKS",
     "DATA TYPE",
@@ -177,9 +139,6 @@ const STANDARD_KEYS: &[&str] = &[
     "YUNITS",
 ];
 
-/// The bytes of the name of `key`, a standard record from `start` whose value starts at `value_start`, with their
-/// encoding, when [`STANDARD_KEYS`] does not list it: the name is lab text. `None` for a listed key, a private key or a
-/// `$$` line.
 fn standard_key_name(
     data: &[u8],
     start: usize,
@@ -198,32 +157,12 @@ fn standard_key_name(
     (from < to).then(|| (from, to, Encoding::detect(&data[from..to])))
 }
 
-/// Why [`spelled_number`] refuses a number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumberRefusal {
-    /// Not a finite `f64`: infinite, NaN, or a whole number past `2^53`.
     NotFinite,
-    /// A spelling with a byte its value does not record, so a flip could change it without changing the value.
     UnrecordedDigit,
 }
 
-/// Reads `text`, a number `jcamp.rs` matched, or refuses it. This one function is the reader's rule for a number
-/// spelling, and the reason every byte of an accepted one is a number: no single-bit flip of any of its bytes, or of
-/// the space before it, reads as the same value.
-///
-/// Digits. The significant digits written, from the first that is not zero to the last, trailing zeros included, are
-/// `S` digits; `S` must be at most 17 and the digits must be the value correctly rounded to `S` significant digits, as
-/// C's `%.{S}g` gives them (`0.10000000000000001` is 0.1 at 17, `0.1` at 1). So each value has one digit string for
-/// each `S`, and a flip of one digit, which keeps `S`, either reads as another value or gives digits that are not the
-/// rounding of the value they read as, and is refused.
-///
-/// Layout. A flip can also turn a digit into a space, or the space before a number into a zero, which changes `S`
-/// without changing the digits the value reads from (`1.50` to `1.5 `, ` 5` to `05`). So the reader also refuses a
-/// leading zero (`05`, `00.5`), a fraction that ends in zero (`1.50`, `0.0`), a point with no digit on one side
-/// (`.5`, `5.`), a capital exponent mark (`1E5`), an exponent of zero (`1.5e+00`, which a flip makes `1.5e-00`
-/// or `1.5e+0 `), a zero mantissa with an exponent (`0e5`) and a whole `-0`. None of
-/// these removes a value's only spelling: a fraction's trailing zero can be dropped and the rest still reads as the
-/// value. Every lab parameter file of the snapshot spells its numbers this way.
 pub(crate) fn spelled_number(text: &str) -> std::result::Result<DocValue, NumberRefusal> {
     let (number, value) = number(text).ok_or(NumberRefusal::NotFinite)?;
     let mantissa = text.split('e').next().unwrap_or(text);
@@ -257,8 +196,6 @@ pub(crate) fn spelled_number(text: &str) -> std::result::Result<DocValue, Number
     }
 }
 
-/// `jcamp.rs`'s refusal of the parameter file `name`, keeping only where it stopped: its message can quote the file's
-/// text, a key's name or a value, which may be the lab's.
 fn refusal(name: &str, e: &InstrumentError) -> InstrumentError {
     let text = e.to_string();
     let at = text
@@ -270,7 +207,6 @@ fn refusal(name: &str, e: &InstrumentError) -> InstrumentError {
     })
 }
 
-/// The flags and empty strings among the tokens of a value's `Fixed` syntax from `start`, in byte order.
 fn fixed_items(text: &str, start: usize, out: &mut Vec<Item>) {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -311,9 +247,6 @@ fn fixed_items(text: &str, start: usize, out: &mut Vec<Item>) {
 }
 
 impl Params {
-    /// Reads `data`, the parameter file `name`, through `jcamp.rs`. Fails when `jcamp.rs` refuses it, when it is a
-    /// JCAMP audit trail rather than a parameter file, when a number is not a finite `f64`, or when an array holds
-    /// other than its `(0..N)` count of values.
     pub(crate) fn read(name: &str, data: &[u8]) -> Result<Self> {
         let parsed = parse_jcamp_file(data).map_err(|e| refusal(name, &e))?;
         if parsed.kind != BrukerFileKind::Jcamp {
@@ -482,25 +415,20 @@ impl Params {
         })
     }
 
-    /// The value of private key `key`, noting that a dedicated field took its whole record.
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
         let value = self.values.get(key)?;
         self.read.borrow_mut().insert(key.to_owned());
         Some(value)
     }
 
-    /// Notes that no dedicated field took private key `key` after all, so its record stays a parameter.
     pub(crate) fn release(&self, key: &str) {
         self.read.borrow_mut().remove(key);
     }
 
-    /// Every record, in file order, with every value.
     pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
     }
 
-    /// The first string of a `$$` comment line in role `role` that `accept` takes, with its first byte, noting that a
-    /// dedicated field took that span.
     pub(crate) fn comment<T>(
         &self,
         role: StringRole,
@@ -520,9 +448,6 @@ impl Params {
             })
     }
 
-    /// Every record no dedicated field took, with its values, in file order: each private key no field read, each
-    /// standard record but `##END=`, and each `$$` line with only the values no field took. A record or line left with
-    /// no values is not listed.
     pub(crate) fn rest(&self) -> Vec<(&str, Option<usize>, Vec<&Item>)> {
         let read = self.read.borrow();
         let taken = self.taken.borrow();
@@ -542,7 +467,6 @@ impl Params {
             .collect()
     }
 
-    /// The bytes of every value, numbers, flags and strings, in the file. Every other byte is structure.
     pub(crate) fn value_bytes(&self) -> usize {
         self.entries
             .iter()
@@ -553,7 +477,6 @@ impl Params {
     }
 }
 
-/// The value a dedicated field reads from a record's items.
 fn value_of(items: &[Item], array: bool, name: &str, key: &str) -> Result<Value> {
     let numbers: Vec<String> = items
         .iter()
@@ -597,7 +520,6 @@ fn value_of(items: &[Item], array: bool, name: &str, key: &str) -> Result<Value>
 mod tests {
     use super::*;
 
-    /// Whether `a` and `b` are the same value, a decimal by its bits.
     fn same_value(a: DocValue, b: DocValue) -> bool {
         match (a, b) {
             (DocValue::Int(a), DocValue::Int(b)) => a == b,
@@ -678,9 +600,6 @@ mod tests {
         spelled_number(number).ok()
     }
 
-    /// The spellings of `v` correctly rounded to `significant` digits, with a fraction's trailing zeros dropped as
-    /// C's `%g` drops them: plain below 10^15, where a whole number stays under 2^53, and with an exponent both as
-    /// Rust writes it (`1.5e-5`) and as C does (`1.5e-05`, `1.5e+06`), and each of a positive value also with a leading `+`.
     fn rounded_spellings(v: f64, significant: usize) -> Vec<String> {
         let rounded = format!("{:.*e}", significant - 1, v.abs());
         let (mantissa, exponent) = rounded.split_once('e').unwrap();
@@ -726,10 +645,6 @@ mod tests {
         out
     }
 
-    /// For random `f64` values and each count of significant digits from 1 to 17, each spelling of the value rounded
-    /// to that many digits, plain and with an exponent, is read as the value it spells, and no single-bit flip of any
-    /// of its bytes, or of the space before it, reads as the same value. Only a spelling of 16 or 17 digits may be
-    /// refused: there two decimals of that many digits can read as one `f64`, and only its rounding is accepted.
     #[test]
     fn no_flip_of_a_number_byte_keeps_the_value() {
         let mut x: u64 = 0x9E37_79B9_7F4A_7C15;

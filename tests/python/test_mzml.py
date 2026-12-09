@@ -1,17 +1,3 @@
-"""The Rust mzML writer's golden UV and diode-array documents, read back by an independent parser and validated against the standard.
-
-`tests/mzml_export.rs` writes each document under `tests/fixtures/mzml/` from a synthetic run, beside a `.json` of the
-run's numbers, and fails when either is stale. This reads each document with pyteomics and checks that it holds every
-absorption spectrum, absorption chromatogram and point of the run bit for bit, validates it against the mzML 1.1.0 XSD, and checks every
-controlled vocabulary term the writer can write (`src/export/mzml/cv.rs`) against the PSI-MS OBO.
-
-The XSD is not vendored, since it states no license: it is the copy psims ships (a test dependency, Apache 2.0),
-checked by its SHA-256 against HUPO-PSI's at commit 47c499d. The OBO psims ships predates terms the writer uses, such
-as MS:1004058, so both pyteomics and the term check read `tests/fixtures/mzml/psi-ms-subset.obo`: the writer's terms
-from the PSI-MS OBO (CC BY 4.0) at a pinned commit, written by `vendor_psi_ms.py`. Nothing here reads the network, so
-nothing skips.
-"""
-
 import hashlib
 import io
 import json
@@ -83,7 +69,6 @@ def test_every_golden_document_validates_against_the_mzml_1_1_0_xsd() -> None:
 
 
 def obo_terms(obo: bytes) -> dict[str, str]:
-    """Each term's accession and name in an OBO file."""
     terms = {}
     for stanza in obo.decode().split("\n\n"):
         accession = re.search(r"^id: (\S+)$", stanza, re.M)

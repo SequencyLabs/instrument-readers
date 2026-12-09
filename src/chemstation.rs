@@ -1,8 +1,3 @@
-//! Pure-Rust Agilent ChemStation `.CH` chromatogram and `.MS` spectral file decoders.
-//!
-//! Used both for standalone ChemStation `.D` folders (such as Agilent 1200 LC-MS) and for
-//! `.CH` channels embedded inside Agilent OpenLab `.dx` archives.
-
 use crate::binary::{
     decode_text_auto, decode_utf16le, file_name, read_f32_be, read_f64_be, read_i16_be,
     read_i32_be, read_u16_be, read_u16_le, read_u32_be,
@@ -14,7 +9,6 @@ use crate::xml::{elements, parse_xml, trimmed_text};
 const MS_MAGIC: [u8; 4] = [0x01, 0x32, 0x00, 0x00];
 const MS_INT_POW8: [u32; 4] = [1, 8, 64, 512];
 
-/// Returns `true` if `data` starts with a recognized ChemStation `.CH` magic header (`30`, `130`, `179`, `181`).
 #[must_use]
 pub fn is_chemstation_ch(data: &[u8]) -> bool {
     matches!(
@@ -23,13 +17,11 @@ pub fn is_chemstation_ch(data: &[u8]) -> bool {
     )
 }
 
-/// Returns `true` if `data` starts with the ChemStation `.MS` magic (`\x012\x00\x00`).
 #[must_use]
 pub fn is_chemstation_ms(data: &[u8]) -> bool {
     data.starts_with(&MS_MAGIC)
 }
 
-/// Parses a standalone ChemStation `.CH` file into an [`InstrumentReading`].
 pub fn read_ch(data: &[u8]) -> Result<InstrumentReading> {
     let parsed = parse_chemstation_ch(data).ok_or_else(|| {
         InstrumentError::InvalidChemStation("unrecognized or truncated .CH chromatogram".to_owned())
@@ -49,7 +41,6 @@ pub fn read_ch(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses a ChemStation `.MS` (`MSD1.MS`) binary file into a Total Ion Current (TIC) [`InstrumentReading`].
 pub fn read_ms(data: &[u8]) -> Result<InstrumentReading> {
     if !is_chemstation_ms(data) {
         return Err(InstrumentError::InvalidChemStation(
@@ -138,7 +129,6 @@ pub fn read_ms(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses an Agilent ChemStation `.D` directory bundle (`.CH`, `.MS`, and optional `SAMPLE.XML`).
 pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     let mut reading = InstrumentReading {
         technique: Technique::Hplc,

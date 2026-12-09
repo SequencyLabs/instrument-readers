@@ -1,9 +1,6 @@
-//! Strict little-endian binary cursor with full byte-span accounting for Thermo Finnigan files.
-
 use crate::error::{InstrumentError, Result};
 use crate::thermo::types::{ByteSpan, FieldKind, StringEncoding, StringField, StringRole};
 
-/// Shared accumulation state while parsing a Thermo `.raw` or `.sld` file from byte 0 to EOF.
 #[derive(Default)]
 pub(crate) struct ParseState {
     pub(crate) spans: Vec<ByteSpan>,
@@ -32,8 +29,6 @@ impl ParseState {
     }
 }
 
-/// Bounded little-endian cursor over a slice of the outer Thermo file that assigns every read byte
-/// to a typed [`FieldKind`].
 pub(crate) struct Cursor<'a, 's> {
     pub(crate) data: &'a [u8],
     pub(crate) pos: usize,
@@ -84,14 +79,12 @@ impl<'a, 's> Cursor<'a, 's> {
         self.take(n, what, FieldKind::Fixed)
     }
 
-    /// Reads `n` reserved bytes and refuses if any byte is non-zero.
     pub(crate) fn fixed_zeros(&mut self, n: usize, what: &str) -> Result<()> {
         let start = self.pos;
         let bytes = self.take(n, what, FieldKind::Fixed)?;
         reserved_zeros(bytes, start, what)
     }
 
-    /// Reads `N` fixed bytes as an array.
     pub(crate) fn array<const N: usize>(&mut self, what: &str) -> Result<[u8; N]> {
         let mut out = [0u8; N];
         out.copy_from_slice(self.take(N, what, FieldKind::Fixed)?);
@@ -161,8 +154,6 @@ impl<'a, 's> Cursor<'a, 's> {
         ]))
     }
 
-    /// Reads a Finnigan Pascal UTF-16LE string: `u32(char_count)` followed by `char_count * 2`
-    /// UTF-16LE bytes. Validates strict UTF-16LE and records the string span.
     pub(crate) fn pascal_utf16(&mut self, role: StringRole, what: &str) -> Result<String> {
         let len_at = self.pos;
         let chars = self.u32_fixed(what)? as usize;
@@ -187,12 +178,6 @@ impl<'a, 's> Cursor<'a, 's> {
         Ok(text)
     }
 
-    /// Reads a fixed-width NUL-padded UTF-16LE slot of `byte_len` (even) bytes.
-    ///
-    /// Covers up to the last non-zero UTF-16LE code unit as `FieldKind::String(Utf16Le, role)` so
-    /// stale post-NUL characters (left when Thermo clears a buffer via `buf[0] = 0`) are still
-    /// typed and masked, while trailing all-zero padding is `FieldKind::Fixed`. Returns the active
-    /// string before the first NUL.
     pub(crate) fn fixed_utf16_slot(
         &mut self,
         byte_len: usize,
@@ -253,10 +238,6 @@ impl<'a, 's> Cursor<'a, 's> {
         Ok(active_text)
     }
 
-    /// Reads a fixed-width NUL-padded 8-bit ASCII/Latin-1 slot (`GenericDataDescriptor` type 12).
-    ///
-    /// Covers up to the last non-zero byte as `FieldKind::String(Ascii, role)` so stale post-NUL
-    /// buffer bytes are typed and masked.
     pub(crate) fn fixed_ascii_slot(
         &mut self,
         byte_len: usize,
@@ -307,8 +288,6 @@ impl<'a, 's> Cursor<'a, 's> {
     }
 }
 
-/// Strictly decodes an even-length UTF-16LE byte slice into a Rust `String`.
-/// Refuses reserved bytes read at outer-file offset `start` unless every one is zero.
 pub(crate) fn reserved_zeros(bytes: &[u8], start: usize, what: &str) -> Result<()> {
     match bytes.iter().position(|&b| b != 0) {
         Some(rel) => Err(InstrumentError::InvalidThermo(format!(

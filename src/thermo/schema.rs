@@ -1,9 +1,3 @@
-//! Closed vendor schema vocabularies for Thermo Finnigan v66 embedded XML and generic data
-//! headers.
-//!
-//! Keeping only strings that match these closed vendor sets or typed numeric/timestamp formats
-//! ensures arbitrary lab text or names are never left unmasked or unrefused.
-
 pub const SII_XML_TAGS: &[&str] = &[
     "Children",
     "CmData",

@@ -1,25 +1,3 @@
-//! JCAMP-DX 6.0 NMR writer: a 1D FID as `NTUPLES NMR FID`, or `XYDATA` when its points are real, and each processed spectrum as `XYDATA` or
-//! `NTUPLES NMR SPECTRUM`, written from a neutral [`NmrExperiment`] that a reader builds.
-//!
-//! The writer is clean by construction. It takes no files and no strings from a lab file. Every label value it writes
-//! is one of these:
-//! - a finite number from the struct, or a count or ratio of them;
-//! - a constant of this module;
-//! - a closed-table entry ([`Nucleus`], [`Solvent`], [`PulseProgram`]), each holding the table's own `&'static str`;
-//! - an [`ExportId`], written as `##TITLE`, which this module spells from a UUID and numbers alone.
-//!
-//! `##ORIGIN` and `##OWNER` are [`ORIGIN`] and [`OWNER`]. The writer emits no `$$` comments, and no sample name,
-//! path or instrument name.
-//!
-//! The arrays are written in full, with no downsampling or normalization: each stored value as written in the
-//! vendor file, with the factor that scales it to the vendor's intensity (`2^NC` for a Bruker FID, `2^NC_proc` for
-//! a Bruker spectrum). Every number prints as a positional decimal in its shortest round-trip form
-//! for its stored type ([`Points`]), so parsing the text as that type gives back the stored bits.
-//!
-//! [`self_check`] parses every file again before it is returned, with the check every JCAMP-DX writer shares
-//! ([`jcamp`]). It accepts only labels from a closed list, each with a value of the kind its label allows, and data
-//! lines of numbers alone whose count matches `NPOINTS`. A file that fails is withheld ([`Withheld`]), never returned.
-
 use crate::document::{
     Fid, FrequencyAxis, NmrExperiment, NmrParams, Nucleus, Points, PulseProgram, Solvent, Spectrum,
 };
@@ -27,51 +5,35 @@ use crate::export::OpenFile;
 use crate::export::id::ExportId;
 use crate::export::jcamp::{self, Allowed, Labels, Pages, Writer, optional, point_text};
 pub use crate::export::jcamp::{ORIGIN, OWNER};
-/// Media type of a JCAMP-DX file.
 pub const MEDIA_TYPE: &str = "chemical/x-jcamp-dx";
-/// File name of the FID this module writes.
 pub const FID_NAME: &str = "fid.jdx";
-/// File name of an experiment's `n`th processed spectrum, counting from 1, in the order the experiment lists them.
 #[must_use]
 pub fn spectrum_name(n: usize) -> String {
     format!("spectrum-{n}.jdx")
 }
 
-/// Why an experiment's JCAMP-DX file is withheld. Each reason is this module's own text and names no lab value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Withheld {
-    /// The experiment has neither a FID nor a processed spectrum.
     #[error("the experiment has neither a FID nor a processed spectrum")]
     NoData,
-    /// An array has no points.
     #[error("an array has no points")]
     EmptyArray,
-    /// A real array and its imaginary array differ in length.
     #[error("a real array and its imaginary array differ in length")]
     LengthMismatch,
-    /// A data value, factor or axis value is not finite, or a factor is zero.
     #[error("a data value, factor or axis value is not finite, or a factor is zero")]
     NotFinite,
-    /// The FID dwell time or the spectral width is not positive.
     #[error("the FID dwell time or the spectral width is not positive")]
     InvalidAxis,
-    /// The experiment has a count of dimensions the writer does not write yet: the JCAMP-DX writer is 1D and 2D.
     #[error("the experiment has a count of dimensions this writer does not write yet")]
     Dimensions,
-    /// The indirect dimension's acquisition mode has no sourced row timing: echo-antiecho or undefined, for which no
-    /// source this crate cites shows how the evolution time steps.
     #[error("the indirect dimension's acquisition mode has no sourced row timing yet")]
     UnsourcedTiming,
-    /// A processed spectrum holds the same part, such as `rr`, more than once.
     #[error("a processed spectrum holds the same part more than once")]
     DuplicatePart,
-    /// The written file failed the self-check.
     #[error("the written file failed the self-check: {0}")]
     SelfCheck(&'static str),
 }
 
-/// Writes an experiment's FID and each of its processed spectra, named [`FID_NAME`] and [`spectrum_name`]. Withholds the whole experiment when it has none of
-/// them, or when any file cannot be written or fails [`self_check`].
 pub fn write(experiment: &NmrExperiment, id: &ExportId) -> Result<Vec<OpenFile>, Withheld> {
     let mut out = Vec::new();
     if let Some(fid) = &experiment.fid {
@@ -92,8 +54,6 @@ pub fn write(experiment: &NmrExperiment, id: &ExportId) -> Result<Vec<OpenFile>,
     Ok(out)
 }
 
-/// Writes a FID and checks it: `NTUPLES NMR FID` with a page of real and a page of imaginary values for complex
-/// points, and `XYDATA` for real points.
 pub fn write_fid(fid: &Fid, params: &NmrParams, id: &ExportId) -> Result<Vec<u8>, Withheld> {
     check_pair(&fid.real, fid.imag.as_ref())?;
     check_factor(fid.factor)?;
@@ -157,8 +117,6 @@ pub fn write_fid(fid: &Fid, params: &NmrParams, id: &ExportId) -> Result<Vec<u8>
     finish(w, id)
 }
 
-/// Writes a processed spectrum and checks it: `XYDATA` when it has only real points, and `NTUPLES NMR SPECTRUM`
-/// with a real and an imaginary page when it has both.
 pub fn write_spectrum(
     spectrum: &Spectrum,
     params: &NmrParams,
@@ -260,12 +218,10 @@ fn check_pair(real: &Points, imag: Option<&Points>) -> Result<(), Withheld> {
     }
 }
 
-/// Point `i` as printed, parsed back and scaled by `factor` ([`jcamp::scaled_first`]), or withheld when not finite.
 pub(crate) fn scaled(values: &Points, i: usize, factor: f64) -> Result<f64, Withheld> {
     jcamp::scaled_first(values, i, factor).ok_or(Withheld::NotFinite)
 }
 
-/// Checks a frequency axis: a finite first point, and a positive width and reference.
 pub(crate) fn check_axis(a: &FrequencyAxis) -> Result<(), Withheld> {
     if !a.first_hz.is_finite() {
         return Err(Withheld::NotFinite);
@@ -277,7 +233,6 @@ pub(crate) fn check_axis(a: &FrequencyAxis) -> Result<(), Withheld> {
     Ok(())
 }
 
-/// The frequency of point `i` along `a`, in Hz: `first_hz - i * spectral_width_hz / size`.
 pub(crate) fn frequency_at(a: &FrequencyAxis, i: usize) -> f64 {
     a.first_hz + i as f64 * (-a.spectral_width_hz / a.size as f64)
 }
@@ -305,8 +260,6 @@ pub(crate) fn write_header(w: &mut Writer, id: &ExportId, data_type: &str, class
     w.label("OWNER", OWNER);
 }
 
-/// Writes the acquisition parameters, with `observe_mhz` as `.OBSERVE FREQUENCY`: `SFO1` for a FID, whose X is
-/// time, and the axis reference `SF` for a spectrum, whose X in Hz divided by it gives ppm.
 pub(crate) fn write_params(w: &mut Writer, p: &NmrParams, observe_mhz: Option<f64>) {
     if let Some(n) = p.nucleus {
         w.label(".OBSERVE NUCLEUS", &format!("^{}", n.as_str()));
@@ -332,7 +285,6 @@ pub(crate) fn write_params(w: &mut Writer, p: &NmrParams, observe_mhz: Option<f6
     optional_number(w, "$D1", p.relaxation_delay_s);
 }
 
-/// Writes an axis's processing parameters, each label after `prefix`: `$` for the direct axis, `$F1 ` for F1.
 pub(crate) fn write_axis(w: &mut Writer, prefix: &str, a: &FrequencyAxis) {
     w.number(&format!("{prefix}SF"), a.reference_mhz);
     w.number(&format!("{prefix}OFFSET"), a.first_hz / a.reference_mhz);
@@ -340,7 +292,6 @@ pub(crate) fn write_axis(w: &mut Writer, prefix: &str, a: &FrequencyAxis) {
     w.number(&format!("{prefix}SI"), a.size as f64);
 }
 
-/// Writes a spectrum's own processing parameters, each from the spectrum itself.
 fn write_processing(w: &mut Writer, s: &Spectrum) {
     write_axis(w, "$", &s.axis);
     optional_number(w, "$PHC0", s.phc0_deg);
@@ -364,7 +315,6 @@ pub(crate) fn is_pulse_program(value: &str) -> bool {
     PulseProgram::from_table(value).is_some()
 }
 
-/// A 1D NTUPLES file holds a real and an imaginary page (`##VAR_DIM= n, n, n, 2`), each of `n` points.
 fn pages_1d(dims: &[usize]) -> Option<Pages> {
     match *dims {
         [x, r, i, 2] if x == r && r == i => Some(Pages {
@@ -375,8 +325,6 @@ fn pages_1d(dims: &[usize]) -> Option<Pages> {
     }
 }
 
-/// Every label this module writes, and what its value may be. A label not listed fails [`self_check`]. Labels may
-/// come in any order and repeat, as a page's do; `##TITLE=` and `##END=` are checked for every file.
 const LABELS: Labels = Labels {
     ordered: false,
     pages: pages_1d,
@@ -459,8 +407,6 @@ const LABELS: Labels = Labels {
     ],
 };
 
-/// Parses a written file again with the check every JCAMP-DX writer shares ([`jcamp`]), against this module's
-/// labels: any order, any repeat, each value of the kind its label allows.
 pub fn self_check(bytes: &[u8], id: &ExportId) -> Result<(), Withheld> {
     jcamp::self_check(bytes, id, &LABELS).map_err(Withheld::SelfCheck)
 }

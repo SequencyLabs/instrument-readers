@@ -1,5 +1,3 @@
-//! Integration tests for the pure-Rust OLE2 Compound File reader and Shimadzu `.lcd` parser.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
@@ -689,7 +687,6 @@ fn ole_rejects_fat_sector_count_exceeding_file_size() {
     assert!(matches!(err, InstrumentError::InvalidOle(_)));
 }
 
-/// An in-memory file that records each batch of extents the reader announces.
 struct Prefetches<'a> {
     data: &'a [u8],
     batches: Vec<Vec<(usize, usize)>>,

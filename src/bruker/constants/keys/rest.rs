@@ -1,7 +1,3 @@
-//! The rest of the known private `##$` parameter names: neither found in the manuals nor starting with `SHAPE_` or
-//! `SHL_`.
-
-/// The remaining names, sorted for binary search.
 pub const REST_KEYS: &[&str] = &[
     "ACB",
     "ACBTAT",

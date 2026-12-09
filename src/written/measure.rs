@@ -1,14 +1,3 @@
-//! What each format's reader measures in a file, and the check that a clean copy measures what the lab's file does.
-//!
-//! Every file a format parses names how it is checked (`Measure`, `registry::Parsed`), so a format cannot ship a
-//! parsed file without one: a reader that measures it, compared between the lab's file and its clean copy, or none,
-//! when the file holds only what a person or the software writes, such as a title or an audit trail. Each changed copy
-//! is also checked against what the cleaner masked (`outside`): it differs from the file the cleaner read only by an X
-//! inside a field the reader locates in that file, after its text is decoded and its embedded files unpacked.
-//!
-//! A reader's measure is what it reads as numbers, units, times and counts, so a mask written over any of them changes
-//! it. It leaves out every text a person or the software types, such as a sample's, a method's, an instrument's or a
-//! file's name.
 use super::{
     Error, Format, MaskEncoding, archive::unpack_as, compressed, format_of, is_mnova, read,
 };
@@ -18,23 +7,17 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 
-/// A file the lab gave whose reader cannot read it, though masking changed it, so no check can say what masking did.
 pub const UNMEASURED: &str = "its reader cannot read a file of the lab's that masking changed";
 
-/// How a parsed file is checked once masking changes it.
 #[derive(Clone, Copy)]
 pub enum Measure {
-    /// A reader's measure of the file, given the artifact's files by their lowercase path, which may read the files
-    /// beside it.
     Reads(Read),
-    /// The file holds no measurement a reader gives: what the lab or its software writes, checked by `outside` alone.
     Unread,
 }
 
 pub type Read = fn(&Lookup<'_>, &str) -> Result<Measures, Error>;
 pub type Lookup<'a> = dyn Fn(&str) -> Option<&'a [u8]> + 'a;
 
-/// A digest of what a reader measures.
 pub struct Measures(Sha256);
 
 impl Measures {
@@ -57,7 +40,6 @@ impl Measures {
     }
 }
 
-/// What a reader's result measures.
 pub trait Measured {
     fn measure(&self, m: &mut Measures);
 }
@@ -131,7 +113,6 @@ impl<A: Measured, B: Measured> Measured for (A, B) {
     }
 }
 
-/// Bytes a reader gives as they are, such as an image's codestream.
 struct Bytes<'a>(&'a [u8]);
 
 impl Measured for Bytes<'_> {
@@ -166,14 +147,12 @@ impl Measured for () {
     fn measure(&self, _: &mut Measures) {}
 }
 
-/// An instrument's reading: its time, peaks and traces.
 impl Measured for types::InstrumentReading {
     fn measure(&self, m: &mut Measures) {
         (&self.acquired_at, &self.peaks, &self.traces).measure(m);
     }
 }
 
-/// A netCDF chromatogram: its times, unit, timing, peaks and traces.
 impl Measured for andi::AndiDataset {
     fn measure(&self, m: &mut Measures) {
         (
@@ -197,8 +176,6 @@ impl Measured for andi::AndiDataset {
     }
 }
 
-/// A fully parsed Thermo run or sequence: its numeric injection fields, scan counts, times, mass
-/// ranges, and per-scan retention times and TICs (excluding all masked strings).
 impl Measured for thermo::ParsedThermo {
     fn measure(&self, m: &mut Measures) {
         self.version.measure(m);
@@ -241,8 +218,6 @@ impl Measured for &str {
     }
 }
 
-/// A Chromeleon export: how many sequences and injections it has, and each injection's time and number of files. The
-/// cleaner masks every name it gives, a channel's and a technique's among them.
 impl Measured for chromeleon::ChromeleonHeader {
     fn measure(&self, m: &mut Measures) {
         (&self.sequences.len(), &self.injections.len(), &()).measure(m);
@@ -252,7 +227,6 @@ impl Measured for chromeleon::ChromeleonHeader {
     }
 }
 
-/// An infrared spectrum: its points, unit and time.
 impl Measured for omnic::OmnicSpectrum {
     fn measure(&self, m: &mut Measures) {
         (&self.wavenumbers, &self.intensities, &self.y_unit).measure(m);
@@ -266,7 +240,6 @@ impl Measured for uvtext::UvTextTable {
     }
 }
 
-/// A spectrum's image in a MestReNova document, with its axis.
 impl Measured for mnova::MnovaJ2kFrame {
     fn measure(&self, m: &mut Measures) {
         (&self.at, &self.position, &self.nucleus).measure(m);
@@ -276,14 +249,12 @@ impl Measured for mnova::MnovaJ2kFrame {
     }
 }
 
-/// A MassHunter run: its time, polarity and scans.
 impl Measured for masshunter::MassHunterRun {
     fn measure(&self, m: &mut Measures) {
         (&self.acquired, &self.polarity, &self.scans).measure(m);
     }
 }
 
-/// An OpenLab result set's injections: each one's time and volume.
 impl Measured for openlab::AcamlResultSet {
     fn measure(&self, m: &mut Measures) {
         self.injections.len().measure(m);
@@ -331,7 +302,6 @@ pub(super) fn chromeleon_header(files: &Lookup<'_>, path: &str) -> Result<Measur
     one(chromeleon::read_header(file(files, path)?))
 }
 
-/// A Chromeleon run's signal, or a Thermo run a Chromeleon export holds.
 pub(super) fn chromeleon_raw(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
     if data.starts_with(thermo::MAGIC) {
@@ -348,7 +318,6 @@ pub(super) fn uv_text(files: &Lookup<'_>, path: &str) -> Result<Measures, Error>
     one(uvtext::parse_uvtext(file(files, path)?))
 }
 
-/// Every byte of a UV quantitation file but its operators and sample names (`spe::measured`).
 pub(super) fn uv_spe(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     Ok(Measures::new().put(&Bytes(&super::spe::measured(file(files, path)?)?)))
 }
@@ -365,14 +334,10 @@ pub(super) fn openlab_dx(files: &Lookup<'_>, path: &str) -> Result<Measures, Err
     one(openlab::read_dx(file(files, path)?))
 }
 
-/// A Waters run's header: when it was acquired.
 pub(super) fn waters_header(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     one(crate::waters::read_header(file(files, path)?))
 }
 
-/// A MassHunter run, as its reader reads it from the five files of its acquisition folder: its time, polarity and
-/// scans, which its `Contents.xml`, `MSTS.xml` and `AcqMethod.xml` give. Its `sample_info.xml` and `Devices.xml` hold
-/// only what a person or the software types.
 pub(super) fn masshunter_run(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let folder = path.rsplit_once('/').map_or("", |(f, _)| f);
     let get = |n: &str| files(&format!("{folder}/{n}"));
@@ -385,8 +350,6 @@ pub(super) fn masshunter_run(files: &Lookup<'_>, path: &str) -> Result<Measures,
     ))
 }
 
-/// Every numeric primitive and numeric array of a MassHunter qualitative result (`QualResult.bin`),
-/// together with its string count, parsed through `masshunter::parse_qual_result`.
 pub(super) fn masshunter_qual(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
     let parsed = masshunter::parse_qual_result(data)?;
@@ -407,7 +370,6 @@ pub(super) fn masshunter_qual(files: &Lookup<'_>, path: &str) -> Result<Measures
     Ok(m)
 }
 
-/// Every non-masked byte of a MassHunter `*.stg` method file (`masshunter::stg::measured_bytes`).
 pub(super) fn masshunter_stg(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     Ok(
         Measures::new().put(&Bytes(&masshunter::stg::measured_bytes(file(
@@ -416,13 +378,10 @@ pub(super) fn masshunter_stg(files: &Lookup<'_>, path: &str) -> Result<Measures,
     )
 }
 
-/// Every byte of a validated MassHunter `*.cd` chromatogram directory (`masshunter::cd::measured_bytes`).
 pub(super) fn masshunter_cd(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     Ok(Measures::new().put(&Bytes(&masshunter::cd::measured_bytes(file(files, path)?)?)))
 }
 
-/// The parameters of a Bruker acquisition or processing file, each `##` entry but those that name a person or a
-/// dataset's path, which the cleaner masks.
 fn jcamp(data: &[u8]) -> Measures {
     let params = bruker::parse_jcamp(&String::from_utf8_lossy(data));
     let kept = |k: &String| {
@@ -445,22 +404,18 @@ fn jcamp(data: &[u8]) -> Measures {
     m
 }
 
-/// A Bruker acquisition file (`acqus`), which its reader refuses when it is not one.
 pub(super) fn bruker_acqus(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
     bruker::parse_acqus_bytes(data)?;
     Ok(jcamp(data))
 }
 
-/// A Bruker processing file (`procs`), which its reader refuses when it is not one.
 pub(super) fn bruker_procs(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
     bruker::parse_procs_bytes(data)?;
     Ok(jcamp(data))
 }
 
-/// A MestReNova document: each spectrum's image and axis, the bytes of each FID and processed trace it holds, and
-/// each Bruker parameter file it embeds.
 pub(super) fn mnova_document(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
     let mut m = Measures::new().put(&mnova::parse_j2k_frames(data));
@@ -476,25 +431,16 @@ pub(super) fn mnova_document(files: &Lookup<'_>, path: &str) -> Result<Measures,
     Ok(m)
 }
 
-/// The names of Bruker's acquisition and processing files: `acqus`, `acqu2s`, `procs`, `proc2s` and the like.
 pub(super) const BRUKER_ACQUS: &str = r"(^|/)(acqus?|acqu\d+s?)$";
 pub(super) const BRUKER_PROCS: &str = r"(^|/)(procs?|proc\d+s?)$";
 const BRUKER_PARAMETERS: &str = r"^(acqus?|acqu\d+s?|procs?|proc\d+s?)$";
 
-/// A file of an artifact the cleaner masked: where the lab's file sits, what it holds, and the clean copy, if masking
-/// changed it.
 pub struct Shipped<'a> {
     pub path: &'a str,
     pub lab: &'a [u8],
     pub copy: Option<&'a [u8]>,
 }
 
-/// The digest of what the reader of `files`' format measures in the file at `path`, as `changed` compares a lab's
-/// file with its copy: None when the format measures no file at `path`.
-///
-/// # Errors
-///
-/// No format reads `files`, or the reader refuses the file.
 pub fn measured(files: &[(&str, &[u8])], path: &str) -> Result<Option<[u8; 32]>, Error> {
     let format = format_of(&files.iter().map(|&(p, d)| (p, Some(d))).collect::<Vec<_>>())
         .ok_or(Error::Refused(super::NO_READER))?;
@@ -507,10 +453,6 @@ pub fn measured(files: &[(&str, &[u8])], path: &str) -> Result<Option<[u8; 32]>,
     }
 }
 
-/// The lab paths of `files` whose clean copy measures other than the lab's file (`Measure::Reads`), or that its reader
-/// cannot read though it reads the lab's file, or that differs from what the cleaner read other than by an X inside a
-/// field its reader locates (`outside`). Refuses with `UNMEASURED` when a reader cannot read a lab's file that
-/// masking changed, so the artifact is held, never shipped unchecked.
 pub fn changed(files: &[Shipped<'_>]) -> Result<Vec<String>, Error> {
     let format = format_of(
         &files
@@ -552,11 +494,6 @@ pub fn changed(files: &[Shipped<'_>]) -> Result<Vec<String>, Error> {
     Ok(out)
 }
 
-/// Whether `copy`, the clean copy of the file at `path` the cleaner read as `input`, differs from it only by an X
-/// inside a field the reader locates in it, and each file it embeds, in a MestReNova document or a zip, does too. A zip's own bytes are its members' slots and
-/// checksums, which the cleaner rewrites, so its members alone are compared; a document's are compared outside the
-/// streams it compresses. A checksum the cleaner rewrites, of a zip member (`.chk`) or of each file an OpenLab result
-/// names (`.mfx`) or a TopSpin audit trail's hash of itself (`bruker::audit_hash`), may change too.
 fn outside(format: &Format, path: &str, input: &[u8], copy: &[u8]) -> Result<bool, Error> {
     let zip = format
         .zipped()
@@ -636,7 +573,6 @@ fn outside(format: &Format, path: &str, input: &[u8], copy: &[u8]) -> Result<boo
     Ok(true)
 }
 
-/// Whether `byte`, `rel` bytes into a field in `encoding`, is part of a mask as the cleaner writes it (`clean::mask`).
 fn is_masked_byte_at(byte: u8, rel: usize, encoding: MaskEncoding) -> bool {
     match encoding {
         MaskEncoding::Zero => byte == 0,
@@ -644,7 +580,6 @@ fn is_masked_byte_at(byte: u8, rel: usize, encoding: MaskEncoding) -> bool {
     }
 }
 
-/// `spans` sorted and joined where they overlap or touch, so each byte is in one at most.
 fn merged(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     spans.sort_unstable();
     let mut out: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
@@ -657,7 +592,6 @@ fn merged(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     out
 }
 
-/// The name of a file an archive holds, after its key's `!<offset>/` (`unpack`).
 fn member_name(key: &str) -> &str {
     key.rsplit_once('!')
         .and_then(|(_, m)| m.split_once('/'))

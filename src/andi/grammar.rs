@@ -1,31 +1,21 @@
-//! The grammars of values ANDI writes as text: a timestamp, and the revision of the netCDF library that wrote a file.
-
 use super::decimal::admits;
 use crate::document::Domain;
 
-/// The zone of a timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
-    /// No zone written.
     Local,
-    /// `Z`.
     Utc,
-    /// `+hhmm` or `-hhmm`, in minutes east of UTC, within `OFFSET`.
     Offset(i16),
-    /// `-0000`: UTC, with the local offset unknown (RFC 3339, section 4.3).
     UnknownOffset,
 }
 
-/// The offsets a zone may give, in minutes east of UTC: UTC-12:00 to UTC+14:00.
 pub const OFFSET: Domain = Domain::Int {
     min: -720,
     max: 840,
 };
 
-/// The grammar of an ASTM E1947 timestamp.
 pub const STAMP: &str = "YYYYMMDDhhmmss, then nothing, Z, or +hhmm or -hhmm";
 
-/// An ASTM E1947 timestamp, `YYYYMMDDhhmmss` and an optional zone, read by the `STAMP` grammar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timestamp {
     pub year: u16,
@@ -38,8 +28,6 @@ pub struct Timestamp {
 }
 
 impl Timestamp {
-    /// The stamp in the form the [`STAMP`] grammar reads, `CHROM12.CDL`'s `YYYYMMDDhhmmss` and its zone (lines 57 and
-    /// 58), so a stamp reads back as it was stored.
     #[must_use]
     pub fn text(&self) -> String {
         let zone = match self.zone {
@@ -59,14 +47,9 @@ impl Timestamp {
     }
 }
 
-/// The netCDF library revision a file names: a dotted version, or the build date a library stamps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Revision {
-    /// Dotted parts, each within `VERSION_PART` and written with no leading zero: `3.6.3` is `[3, 6, 3]`. `2.00` is
-    /// the lab's text, since a writer would give back `2.0`.
     Version(Vec<u16>),
-    /// `VERSION of Mmm DD YYYY HH:MM:SS $`, the C compiler's build date. `space_padded` is a day under 10 written
-    /// with a leading space, as `__DATE__` writes it.
     Built {
         month: u8,
         day: u8,
@@ -78,7 +61,6 @@ pub enum Revision {
     },
 }
 
-/// The values each part of a dotted version may take.
 pub const VERSION_PART: Domain = Domain::Int { min: 0, max: 9999 };
 
 pub(super) fn digits<T: std::str::FromStr>(raw: &[u8]) -> Option<T> {
@@ -124,8 +106,6 @@ pub(super) fn timestamp(raw: &[u8]) -> Option<Timestamp> {
     .then_some(stamp)
 }
 
-/// Whether a date and time lie on the Gregorian calendar and the clock: a month of the year, a day that month has in
-/// that year, and a time of day with room for a leap second.
 pub(super) fn on_clock(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> bool {
     let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let days = match month {

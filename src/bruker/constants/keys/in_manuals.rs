@@ -1,8 +1,3 @@
-//! The known private `##$` parameter names found as a whole word in the text of "Acquisition Commands and Parameters"
-//! (H9775SA4_018) or "Processing Commands and Parameters" (v007). A short name such as `D` or `L` may match a word
-//! that is not the parameter.
-
-/// Names found in either manual, sorted for binary search.
 pub const KEYS_IN_MANUALS: &[&str] = &[
     "ABSF1",
     "ABSF2",

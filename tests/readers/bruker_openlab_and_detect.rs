@@ -1,5 +1,3 @@
-//! Integration tests for Bruker NMR, Agilent OpenLab, format detection, and downsampling.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;

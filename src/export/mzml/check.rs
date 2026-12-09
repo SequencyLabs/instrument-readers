@@ -1,24 +1,3 @@
-//! The default-deny self-check of an mzML document: every byte must be one the writer can write.
-//!
-//! The check refuses, with the byte offset and a closed reason:
-//!
-//! - any byte that is not printable ASCII or a newline, so no Chinese in any encoding and no full-width digits;
-//! - any declaration but the writer's, and any entity, character reference, comment, CDATA section, DTD or
-//!   processing instruction;
-//! - any element outside its place in the writer's tree, any element in another namespace, and any namespace
-//!   declaration but the default mzML one;
-//! - any attribute the writer does not write on that element, and any attribute value that is not, by position, a
-//!   fixed literal, an ASCII count or index, the run's [`ExportId`], `scan=N` or `chromatogram=N` from its position, or, on a `cvParam`, an accession and name pair from the writer's table with a number or empty value;
-//! - any text but whitespace between elements, and in `<binary>`, anything but canonical base64 whose length is the
-//!   array's `encodedLength` and that decodes (and inflates) to exactly the parent's `defaultArrayLength` 64-bit
-//!   floats, with no bytes after a zlib stream;
-//! - any list whose `count` differs from its children, and any spectrum or chromatogram whose arrays are not exactly
-//!   a pair the writer writes: wavelength and intensity for a spectrum, time and intensity for a chromatogram.
-//!
-//! It checks what each value may be, not which terms sit where: any term from the table may appear in any `cvParam`
-//! slot, any number of times. So it proves no string but the writer's can be in the document, and that each array
-//! has its declared length. It does not compare values with the run's; the tests do.
-
 use std::io::Read as _;
 
 use roxmltree::{Document, Node, NodeType, ParsingOptions};
@@ -30,10 +9,8 @@ use super::{
 };
 use crate::export::id::ExportId;
 
-/// The largest document the check reads: `roxmltree` keeps byte positions as `u32`.
 pub const MAX_DOCUMENT_BYTES: usize = u32::MAX as usize;
 
-/// What a document that passes the check holds: each spectrum's and each chromatogram's array length, in order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Checked {
     pub spectra: Vec<usize>,
@@ -44,7 +21,6 @@ fn fail<T>(at: usize, why: &'static str) -> Result<T, Withheld> {
     Err(Withheld::SelfCheck { at, why })
 }
 
-/// Checks that `xml` is an mzML document the writer could have written for `id`, and returns its array lengths.
 pub fn check(xml: &[u8], id: &ExportId) -> Result<Checked, Withheld> {
     if xml.len() > MAX_DOCUMENT_BYTES {
         return Err(Withheld::TooLarge);
@@ -107,8 +83,6 @@ enum Rule {
 
 const COUNT: (&str, Rule) = ("count", Rule::Count);
 
-/// The attributes an element may carry, each required, with the rule its value must meet. `cv` and `cvParam` are
-/// checked on their own.
 fn attributes(name: &str) -> &'static [(&'static str, Rule)] {
     match name {
         "mzML" => &[("version", Rule::Literal("1.1.0"))],
@@ -164,7 +138,6 @@ fn attributes(name: &str) -> &'static [(&'static str, Rule)] {
     }
 }
 
-/// The elements an element may hold.
 fn children(parent: &str) -> &'static [&'static str] {
     match parent {
         "" => &["mzML"],
@@ -201,7 +174,6 @@ fn children(parent: &str) -> &'static [&'static str] {
     }
 }
 
-/// The element a list's `count` counts.
 fn counted(list: &str) -> Option<&'static str> {
     Some(match list {
         "cvList" => "cv",
@@ -217,7 +189,6 @@ fn counted(list: &str) -> Option<&'static str> {
     })
 }
 
-/// An unsigned ASCII decimal with no sign, no leading zero and at most ten digits.
 fn unsigned(text: &str) -> Option<usize> {
     let ok = (1..=10).contains(&text.len())
         && text.bytes().all(|b| b.is_ascii_digit())
@@ -225,7 +196,6 @@ fn unsigned(text: &str) -> Option<usize> {
     ok.then(|| text.parse().ok()).flatten()
 }
 
-/// A decimal as `format!("{f64}")` writes one: an optional `-`, ASCII digits, and an optional `.` and digits.
 fn decimal(text: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let body = text.strip_prefix('-').unwrap_or(text);
@@ -238,9 +208,7 @@ fn decimal(text: &str) -> bool {
 struct Context<'a> {
     run_id: &'a str,
     out: Checked,
-    /// The `defaultArrayLength` of the spectrum or chromatogram being checked.
     array_len: usize,
-    /// The array kinds the spectrum or chromatogram being checked holds, in order.
     arrays: Vec<&'static str>,
 }
 
@@ -498,7 +466,6 @@ impl Context<'_> {
     }
 }
 
-/// A `cv` entry must be one of the writer's two, exactly.
 fn cv_entry(node: Node<'_, '_>) -> Result<(), Withheld> {
     let at = node.range().start;
     let attrs: Vec<(&str, &str)> = node.attributes().map(|a| (a.name(), a.value())).collect();

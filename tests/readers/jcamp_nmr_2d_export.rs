@@ -1,8 +1,3 @@
-//! JCAMP-DX 2D NMR export of a multidimensional experiment ([`NmrNd`]): every point of every row, the self-check, planted strings, and the goldens that nmrglue,
-//! `jcamp` and jcampconverter read.
-//!
-//! Every fixture here is synthetic: integers and decimals from arithmetic alone, with made-up parameters.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -27,14 +22,12 @@ fn id() -> ExportId {
     )
 }
 
-/// Integers in `i32`, from arithmetic alone so that every platform writes the same file.
 fn ints(n: usize, seed: i64) -> Vec<f64> {
     (0..n as i64)
         .map(|i| ((i * 7919 + seed) % 20011 - 10005) as f64 * 101.0)
         .collect()
 }
 
-/// The parts of `2rr`, `2ri`, `2ir` and `2ii`, F2 first.
 const QUADRANTS: [[Part; 2]; 4] = [
     [Part::Real, Part::Real],
     [Part::Real, Part::Imaginary],
@@ -62,7 +55,6 @@ fn params() -> NmrParams {
     }
 }
 
-/// The indirect axis of a `ser` of `size` rows acquired in `fn_mode`.
 fn indirect(size: usize, fn_mode: FnMode, spectral_width_hz: f64) -> IndirectAxis {
     IndirectAxis {
         nucleus: Nucleus::from_table("13C"),
@@ -74,20 +66,14 @@ fn indirect(size: usize, fn_mode: FnMode, spectral_width_hz: f64) -> IndirectAxi
     }
 }
 
-/// The States axis of the integer fixtures.
 fn states(size: usize) -> IndirectAxis {
     indirect(size, FnMode::States, 16_666.666_666_666_7)
 }
 
-/// The `FnMODE` codes with a sourced row timing: QF, QSEQ, TPPI, States and States-TPPI. Undefined (0) and
-/// echo-antiecho (6) have none.
 const SOURCED: std::ops::RangeInclusive<i64> = 1..=5;
 
-/// The draft's `n` for each `FnMODE` code 1 to 5, written out here rather than taken from the writer: 2 where the
-/// acquisition takes two rows for each `1 / SW_h`.
 const SW1_N: [f64; 5] = [1.0, 2.0, 2.0, 2.0, 2.0];
 
-/// The draft's `##.ACQUISITION SCHEME` for each `FnMODE` code 0 to 6.
 const SCHEMES: [Option<&str>; 7] = [
     None,
     Some("NOT PHASE SENSITIVE"),
@@ -98,22 +84,16 @@ const SCHEMES: [Option<&str>; 7] = [
     None,
 ];
 
-/// How Bruker steps `d0` in each `FnMODE` code 1 to 5, from "Pulse Programming", TopSpin 2.1 version 2.1.1, section
-/// 5.1: what `mc` divides `IN0` by at run time, and how many FIDs it acquires between `id0` statements. QSEQ and TPPI
-/// halve it and step after every FID; States and States-TPPI step after every second FID; QF steps after every FID.
 const MC: [(f64, usize); 5] = [(1.0, 1), (2.0, 1), (2.0, 1), (1.0, 2), (1.0, 2)];
 
-/// The draft's `n` for a sourced mode, from [`SW1_N`].
 fn n_of(mode: FnMode) -> f64 {
     SW1_N[(mode.code() - 1) as usize]
 }
 
-/// The `T1` of row `k` along `axis`: an even step of `1 / (n * SW_h)`.
 fn t1(axis: &IndirectAxis, k: usize) -> f64 {
     k as f64 / (n_of(axis.fn_mode) * axis.spectral_width_hz)
 }
 
-/// An experiment of `ser` on `axis`, with the integer spectrum.
 fn with_ser(ser: Ser, axis: IndirectAxis) -> NmrNd {
     NmrNd {
         ser: Some(ser),
@@ -122,7 +102,6 @@ fn with_ser(ser: Ser, axis: IndirectAxis) -> NmrNd {
     }
 }
 
-/// A `ser` of `rows` increments of `n` integer points, the extremes of `i32` at the start of the first row.
 fn int_ser(rows: usize, n: usize) -> Ser {
     let mut real = ints(rows * n, 3);
     let mut imag = ints(rows * n, 11);
@@ -136,7 +115,6 @@ fn int_ser(rows: usize, n: usize) -> Ser {
     }
 }
 
-/// A `ser` of `f32` decimals, as a vendor that stores floats writes it, with tiny, signed-zero and long values.
 fn float_ser() -> Ser {
     let decimals = |seed: i64| -> Vec<f32> {
         ints(2 * 9, seed)
@@ -167,7 +145,6 @@ fn axis(size: usize, first_ppm: f64, width_ppm: f64, reference_mhz: f64) -> Freq
     }
 }
 
-/// A processed spectrum of `rows` by `columns` integer points in every quadrant.
 fn int_spectrum(rows: usize, columns: usize) -> SpectrumNd {
     SpectrumNd {
         axes: vec![
@@ -186,7 +163,6 @@ fn int_spectrum(rows: usize, columns: usize) -> SpectrumNd {
     }
 }
 
-/// A processed `2rr` of `f64` decimals, with huge, tiny and signed-zero values.
 fn float_spectrum() -> SpectrumNd {
     let mut values: Vec<f64> = ints(3 * 7, 29).into_iter().map(|v| v / 3.0 + 0.5).collect();
     values[1] = 1.0e300;
@@ -224,7 +200,6 @@ fn float_experiment() -> NmrNd {
     }
 }
 
-/// The rows (F1) and columns (F2) of a 2D spectrum.
 fn shape(s: &SpectrumNd) -> (usize, usize) {
     (s.axes[1].size, s.axes[0].size)
 }
@@ -246,7 +221,6 @@ fn labels<'a>(bytes: &'a [u8], name: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Each data block's values as printed, the X value of each line dropped.
 fn blocks(bytes: &[u8]) -> Vec<Vec<String>> {
     let text = std::str::from_utf8(bytes).unwrap();
     let mut out: Vec<Vec<String>> = Vec::new();
@@ -265,7 +239,6 @@ fn blocks(bytes: &[u8]) -> Vec<Vec<String>> {
     out
 }
 
-/// Row `k` of `points`, rows of `n`, each value as its stored type parses it back from `printed`.
 fn same_row(printed: &[String], points: &Points, k: usize, n: usize) {
     assert_eq!(printed.len(), n);
     for (i, text) in printed.iter().enumerate() {
@@ -284,7 +257,6 @@ fn same_row(printed: &[String], points: &Points, k: usize, n: usize) {
     }
 }
 
-/// Every `ser` point is written as stored, row by row, real page then imaginary page, and the counts match.
 #[test]
 fn ser_rows_equal_the_struct() {
     for (ser, axis) in [
@@ -337,7 +309,6 @@ fn ser_rows_equal_the_struct() {
     }
 }
 
-/// Every point of every quadrant is written as stored, one page per F1 row, on the spectrum's axes.
 #[test]
 fn quadrant_rows_equal_the_struct() {
     let e = experiment();
@@ -403,8 +374,6 @@ fn quadrant_rows_equal_the_struct() {
     }
 }
 
-/// For every `FnMODE`, the draft's `SW1 = (VAR_DIM_T1 - 1) / (n * (LAST_T1 - FIRST_T1))`, computed from the written
-/// attribute table, gives the written `$F1 SW_h`, and `##.ACQUISITION SCHEME` is the draft's term for the mode.
 #[test]
 fn sw1_from_the_attribute_table_equals_sw_h_for_every_fn_mode() {
     for code in SOURCED {
@@ -455,8 +424,6 @@ fn sw1_from_the_attribute_table_equals_sw_h_for_every_fn_mode() {
     }
 }
 
-/// An echo-antiecho or undefined experiment is withheld whole, its `ser` and its quadrants, since no cited source
-/// gives how its evolution time steps.
 #[test]
 fn echo_antiecho_and_undefined_experiments_are_withheld_as_unsourced() {
     for code in [0, 6] {
@@ -488,7 +455,6 @@ fn echo_antiecho_and_undefined_experiments_are_withheld_as_unsourced() {
     assert_eq!(FnMode::default(), FnMode::Undefined);
 }
 
-/// Two quadrants of one spectrum with the same parts would share a file name, so the writer refuses them.
 #[test]
 fn a_spectrum_with_a_part_twice_is_withheld() {
     let mut e = experiment();
@@ -503,8 +469,6 @@ fn a_spectrum_with_a_part_twice_is_withheld() {
     assert!(jcamp_nmr_2d::write_quadrant(s, &s.quadrants[1], &e, &id()).is_ok());
 }
 
-/// `Measurement::NmrNd` writes through `export::write`, and counts each `ser` point once and each quadrant as a
-/// spectrum.
 #[test]
 fn the_measurement_writes_and_counts_its_files() {
     let m = Measurement::NmrNd(Box::new(experiment()));
@@ -527,7 +491,6 @@ fn the_measurement_writes_and_counts_its_files() {
     );
 }
 
-/// Each file holds only our constants, the ID, numbers and closed-table entries, whatever the struct holds.
 #[test]
 fn only_our_constants_reach_the_files() {
     for e in [experiment(), float_experiment()] {
@@ -562,7 +525,6 @@ fn only_our_constants_reach_the_files() {
     }
 }
 
-/// The self-check refuses a file whose rows, points or labels differ from what the writer writes.
 #[test]
 fn the_self_check_refuses_an_edited_file() {
     let e = experiment();
@@ -616,7 +578,6 @@ fn the_self_check_refuses_an_edited_file() {
     }
 }
 
-/// An experiment that cannot be written whole is withheld, with a reason of the NMR writer's own.
 #[test]
 fn a_broken_experiment_is_withheld() {
     let e = experiment();
@@ -695,8 +656,6 @@ fn a_broken_experiment_is_withheld() {
     );
 }
 
-/// A value's bits as hex: an `f64`'s 16 digits or an `f32`'s 8, which JSON readers in Python and JavaScript read
-/// back exactly.
 fn hex_rows(points: &Points, rows: usize) -> serde_json::Value {
     let n = points.len() / rows;
     let row = |k: usize| -> Vec<String> {
@@ -721,8 +680,6 @@ const fn stored_type(points: &Points) -> &'static str {
     }
 }
 
-/// The goldens and what a reader should find in each: the stored type, the rows' axis values, the factor that
-/// scales the stored values, and each data block's stored values in the file's order.
 fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
     let mut out = Vec::new();
     for (prefix, e) in [("int", experiment()), ("float", float_experiment())] {
@@ -784,10 +741,6 @@ fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
     out
 }
 
-/// `tests/jcamp_nmr_2d` holds what the writer writes now, and what a reader should find in it, for
-/// `tests/jcamp_nmr_2d/test_nmrglue_2d.py`, `tests/python/test_jcamp_reader.py` and
-/// `tests/jcamp_nmr_2d/jcampconverter.test.mjs`. This writes them, then fails when that changed them: check the change
-/// and commit it.
 #[test]
 fn goldens_are_current() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jcamp_nmr_2d");

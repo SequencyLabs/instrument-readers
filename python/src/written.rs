@@ -1,4 +1,3 @@
-//! Python adaptation of the byte-oriented cleaning API.
 use pyo3::{
     buffer::PyBuffer,
     exceptions::{PyKeyError, PyValueError},
@@ -7,8 +6,6 @@ use pyo3::{
 };
 use sequency_instruments::{openlab, written as w};
 
-/// A hash of what decides how the cleaner masks a file in Rust, which `build.rs` takes at build
-/// time: the `sequency-instruments` crate and this bridge.
 const SOURCE: &str = env!("SEQUENCY_INSTRUMENTS_SOURCE");
 
 pyo3::create_exception!(sequency_instruments, WrittenRefused, PyValueError);
@@ -20,7 +17,6 @@ fn error(e: w::Error) -> PyErr {
         _ => PyValueError::new_err(e.to_string()),
     }
 }
-/// The bytes of a Python buffer, borrowed when it is immutable bytes and copied otherwise.
 fn buffer(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<pyo3_bytes::PyBytes> {
     let view = PyMemoryView::from(data)?;
     let buffer = PyBuffer::<u8>::get(&view)?;
@@ -30,10 +26,7 @@ fn buffer(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<pyo3_bytes::PyByt
         Ok(buffer.to_vec(py)?.into())
     }
 }
-/// One file `written_changed` checks: its lab path and bytes, and its clean copy, if any.
 type ShippedFile<'py> = (String, Bound<'py, PyAny>, Option<Bound<'py, PyAny>>);
-/// The lab paths of an artifact's files whose clean copy fails its check (`measure::changed`), given each as a
-/// `ShippedFile`. Raises `WrittenRefused` when a reader cannot read a lab's file masking changed.
 #[pyfunction]
 fn written_changed(py: Python<'_>, files: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let files: Vec<ShippedFile<'_>> = files.extract()?;
@@ -57,8 +50,6 @@ fn written_changed(py: Python<'_>, files: &Bound<'_, PyAny>) -> PyResult<Vec<Str
         .collect();
     py.detach(|| w::measure::changed(&shipped)).map_err(error)
 }
-/// What the reader of `files`' format measures in the file at `path`, as `written_changed` compares a lab's file
-/// with its copy, or None when it measures no file there.
 #[pyfunction]
 fn written_measured(
     py: Python<'_>,
@@ -74,7 +65,6 @@ fn written_measured(
         .map(|m| m.map(|d| d.to_vec()))
         .map_err(error)
 }
-/// Each format whose reader measures a file it parses.
 #[pyfunction]
 fn written_measuring_formats() -> Vec<&'static str> {
     w::formats()
@@ -153,9 +143,6 @@ type Finding = (usize, Vec<u8>);
 type Changed = (String, pyo3_bytes::PyBytes);
 type Changes = Vec<(String, Option<Changed>, Vec<Finding>)>;
 
-/// Each parsed file of an artifact, by its path, with the content address and bytes of its clean copy when masking its
-/// person fields changed it (`written::clean`), and each person field it took out, as (offset, bytes). Read-only
-/// exporters must keep their backing storage immutable while the GIL is released.
 #[pyfunction]
 fn written_clean(py: Python<'_>, files: &Bound<'_, PyAny>) -> PyResult<Changes> {
     use ring::digest::{SHA256, digest};

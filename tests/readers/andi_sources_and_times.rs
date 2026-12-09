@@ -1,6 +1,3 @@
-//! The ANDI vocabulary cites only files a named vendor wrote, and every time reads in the unit the file gives it: the
-//! variable's `units`, else the global `retention_unit`, else seconds. Fixtures are synthetic: no lab values.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::netcdf_builder::{AttrSpec, NetCdfBuilder, f32_bytes};
@@ -9,7 +6,6 @@ use sequency_instruments::andi::{NcType, NetCdfVersion, parse_cdf};
 use sequency_instruments::document::{Document, Measurement, Source, Unit};
 use sequency_instruments::export::andi::{StoredUnit, Times};
 
-/// Every entry that cites an AIA test file cites one a named vendor wrote, and none cites another lab's file.
 #[test]
 fn cites_only_test_files_a_named_vendor_wrote() {
     let sources = document::vocabulary()
@@ -28,8 +24,6 @@ fn cites_only_test_files_a_named_vendor_wrote() {
     }
 }
 
-/// A run laid out as the Shimadzu test file `CLASSVP.CDF`: times in the global `retention_unit`, a 6-minute run
-/// sampled every 0.25 seconds, and one peak.
 fn class_vp(retention_unit: &'static str, interval: f32, retention: f32) -> Vec<u8> {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
     let points = b.dim("point_number", 4);
@@ -94,7 +88,6 @@ fn reads_each_time_in_the_retention_unit() {
     assert_eq!(dataset.peaks[0].rt_min, Some(1.5));
 }
 
-/// A time variable's own `units` overrides the global `retention_unit`.
 #[test]
 fn reads_a_time_in_its_own_units_first() {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
@@ -111,8 +104,6 @@ fn reads_a_time_in_its_own_units_first() {
     assert_eq!(doc.minutes("peak_retention_time"), Some(vec![Some(1.5)]));
 }
 
-/// A time unit scales the numbers, so one outside its table fails the read, as does a signal unit on a time. A signal
-/// unit only labels the values, so one outside its table is the lab's text and names no unit.
 #[test]
 fn refuses_a_time_unit_outside_its_table_and_keeps_another_unit_as_text() {
     for unit in ["Time - Minutes", "Time in Seconds", "SECONDS"] {

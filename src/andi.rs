@@ -1,12 +1,3 @@
-//! Pure-Rust ANDI Chromatography (ASTM E1947) reader.
-//!
-//! Extracts chromatography metadata, detector traces, and integrated peak tables from classic
-//! (`CDF\x01`) and 64-bit offset (`CDF\x02`) netCDF-3 files. Every value comes from the file's typed
-//! document ([`document::read_document`]), so a file the document refuses is refused here too. Every number is read
-//! through [`document::Variable::values`], which applies the scaling, fill and range attributes. Each text the dataset
-//! gives is a text slot's value in the review store the reader returns beside the document. The document's
-//! `ALLOWED_DROPPED`, on its `crate::document::Document` implementation, names each kind of run it drops and why.
-
 mod contract;
 pub mod decimal;
 pub mod document;
@@ -25,29 +16,19 @@ use crate::netcdf::invalid;
 pub use crate::netcdf::{DropKind, NcType, NetCdfVersion};
 use crate::types::{InstrumentMethod, InstrumentReading, Peak, Technique, Trace, VendorFormat};
 
-/// Integrated peak extracted from an ANDI Chromatography `.cdf` peak table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AndiPeak {
-    /// Retention time at the peak apex in minutes.
     pub rt_min: Option<f64>,
-    /// Integrated peak area in detector units.
     pub area: Option<f64>,
-    /// Relative area percentage across integrated peaks.
     pub area_pct: Option<f64>,
-    /// Peak height above baseline in detector units.
     pub height: Option<f64>,
-    /// Peak width in minutes, when present.
     pub width_min: Option<f64>,
-    /// Peak start time in minutes, when present.
     pub start_time_min: Option<f64>,
-    /// Peak end time in minutes, when present.
     pub end_time_min: Option<f64>,
-    /// Compound name assigned to this peak, when present.
     pub compound: Option<String>,
 }
 
 impl AndiPeak {
-    /// Converts this ANDI peak into the crate's unified [`Peak`].
     #[must_use]
     pub fn into_peak(self) -> Peak {
         Peak {
@@ -60,48 +41,30 @@ impl AndiPeak {
     }
 }
 
-/// Full parsed ANDI Chromatography netCDF-3 dataset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AndiDataset {
-    /// NetCDF-3 binary format version (`CDF\x01` or `CDF\x02`).
     pub version: NetCdfVersion,
-    /// Sample name from the `sample_name` global attribute.
     pub sample_name: Option<String>,
-    /// Operator name from `operator_name`.
     pub operator_name: Option<String>,
-    /// Detection method name from `detection_method_name`.
     pub detection_method_name: Option<String>,
-    /// Raw `injection_date_time_stamp` global attribute, when present.
     pub injection_date_time_stamp: Option<String>,
-    /// Normalized acquisition timestamp from `dataset_date_time_stamp` or `injection_date_time_stamp`.
     pub acquired_at: Option<String>,
-    /// Detector name from `detector_name`.
     pub detector_name: Option<String>,
-    /// Experiment title from `experiment_title`.
     pub experiment_title: Option<String>,
-    /// Source file reference from `source_file_reference`.
     pub source_file_reference: Option<String>,
-    /// Detector signal unit from `detector_unit`.
     pub detector_unit: Option<String>,
-    /// Acquisition delay time in seconds (`actual_delay_time`).
     pub delay_time_s: Option<f64>,
-    /// Total run duration in seconds (`actual_run_time_length`).
     pub run_time_length_s: Option<f64>,
-    /// Sampling interval in seconds (`actual_sampling_interval`).
     pub sampling_interval_s: Option<f64>,
-    /// Integrated peaks from the ANDI peak table.
     pub peaks: Vec<AndiPeak>,
-    /// Extracted chromatogram traces.
     pub traces: Vec<Trace>,
 }
 
-/// Parses an ANDI Chromatography netCDF-3 `.cdf` buffer into an [`AndiDataset`].
 pub fn parse_cdf(data: &[u8]) -> Result<AndiDataset> {
     let Decoded { document, review } = document::read_document(data)?;
     from_document(&document, &review)
 }
 
-/// The dataset a decoded ANDI document and its review store give.
 fn from_document(doc: &AndiDocument, review: &ReviewTexts) -> Result<AndiDataset> {
     let global_str = |name: &str| doc.global(name).and_then(|v| text(v, review));
     let sample_name = global_str("sample_name");
@@ -152,7 +115,6 @@ fn from_document(doc: &AndiDocument, review: &ReviewTexts) -> Result<AndiDataset
     })
 }
 
-/// Parses an ANDI Chromatography netCDF-3 `.cdf` file into a unified [`InstrumentReading`].
 pub fn read_cdf(data: &[u8]) -> Result<InstrumentReading> {
     let dataset = parse_cdf(data)?;
     let method_name = dataset
@@ -175,9 +137,6 @@ pub fn read_cdf(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// The detector trace, with its times in minutes by `AndiDocument::time_unit`: each point at its listed time, else at
-/// the stored delay plus its index times the stored sampling interval. A point with neither is left out: no time is
-/// derived in their place.
 fn build_chromatogram_trace(
     doc: &AndiDocument,
     detector_name: Option<&str>,
@@ -285,7 +244,6 @@ fn parse_peak_table(doc: &AndiDocument, review: &ReviewTexts) -> Result<Vec<Andi
     Ok(peaks)
 }
 
-/// The text of a value, trimmed, or None when it is not text or is blank.
 fn text(values: &Values, review: &ReviewTexts) -> Option<String> {
     let Values::Chars(chars) = values else {
         return None;
@@ -299,7 +257,6 @@ fn var_attr_str(var: &Variable, name: &str, review: &ReviewTexts) -> Option<Stri
     var.attribute(name).and_then(|v| text(v, review))
 }
 
-/// The rows of a `CHAR` variable, each trimmed, or empty when the variable is absent.
 fn var_strings(doc: &AndiDocument, name: &str, review: &ReviewTexts) -> Vec<String> {
     let Some(Data::Rows(rows)) = doc.variable(name).map(|v| &v.data) else {
         return Vec::new();
@@ -309,7 +266,6 @@ fn var_strings(doc: &AndiDocument, name: &str, review: &ReviewTexts) -> Vec<Stri
         .collect()
 }
 
-/// Every element of a numeric variable, read through `Variable::values`: None where it holds no value.
 fn numbers(var: &Variable) -> Result<Vec<Option<f64>>> {
     var.values().ok_or_else(|| {
         invalid(format!(
@@ -326,7 +282,6 @@ fn read_optional_num_vec(doc: &AndiDocument, name: &str) -> Result<Option<Vec<Op
     numbers(var).map(Some)
 }
 
-/// Each value of time variable `name` in minutes, by `AndiDocument::minutes`, rounded to six decimals.
 fn minutes(doc: &AndiDocument, name: &str) -> Option<Vec<Option<f64>>> {
     Some(
         doc.minutes(name)?
@@ -336,7 +291,6 @@ fn minutes(doc: &AndiDocument, name: &str) -> Option<Vec<Option<f64>>> {
     )
 }
 
-/// Normalizes an ASTM E1947 compact timestamp (`YYYYMMDDhhmmss[±hhmm|Z]`) to RFC 3339 when possible.
 fn normalize_andi_timestamp(raw: &str) -> String {
     let trimmed = raw.trim();
     let bytes = trimmed.as_bytes();

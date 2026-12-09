@@ -1,20 +1,3 @@
-//! Pure-Rust byte-complete reader and by-field mask selector for Thermo Finnigan v66 `.raw` runs
-//! and `.sld` sequence files.
-//!
-//! Walks every section of a v66 `.raw` run or `.sld` sequence from byte 0 to EOF, assigning every
-//! byte to a typed [`FieldKind`] (including embedded OLE2 method files, auxiliary/status
-//! controllers, scan data packets, scan index, trailers, and tune data). See `src/thermo/README.md`
-//! for the full binary specification.
-//!
-//! [`read_raw_document`] decodes the full measurement into a typed [`ThermoRawDocument`]: every
-//! scan with its arrays, and every controller's status log as channels.
-//!
-//! Also provides Python-facing metadata views (`parse_run`, `parse_run_head`, `parse_sequence`,
-//! `read_raw`) and
-//! ranged-read helpers (`ms_header_offset`, `ms_header_ranges`, `decode_scan_range`,
-//! `decode_scan_index`, `decode_peak_record`, `decode_peak_pairs`) built on the single shared
-//! parser in `src/thermo/parser.rs`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 mod cursor;
@@ -43,7 +26,6 @@ use crate::types::{InstrumentMethod, InstrumentReading, Technique, Trace, Vendor
 pub const MAGIC: &[u8] = types::MAGIC;
 const FILETIME_EPOCH_DIFF_SECS: i64 = 11_644_473_600;
 
-/// One sample row from a Thermo Finnigan `.raw` run or `.sld` sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ThermoRow {
@@ -54,7 +36,6 @@ pub struct ThermoRow {
     pub method: String,
 }
 
-/// Parsed Thermo Finnigan `.raw` or `.sld` metadata header and sample rows.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ThermoFile {
@@ -67,7 +48,6 @@ pub struct ThermoFile {
     pub minutes: Option<(f64, f64)>,
 }
 
-/// Scan index summary from a Thermo Finnigan `.raw` mass spectrometer controller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThermoScans {
     pub minutes: Vec<f64>,
@@ -76,7 +56,6 @@ pub struct ThermoScans {
     pub data_offset: u64,
 }
 
-/// One strongest ion extracted from a Thermo GC-MS `.raw` run (strictly numeric).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ThermoIon {
@@ -138,9 +117,6 @@ fn logins_set(logins: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Parses the header, sample row, scan count, and instrument model of a whole Thermo `.raw` run
-/// through its typed document. A file the document refuses, including one cut short, fails with
-/// the document's error. [`parse_run_head`] reads a buffer that may stop early.
 pub fn parse_run(data: &[u8]) -> Result<ThermoFile> {
     let doc = read_raw_document(data)?;
     let ms = ms_controller(&doc);
@@ -162,10 +138,6 @@ pub fn parse_run(data: &[u8]) -> Result<ThermoFile> {
     })
 }
 
-/// Parses the same fields as [`parse_run`] from only a run's leading headers: the `FileHeader`,
-/// sample row, `RawFileInfo` and the MS `RunHeader` and `InstID`, where the buffer holds them. It
-/// reads neither scans nor logs, so it also reads a run cut short, and it vouches for nothing
-/// past those headers. A caller that needs the measurement reads the document.
 pub fn parse_run_head(data: &[u8]) -> Result<ThermoFile> {
     let prefix = parser::parse_run_prefix(data)?;
     Ok(ThermoFile {
@@ -179,8 +151,6 @@ pub fn parse_run_head(data: &[u8]) -> Result<ThermoFile> {
     })
 }
 
-/// Parses the header and all sample rows from a Thermo `.sld` sequence file using the shared
-/// byte-complete v66 parser.
 pub fn parse_sequence(data: &[u8]) -> Result<ThermoFile> {
     let doc = parse_sld_document(data)?;
     Ok(ThermoFile {
@@ -194,7 +164,6 @@ pub fn parse_sequence(data: &[u8]) -> Result<ThermoFile> {
     })
 }
 
-/// Returns the `(offset, length)` byte ranges to read scan bounds and index pointers from an MS run header.
 pub fn ms_header_ranges(header_offset: u64) -> Result<((u64, usize), (u64, usize))> {
     let bounds_off = header_offset
         .checked_add(types::RUN_HEADER_SCAN_BOUNDS as u64)
@@ -205,7 +174,6 @@ pub fn ms_header_ranges(header_offset: u64) -> Result<((u64, usize), (u64, usize
     Ok(((bounds_off, 8), (index_off, 16)))
 }
 
-/// Decodes the 8-byte scan bounds and 16-byte index/data pointers into `(index_offset, index_bytes, data_offset)`.
 pub fn decode_scan_range(bounds: &[u8], pointers: &[u8]) -> Result<(u64, usize, u64)> {
     if bounds.len() < 8 || pointers.len() < 16 {
         return Err(truncated());
@@ -224,12 +192,10 @@ pub fn decode_scan_range(bounds: &[u8], pointers: &[u8]) -> Result<(u64, usize, 
     ))
 }
 
-/// Returns the mass spectrometer run header file offset (controller type 0), if present.
 pub fn ms_header_offset(data: &[u8]) -> Result<Option<u64>> {
     Ok(parser::parse_run_prefix(data)?.ms_header_offset)
 }
 
-/// Decodes raw 88-byte scan index entries into retention times (min), TIC values, and peak offsets.
 pub fn decode_scan_index(entries: &[u8], data_offset: u64) -> Result<ThermoScans> {
     if !entries.len().is_multiple_of(SCAN_ENTRY_LEN) {
         return Err(InstrumentError::InvalidThermo(
@@ -258,7 +224,6 @@ pub fn decode_scan_index(entries: &[u8], data_offset: u64) -> Result<ThermoScans
     })
 }
 
-/// Decodes a 56-byte scan peak record into `(relative_start, byte_len)`.
 pub fn decode_peak_record(record: &[u8]) -> Result<(u32, u32)> {
     if record.len() < PEAK_RECORD_LEN {
         return Err(truncated());
@@ -273,7 +238,6 @@ pub fn decode_peak_record(record: &[u8]) -> Result<(u32, u32)> {
     Ok((header.peaks_start, header.peaks_bytes))
 }
 
-/// Decodes packed little-endian `f32` `(m/z, intensity)` peak pairs.
 pub fn decode_peak_pairs(bytes: &[u8]) -> Result<(Vec<f64>, Vec<f64>)> {
     let (mz, intensity) = types::peak_pairs(bytes).ok_or_else(|| {
         InstrumentError::InvalidThermo("peak pairs byte length is not a multiple of 8".to_owned())
@@ -284,7 +248,6 @@ pub fn decode_peak_pairs(bytes: &[u8]) -> Result<(Vec<f64>, Vec<f64>)> {
     ))
 }
 
-/// Parses a complete Thermo Finnigan `.raw` file into a unified [`InstrumentReading`].
 pub fn read_raw(data: &[u8]) -> Result<InstrumentReading> {
     let doc = read_raw_document(data)?;
     let ms = ms_controller(&doc);
@@ -336,9 +299,6 @@ fn sparse_median(entries: &[(usize, f64)], n: usize) -> f64 {
     }
 }
 
-/// Extracts up to `max_ions` strongest background-subtracted ions from a Thermo GC-MS `.raw` run,
-/// mirroring `sequency_engine.instruments.ms.strongest_ions` (0.1 Da binning, median subtraction,
-/// 5-scan smoothing, 1.5 Da deduplication).
 pub fn strongest_ions(data: &[u8], max_ions: usize) -> Result<Vec<ThermoIon>> {
     const SMOOTH: usize = 5;
     const SKIP_START_MIN: f64 = 0.3;

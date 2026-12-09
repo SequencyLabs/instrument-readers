@@ -1,19 +1,10 @@
-//! A decimal number an ANDI file writes as text (`Decimal`), and how a domain admits a number read as `f64`.
-//!
-//! A number a file stores as digits in text is parsed into a `Decimal`; its digit string is never kept, and a writer
-//! formats the text from the number.
-
 use crate::document::{Domain, Value};
 
-/// Any finite number.
 pub const FINITE: Domain = Domain::Decimal {
     min: f64::MIN,
     max: f64::MAX,
 };
 
-/// Whether `domain` admits `value`, a netCDF number of any type widened to `f64`: an integer domain admits a whole
-/// number within its bounds, and a decimal domain a finite number within its bounds. A grammar's values are text,
-/// which its own parser checks, so a grammar admits no `f64`.
 #[must_use]
 pub fn admits(domain: Domain, value: f64) -> bool {
     match domain {
@@ -27,8 +18,6 @@ pub fn admits(domain: Domain, value: f64) -> bool {
     }
 }
 
-/// A decimal number written in text: `mantissa` × 10^-`scale`. `1734.50` is mantissa 173450 at scale 2, so a writer
-/// gives back the same digits. Only `Decimal::parse` makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decimal {
     mantissa: i64,
@@ -36,12 +25,8 @@ pub struct Decimal {
 }
 
 impl Decimal {
-    /// The most significant digits a decimal holds, so its `f64` value is exact to the last digit.
     pub const MAX_DIGITS: usize = 15;
 
-    /// The decimal `raw` writes, `-?[0-9]+(\.[0-9]+)?` with at most 15 digits, when `domain` admits it and `raw` is
-    /// in canonical form: the text `Decimal::text` gives back. None when `raw` is not one, so `007`, `-0` and `00.5`,
-    /// whose digits a writer would not give back, stay text.
     pub fn parse(raw: &[u8], domain: Domain) -> Option<Self> {
         let re = crate::written::pattern!(regex::bytes::Regex, r"\A-?[0-9]+(?:\.[0-9]+)?\z");
         if !re.is_match(raw) {
@@ -69,19 +54,16 @@ impl Decimal {
         (decimal.text().as_bytes() == raw && admits(domain, decimal.value())).then_some(decimal)
     }
 
-    /// The number, as the nearest `f64`.
     #[must_use]
     pub fn value(self) -> f64 {
         self.mantissa as f64 / 10f64.powi(i32::from(self.scale))
     }
 
-    /// The digits after the point.
     #[must_use]
     pub const fn scale(self) -> u8 {
         self.scale
     }
 
-    /// The decimal formatted as text, with `scale` digits after the point.
     #[must_use]
     pub fn text(self) -> String {
         let sign = if self.mantissa < 0 { "-" } else { "" };

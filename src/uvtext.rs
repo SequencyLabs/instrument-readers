@@ -1,18 +1,8 @@
-//! Pure-Rust reader for plain-text UV-Vis exports
-//! (`.all`, `.sca`, `.xls`, and `.txt`).
-//!
-//! Each export format is parsed line by line and column by column from byte `0` to `EOF`,
-//! assigning every byte to a typed [`ByteSpan`]. Unknown headers, mismatched column counts,
-//! non-numeric measurement cells, invalid UTF-8 bytes, or trailing garbage fail closed with
-//! the exact byte offset. Raw GBK `.sca` and `.xls` exports must be decoded to UTF-8 before
-//! calling [`parse_document`].
-
 use crate::binary::decode_text_auto;
 use crate::document::Encoding;
 use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentReading, Technique, Trace, VendorFormat, prominent_peaks};
 
-/// One UV-Vis absorbance peak (strictly numeric wavelength in nm and absorbance).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct UvPeak {
@@ -20,7 +10,6 @@ pub struct UvPeak {
     pub absorbance: f64,
 }
 
-/// Strictly ASCII header metadata from a UV `.txt` spectrum export (drops sample name for PII safety).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct UvTextHeader {
@@ -28,62 +17,41 @@ pub struct UvTextHeader {
     pub acquired_at: String,
 }
 
-/// Parsed tabular UV-Vis export with ascending wavelengths and one absorbance column per scan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UvTextTable {
-    /// Ascending wavelengths in nanometers.
     pub wavelengths: Vec<f64>,
-    /// Absorbance columns in column-major order (`num_scans` vectors of length `wavelengths.len()`).
     pub scans: Vec<Vec<f64>>,
 }
 
-/// Which UV text export sub-format a file uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UvTextKind {
-    /// Multi-scan tab-separated wavelength table (`.all`).
     All,
-    /// Peak/valley summary table (`.sca`).
     Sca,
-    /// Single-scan tab-separated spectrum table saved with a `.xls` extension (really text).
     Xls,
-    /// Comma-separated spectrum export with 3-line metadata header (`.txt`).
     Txt,
 }
 
-/// Text encoding detected for a UV text export buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StringEncoding {
-    /// Pure 7-bit ASCII text.
     Ascii,
-    /// UTF-8 text (for example a GBK `.sca` or `.xls` once decoded).
     Utf8,
 }
 
-/// Semantic role of a string token within a UV text export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StringRole {
-    /// Column header label (such as `No.`, `WL(nm)`, or Chinese column names in `.sca`/`.xls`).
     ColumnHeader,
-    /// Fixed mode or peak/valley type keyword (`SPECTRUM`, `A`, `T`, `E`, `Apex`, `Vale`, `Label`, `_`).
     Keyword,
-    /// Timestamp token (`HH:MM:SS:mmm` in `.xls` or `#YYYY-MM-DD HH:MM:SS#` in `.txt`).
     Timestamp,
-    /// Lab-typed sample name or sample ID (column 1 in `.xls`, line 1 in `.txt`).
     SampleName,
 }
 
-/// High-level byte classification assigned to every byte range of a UV text export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
-    /// Delimiters (`\t`, `,`, `\r`, `\n`), padding spaces, or blank cells.
     Fixed,
-    /// ASCII integer or floating-point number cell.
     Number,
-    /// String token with encoding and semantic role.
     String(StringEncoding, StringRole),
 }
 
-/// One typed, non-empty byte span within a UV text export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteSpan {
     pub start: usize,
@@ -91,7 +59,6 @@ pub struct ByteSpan {
     pub kind: FieldKind,
 }
 
-/// One typed string token extracted during parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StringField {
     pub start: usize,
@@ -100,7 +67,6 @@ pub struct StringField {
     pub role: StringRole,
 }
 
-/// Complete byte-for-byte structured parse of a UV text export (`.all`, `.sca`, `.xls`, `.txt`).
 #[derive(Debug, Clone)]
 pub struct ParsedUvText {
     pub kind: UvTextKind,
@@ -112,7 +78,6 @@ pub struct ParsedUvText {
 }
 
 impl ParsedUvText {
-    /// Verifies that `self.spans` partitions `[0..self.doc_len)` with no gaps and no overlaps.
     pub fn verify_full_coverage(&self) -> Result<()> {
         match crate::binary::coverage_gap(self.spans.iter().map(|s| (s.start, s.end)), self.doc_len)
         {
@@ -168,7 +133,6 @@ fn is_hash_timestamp(bytes: &[u8]) -> bool {
         && bytes[18..20].iter().all(u8::is_ascii_digit)
 }
 
-/// Validates that `data` is either pure ASCII or valid UTF-8 with no NUL bytes.
 fn detect_encoding(data: &[u8]) -> Result<StringEncoding> {
     if data.contains(&0) {
         return Err(err(
@@ -185,7 +149,6 @@ fn detect_encoding(data: &[u8]) -> Result<StringEncoding> {
     Err(err(0, "invalid UTF-8 encoding for UV export"))
 }
 
-/// Splits `data` into `(content_start, content_end, line_end_with_newline)` tuples covering `[0..data.len())`.
 fn split_lines_exact(data: &[u8]) -> Vec<(usize, usize, usize)> {
     let mut out = Vec::new();
     let mut pos = 0;
@@ -207,7 +170,6 @@ fn split_lines_exact(data: &[u8]) -> Vec<(usize, usize, usize)> {
     out
 }
 
-/// Splits a line slice `data[start..end]` on `sep`, returning `(cell_start, cell_end)` byte offsets.
 fn split_cells(data: &[u8], start: usize, end: usize, sep: u8) -> Vec<(usize, usize)> {
     let mut cells = Vec::new();
     let mut cstart = start;
@@ -262,8 +224,6 @@ fn is_xls_header_line(line: &[u8]) -> bool {
     line == XLS_UTF8
 }
 
-/// Parses a UV text export (`.all`, `.sca`, `.xls`, or `.txt`) completely from byte 0 to EOF,
-/// assigning every byte to a typed [`ByteSpan`].
 pub fn parse_document(kind: UvTextKind, data: &[u8]) -> Result<ParsedUvText> {
     if data.is_empty() {
         return Err(err(0, "empty UV text export"));
@@ -748,7 +708,6 @@ fn parse_txt(
     Ok(point_count)
 }
 
-/// Parses a plain-text UV-Vis export into a [`UvTextTable`].
 pub fn parse_uvtext(data: &[u8]) -> Result<UvTextTable> {
     let text = decode_text_auto(data);
     let mut rows: Vec<(f64, Vec<f64>)> = Vec::new();
@@ -808,7 +767,6 @@ pub fn parse_uvtext(data: &[u8]) -> Result<UvTextTable> {
     Ok(UvTextTable { wavelengths, scans })
 }
 
-/// Parses a plain-text UV-Vis export into a unified [`InstrumentReading`].
 pub fn read_uvtext(data: &[u8]) -> Result<InstrumentReading> {
     let table = parse_uvtext(data)?;
     let traces = table
@@ -831,7 +789,6 @@ pub fn read_uvtext(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses the strictly ASCII mode and acquisition timestamp from a UV `.txt` spectrum export.
 pub fn parse_txt_header(data: &[u8]) -> Result<UvTextHeader> {
     let text = Encoding::detect(data).decode(data);
     let bytes = text.as_bytes();
@@ -849,7 +806,6 @@ pub fn parse_txt_header(data: &[u8]) -> Result<UvTextHeader> {
     Ok(UvTextHeader { mode, acquired_at })
 }
 
-/// Extracts `Apex` peak rows from a UV `.sca` peak/valley summary table (GBK or UTF-8).
 pub fn parse_sca_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<UvPeak>> {
     let text = Encoding::detect(data).decode(data);
     let bytes = text.as_bytes();
@@ -882,7 +838,6 @@ pub fn parse_sca_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<UvPeak>> {
     Ok(peaks)
 }
 
-/// Extracts up to `max_peaks` prominent λ_max absorbance peaks from the first scan of a UV `.all` table.
 pub fn extract_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<UvPeak>> {
     if max_peaks == 0 {
         return Ok(Vec::new());

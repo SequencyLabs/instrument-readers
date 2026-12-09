@@ -1,23 +1,3 @@
-//! Byte-complete parser for Agilent MassHunter OLE2 method (`*.stg`) files.
-//!
-//! Every MassHunter `.m` acquisition method folder contains an OLE2 Compound File (`<id>_<n>.stg`,
-//! such as `191_1.stg`) holding two streams:
-//! - `\x01CompObj` (92-byte Agilent `AgtMSMethod0.0` vendor constant, in the mini-stream)
-//! - `MSMETHOD` (regular FAT stream holding a 56-byte header, `n` Table-1 time segments of 280 COM
-//!   `VARIANT`s, `n` Table-2 time segments of 120 COM `VARIANT`s, and a 15-variant real-time plot
-//!   tail section)
-//!
-//! Every byte from 0 to EOF is accounted for: OLE2 header, FAT, MiniFAT, directory entries,
-//! mini-stream container, `\x01CompObj`, every header/variant byte of `MSMETHOD`, zero stream
-//! slack, and unallocated (`FREESECT`) sectors. Unknown OLE2 structure, unexpected streams,
-//! non-zero stream slack, unknown variant tags, or strings in unknown variant slots are refused.
-//!
-//! [`select_fields_to_mask`] selects:
-//! - any non-vendor or path/Han `TuneFile` string (`Table 1`, slot 37) for UTF-16LE in-place
-//!   masking (preserving length and trailing NUL)
-//! - all non-zero unallocated (`FREESECT`) sectors so deleted method copies from Windows COM
-//!   transactional saves cannot leak
-
 use crate::binary::{read_f64_le, read_i16_le, read_i32_le, read_u16_le, read_u32_le, read_u64_le};
 use crate::error::{InstrumentError, Result};
 use crate::ole::{self, OLE_MAGIC};
@@ -37,16 +17,13 @@ const ENTRY_ROOT: u8 = 5;
 
 const MINI_CUTOFF: u32 = 4096;
 
-/// Windows FILETIME bounds (1995-01-01 to 2100-01-01 UTC) accepted for Root Entry `mtime`.
 const FILETIME_1995: u64 = 124_333_920_000_000_000;
 const FILETIME_2100: u64 = 157_469_184_000_000_000;
 
-/// Root storage CLSID `{47D84106-639C-496B-A3D8-3C05E68B8982}` (`AgtMSMethod0.0`).
 const ROOT_CLSID: [u8; 16] = [
     0x06, 0x41, 0xD8, 0x47, 0x9C, 0x63, 0x6B, 0x49, 0xA3, 0xD8, 0x3C, 0x05, 0xE6, 0x8B, 0x89, 0x82,
 ];
 
-/// Exact 92-byte `\x01CompObj` stream written by Agilent MassHunter `AgtMSMethod0.0`.
 const COMP_OBJ_BYTES: [u8; 92] = [
     0x01, 0x00, 0xFE, 0xFF, 0x03, 0x0A, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x06, 0x41, 0xD8, 0x47,
     0x9C, 0x63, 0x6B, 0x49, 0xA3, 0xD8, 0x3C, 0x05, 0xE6, 0x8B, 0x89, 0x82, 0x0F, 0x00, 0x00, 0x00,
@@ -105,7 +82,6 @@ struct StgStringField {
     masked: bool,
 }
 
-/// Fully parsed `.stg` compound file with byte-for-byte coverage accounting.
 #[derive(Debug, Clone)]
 pub struct ParsedStg {
     file_len: usize,
@@ -117,13 +93,11 @@ pub struct ParsedStg {
 }
 
 impl ParsedStg {
-    /// Number of time segments declared in `MSMETHOD`.
     #[must_use]
     pub fn segment_count(&self) -> u32 {
         self.segment_count
     }
 
-    /// Returns the `TuneFile` string values across all time segments.
     pub fn tune_files(&self) -> impl Iterator<Item = &str> {
         self.strings
             .iter()
@@ -131,7 +105,6 @@ impl ParsedStg {
             .map(|s| s.text.as_str())
     }
 
-    /// Returns all parsed string texts in `MSMETHOD` order.
     pub fn string_texts(&self) -> impl Iterator<Item = &str> {
         self.strings.iter().map(|s| s.text.as_str())
     }
@@ -1104,9 +1077,6 @@ fn parse_msmethod(
     Ok(n1)
 }
 
-/// Parses an Agilent MassHunter `*.stg` OLE2 file byte for byte from 0 to EOF, failing closed on
-/// any unknown OLE2 structure, unexpected stream, non-zero stream slack, unknown variant type, or
-/// string in an unknown slot.
 pub fn parse_stg(data: &[u8]) -> Result<ParsedStg> {
     let mut spans = Vec::new();
     let (fat_sectors, first_dir, first_minifat, num_minifat) =
@@ -1390,10 +1360,6 @@ fn should_mask_string(field: &StgStringField) -> bool {
     }
 }
 
-/// Selects every physical `(start, end)` byte range in a parsed `*.stg` file that should be masked:
-/// - non-zero `Root Entry` modification timestamp (`mtime`, 8 bytes)
-/// - custom/path/Han `TuneFile` strings in `MSMETHOD` (keeping Agilent standard vendor tune names)
-/// - unallocated (`FREESECT`) OLE2 sectors (to remove stale data from Windows COM transactional saves)
 #[must_use]
 pub(crate) fn select_fields_to_mask(data: &[u8], doc: &ParsedStg) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -1418,8 +1384,6 @@ pub(crate) fn select_fields_to_mask(data: &[u8], doc: &ParsedStg) -> Vec<(usize,
     out
 }
 
-/// Returns every byte of a `*.stg` file with all maskable string spans and unallocated sectors
-/// zeroed out, for invariant measurement comparison (`written::measure::masshunter_stg`).
 pub(crate) fn measured_bytes(data: &[u8]) -> Result<Vec<u8>> {
     let doc = parse_stg(data)?;
     let mut out = data.to_vec();

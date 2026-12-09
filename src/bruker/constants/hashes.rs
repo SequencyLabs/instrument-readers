@@ -1,10 +1,5 @@
-//! SHA-256 allowlists for verified Bruker TopSpin vendor constant files and
-//! preprocessed pulse-program bodies (after normalizing `# <line> "<path>"` directives).
-
 use sha2::{Digest, Sha256};
 
-/// Verified raw Bruker vendor constant files (`lists/pp/*`, `lists/cpd/*`, `au/src/*`,
-/// `lists/form/*`, and standalone `pulseprogram`/`cpdprg2`), sorted by hex SHA-256.
 pub const VENDOR_RAW_SHA256: &[&str] = &[
     "01bac92ab5f3f7fee28acae7c9c7bba34d1fa8eaed93fa0b3f7599a16224c07a",
     "02388e8e042c7af9184176e2f6225f5efdc8d1928c3dae34e3de7f4eb8ffec4e",
@@ -116,9 +111,6 @@ pub const VENDOR_RAW_SHA256: &[&str] = &[
     "ffd62e9ab95c4999342763b3c2890876a2c739bf2f39aeb8abffe7f0d272db08",
 ];
 
-/// Verified preprocessed pulse-program bodies (`pulseprogram.precomp`, `pulseprogram`,
-/// `stanprogram*`) after normalizing every `# <line> "<path>"` path to `<PATH>`,
-/// sorted by hex SHA-256.
 pub const PRECOMP_BODY_SHA256: &[&str] = &[
     "080b9247e66e788bf3a92d01d424629beedba21c968b228988a8c2d588a2b3b1",
     "0d34603501532d2d167f8734643b9359894614c6e67eb20c5dcb964b43676d96",
@@ -177,7 +169,6 @@ pub const PRECOMP_BODY_SHA256: &[&str] = &[
     "ea1ac548e32a1955f806e973d73279c185401d844d05d2a9f286fe18b3f77d1e",
 ];
 
-/// Computes lowercase hex SHA-256 of `data`.
 #[must_use]
 pub fn sha256_hex(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
@@ -189,14 +180,12 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex
 }
 
-/// Returns whether `data` matches a verified Bruker vendor constant file.
 #[must_use]
 pub fn is_vendor_constant(data: &[u8]) -> bool {
     let hex = sha256_hex(data);
     VENDOR_RAW_SHA256.binary_search(&hex.as_str()).is_ok()
 }
 
-/// Returns whether a normalized preprocessed pulse-program body matches a verified Bruker body.
 #[must_use]
 pub fn is_verified_precomp_body(normalized: &[u8]) -> bool {
     let hex = sha256_hex(normalized);

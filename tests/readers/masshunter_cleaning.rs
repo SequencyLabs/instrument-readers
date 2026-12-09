@@ -1,7 +1,3 @@
-//! Synthetic unit and integration tests for byte-complete MassHunter XML and `QualResult.bin`
-//! parsing, role-based masking through the real `written::Cleaner` + `written::measure::changed`,
-//! round-trip idempotency, Chinese-text handling, empty-value key checks, and fail-closed probes.
-
 #![allow(clippy::unwrap_used)]
 
 use sequency_instruments::masshunter::{
@@ -9,9 +5,6 @@ use sequency_instruments::masshunter::{
 };
 use sequency_instruments::written;
 
-/// Runs a MassHunter artifact through the real `written::clean`, verifies `written::measure::changed`
-/// reports zero differences, verifies cleaning the output a second time is idempotent, and returns
-/// the cleaned bytes for `target_path`.
 fn clean_via_real_cleaner(files: &[(&str, &[u8])], target_path: &str) -> Vec<u8> {
     let out = written::clean(files).unwrap();
     let shipped: Vec<written::measure::Shipped<'_>> = files
@@ -65,7 +58,6 @@ fn clean_xml(path: &str, xml: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Minimal MS-NRBF stream builder for synthetic `QualResult.bin` tests.
 struct NrbfBuilder {
     buf: Vec<u8>,
 }

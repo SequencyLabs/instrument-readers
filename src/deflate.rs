@@ -1,14 +1,7 @@
-//! Text deflated back into the stream it came from, at exactly that stream's size, so the bytes around it keep their
-//! offsets: a MestReNova file table's zlib stream, or an OpenLab zip member's raw deflate. Both compress with zlib-rs,
-//! so a stream is the same on every run while its version stays.
-
 use zlib_rs::adler32::adler32;
 use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Method, Strategy, compress_bound};
 
-/// An empty stored deflate block: a byte of the 3 bits that start it and the padding after them, then the length 0
-/// and its complement.
 const EMPTY_STORED: [u8; 5] = [0, 0, 0, 0xff, 0xff];
-/// The final block that ends a sync-flushed stream in 2 to 6 bytes.
 const FINAL_BLOCKS: [&[u8]; 5] = [
     b"\x03\0",
     b"\x02\x0c\0",
@@ -17,10 +10,6 @@ const FINAL_BLOCKS: [&[u8]; 5] = [
     b"\x02\x04\0\0\xff\xff",
 ];
 
-/// `text` as a zlib stream of exactly `size` bytes: as zlib-rs compresses it when one level gives that size, else
-/// compressed as tightly as it can and padded with empty deflate blocks before the end, which takes 7 bytes or more,
-/// else a zlib header and adler32 around raw deflate of the size between them (`raw`), which pads before the data, to
-/// the bit. `None` when it does not fit.
 pub(crate) fn zlib(text: &[u8], size: usize) -> Option<Vec<u8>> {
     sync_padded(text, size).or_else(|| {
         let body = raw(text, size.checked_sub(ZLIB_HEADER.len() + 4)?)?;
@@ -28,7 +17,6 @@ pub(crate) fn zlib(text: &[u8], size: usize) -> Option<Vec<u8>> {
     })
 }
 
-/// The zlib header of a stream compressed at the best level with a 32 KiB window, which every inflater reads.
 const ZLIB_HEADER: [u8; 2] = [0x78, 0xda];
 
 fn sync_padded(text: &[u8], size: usize) -> Option<Vec<u8>> {
@@ -57,9 +45,6 @@ fn sync_padded(text: &[u8], size: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// `text` as raw deflate of exactly `size` bytes, level by level from 9 with the default strategy, then the filtered
-/// and the fixed: sync-flushed and padded with empty blocks after it when it leaves two bytes or more, else the stream
-/// as it finishes, with empty blocks before it (`shifted`). `None` when it does not fit.
 pub(crate) fn raw(text: &[u8], size: usize) -> Option<Vec<u8>> {
     let strategies = [Strategy::Default, Strategy::Filtered, Strategy::Fixed];
     strategies
@@ -84,12 +69,6 @@ pub(crate) fn raw(text: &[u8], size: usize) -> Option<Vec<u8>> {
         })
 }
 
-/// `stream`, raw deflate of `text` that starts on a byte, made exactly `size` bytes by what comes before its data:
-/// empty stored blocks, 5 bytes each; one group of up to 3 empty fixed-code blocks ended by an empty stored block, 6,
-/// 7 or 9 bytes; empty fixed-code blocks, 10 bits each; and, when its first block is dynamic, unused code length codes
-/// added to that block, 3 bits each. When the stream is one block, that block can also be made non-final and an empty
-/// final stored block put after it. The bits shift the data, so a gap of 2 bytes or more is filled whatever bit the
-/// data ends on, and one of a byte when the bits allow. A stream is given only once it inflates back to `text`.
 fn shifted(text: &[u8], stream: &[u8], size: usize) -> Option<Vec<u8>> {
     let data: Vec<bool> = stream
         .iter()
@@ -158,26 +137,22 @@ fn shifted(text: &[u8], stream: &[u8], size: usize) -> Option<Vec<u8>> {
     None
 }
 
-/// An empty non-final fixed-code block, as the bits that write it: its header, then the end-of-block code.
 const EMPTY_FIXED: [bool; 10] = [
     false, true, false, false, false, false, false, false, false, false,
 ];
 
-/// `bits` followed by an empty stored block, the last of its stream when `last`.
 fn stored(bits: &mut Vec<bool>, last: bool) {
     bits.extend([last, false, false]);
     bits.resize(bits.len().next_multiple_of(8), false);
     bits.extend((0..32).map(|i| i >= 16));
 }
 
-/// The number written in `bits`, least significant first.
 fn number(bits: &[bool]) -> usize {
     bits.iter()
         .rev()
         .fold(0, |n, &bit| n << 1 | usize::from(bit))
 }
 
-/// Whether `stream` is raw deflate that ends at its last byte and gives `text`.
 fn inflates_to(stream: &[u8], text: &[u8]) -> bool {
     let mut inflate = flate2::Decompress::new(false);
     let mut out = Vec::with_capacity(text.len() + 1);
@@ -188,7 +163,6 @@ fn inflates_to(stream: &[u8], text: &[u8]) -> bool {
         && out == text
 }
 
-/// `body`, a sync-flushed stream, ended at exactly `size` bytes by empty stored blocks and a final block.
 fn padded(mut body: Vec<u8>, size: usize) -> Option<Vec<u8>> {
     let pad = size.checked_sub(body.len() + 2)?;
     body.extend(EMPTY_STORED.repeat(pad / 5));
@@ -196,7 +170,6 @@ fn padded(mut body: Vec<u8>, size: usize) -> Option<Vec<u8>> {
     Some(body)
 }
 
-/// What zlib-rs writes for each input in turn, each flushed as it says.
 fn compressed(config: DeflateConfig, steps: &[(&[u8], DeflateFlush)]) -> Option<Vec<u8>> {
     let mut deflate = Deflate::new_with_config(config);
     let total: usize = steps.iter().map(|(input, _)| input.len()).sum();
@@ -225,8 +198,6 @@ mod tests {
             .collect()
     }
 
-    /// As zlib-rs compresses it when a level gives that size, 41 to 44 bytes here, else padded with empty deflate
-    /// blocks, which takes 7 bytes or more, from 48, and 45 to 47 by padding before the data.
     #[test]
     fn an_embedded_file_deflates_into_exactly_its_stream() {
         let text = b"##OWNER= XXXXXXXX\n##$NUC1= <1H>\n".repeat(20);
@@ -245,8 +216,6 @@ mod tests {
         }
     }
 
-    /// The clean hash is the same on every run only while zlib-rs compresses the same, so a new version that changes
-    /// it fails here, and organize cleans every document again under a new version of the format.
     #[test]
     fn an_embedded_file_compresses_to_the_same_bytes() {
         let parameters = b"##TITLE= Parameter file, TopSpin 4.5.0\n##OWNER= XXXXXXXX\n".repeat(8);
@@ -255,7 +224,6 @@ mod tests {
         assert_eq!(hash(&zlib(&nucleus, 41).unwrap()), "d3ab2b5f6df4b8bb");
     }
 
-    /// Random letters deflate to 78 bytes at the least, and fill any slot from there.
     #[test]
     fn a_deflated_member_fills_any_slot_it_compresses_into() {
         let mut state = 1u32;
@@ -296,8 +264,6 @@ mod tests {
         assert_eq!(out, text);
     }
 
-    /// The review's case: a masked OpenLab `.acaml` that compresses 4 bytes under the slot its lab copy left, too
-    /// few for empty blocks after a sync flush.
     #[test]
     fn a_member_a_few_bytes_under_its_slot_fills_it() {
         let acaml = |login: &str| {

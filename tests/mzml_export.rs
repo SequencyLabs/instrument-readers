@@ -1,9 +1,3 @@
-//! The mzML writer for UV and diode-array absorbance runs: golden documents, fidelity, and that nothing but its own bytes can reach or survive in its output.
-//!
-//! The golden documents under `tests/fixtures/mzml/` and their `.json` expectations are what `tests/python/test_mzml.py`
-//! reads back with pyteomics and validates against the mzML 1.1.0 XSD. Regenerate them with
-//! `UPDATE_MZML_FIXTURES=1 cargo test -p sequency-instruments --test mzml_export`.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::Read as _;
@@ -18,8 +12,6 @@ use sequency_instruments::export::mzml::{
 use sequency_instruments::export::{AbsorbanceRoute, absorbance_route};
 use serde_json::json;
 
-/// The release name the golden documents' runs carry: the TypeID specification's example UUID, as step 1's first
-/// analysis.
 const RUN_ID: &str = "prod_01h2e8kqvbfwea724h75qc655w-S1-01";
 
 fn id() -> ExportId {
@@ -30,8 +22,6 @@ fn id() -> ExportId {
     )
 }
 
-/// Strings a lab file could hold: names, a notebook code, Chinese as UTF-8 and as GBK and UTF-16 bytes read wrongly,
-/// full-width digits, and paths.
 fn planted() -> Vec<String> {
     let gbk = [0xD5u8, 0xC5, 0xC8, 0xFD];
     let utf16: Vec<u16> = "张三".encode_utf16().collect();
@@ -65,7 +55,6 @@ fn ramp(n: usize, start: f64, step: f64) -> Vec<f64> {
     (0..n).map(|i| start + step * i as f64).collect()
 }
 
-/// Values that exercise every bit of a 64-bit float: extremes, subnormals, signed zero and an f32's widening.
 fn awkward() -> Vec<f64> {
     vec![
         0.0,
@@ -185,8 +174,6 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mzml")
 }
 
-/// A document without what may change while the writer does not: its software version, and its arrays' encoded bytes,
-/// which a zlib upgrade can change. Their decoded values are compared on their own.
 fn skeleton(xml: &[u8]) -> String {
     let text = std::str::from_utf8(xml).unwrap();
     let text = regex::Regex::new(r#"<software id="sequency_instruments" version="[^"]*">"#)
@@ -244,8 +231,6 @@ fn golden_documents_match_and_are_regenerated_on_request() {
     }
 }
 
-/// Every spectrum's and chromatogram's arrays, decoded from the document.
-/// A spectrum's or chromatogram's two arrays.
 type Pair = [Vec<f64>; 2];
 
 fn read_back(xml: &[u8]) -> (Vec<Pair>, Vec<Pair>) {
@@ -355,7 +340,6 @@ fn every_spectrum_chromatogram_and_point_is_written_bit_for_bit() {
     }
 }
 
-/// The values of every `cvParam` with this accession, parsed back as numbers.
 fn scalars(xml: &str, accession: &str) -> Vec<f64> {
     let doc = Document::parse(xml).unwrap();
     doc.descendants()
@@ -364,8 +348,6 @@ fn scalars(xml: &str, accession: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Every scalar reads back with its exact bits: a spectrum's time and its lowest and highest wavelengths, and a
-/// chromatogram's detection wavelength.
 #[test]
 fn every_scalar_is_written_bit_for_bit() {
     let mut values = awkward();
@@ -445,7 +427,6 @@ fn replace_once(doc: &str, from: &str, to: &str) -> String {
     doc.replacen(from, to, 1)
 }
 
-/// Rewrites a binary array's base64, and its encodedLength, with `f` applied to its decoded bytes.
 fn rebinary(doc: &str, f: impl Fn(Vec<u8>) -> Vec<u8>) -> String {
     let start = doc.find("<binaryDataArray encodedLength=\"").unwrap();
     let open = doc[start..].find("<binary>").unwrap() + start + "<binary>".len();
@@ -481,7 +462,6 @@ fn rebinary(doc: &str, f: impl Fn(Vec<u8>) -> Vec<u8>) -> String {
     )
 }
 
-/// The reason the self-check gives for each tampering.
 const EXPECTED: &[(&str, &str)] = &[
     (
         "a name for a term's name",

@@ -1,6 +1,3 @@
-//! Reductions that reproduce NumPy's results bit for bit, so Rust fast paths match the Python ones.
-
-/// `np.argmax`: the index of the first maximum, or of the first NaN.
 pub(crate) fn argmax(values: impl Iterator<Item = f64>) -> usize {
     let mut best = f64::NEG_INFINITY;
     let mut index = 0;
@@ -16,8 +13,6 @@ pub(crate) fn argmax(values: impl Iterator<Item = f64>) -> usize {
     index
 }
 
-/// `np.sum` of contiguous float64 values: pairwise in blocks of 128 over eight lanes, buffered in
-/// chunks of 8192.
 pub(crate) fn pairwise_sum(values: &[f64]) -> f64 {
     fn pairwise(v: &[f64]) -> f64 {
         if v.len() < 8 {

@@ -1,5 +1,3 @@
-//! Shimadzu LabSolutions `.lcd` run and `.lcm` method reader: properties, method/gradient, peak tables, and chromatograms.
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -35,27 +33,18 @@ const PEAK_RECORD_MIN_LEN: usize = 32;
 const STATUS_RECORD_LEN: usize = 64;
 const FILETIME_UNIX_DIFF_SECS: i64 = 11_644_473_600;
 
-/// Run summary extracted directly from a Shimadzu `.lcd` compound file.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ShimadzuRun {
-    /// UTC injection time as an ISO-8601 string, if recorded.
     pub injected: Option<String>,
-    /// Trimmed sample name from `File Property`, unless empty or masked with `X`.
     pub sample_name: Option<String>,
-    /// Data file basename from `File Property`, if non-empty.
     pub data_file: Option<String>,
-    /// Method file basename from `File Property`, if non-empty.
     pub method_file: Option<String>,
-    /// Instrument model label, such as `"Shimadzu CBM-20A"`.
     pub instrument: String,
-    /// Parsed acquisition method parameters embedded in the `.lcd` file.
     pub method: InstrumentMethod,
-    /// Peaks from Ch1 (or the first available `PT-*` table).
     pub peaks: Vec<Peak>,
 }
 
-/// Classifies an already-parsed OLE2 container as a Shimadzu `.lcd` run or `.lcm` method file.
 #[must_use]
 pub fn classify(ole: &OleFile<'_>) -> Option<VendorFormat> {
     let is_run_stream = |path: &str| {
@@ -84,7 +73,6 @@ pub fn classify(ole: &OleFile<'_>) -> Option<VendorFormat> {
         .map(|_| VendorFormat::ShimadzuLcd)
 }
 
-/// Parses a Shimadzu `.lcd` compound file into a [`ShimadzuRun`] summary.
 pub fn read_run(data: &[u8]) -> Result<ShimadzuRun> {
     let ole = OleFile::parse(data)?;
     let props = parse_properties(&ole.require_stream(FILE_PROPERTY_STREAM)?);
@@ -107,13 +95,11 @@ pub fn read_run(data: &[u8]) -> Result<ShimadzuRun> {
     })
 }
 
-/// Parses a Shimadzu `.lcm` method file into a unified [`InstrumentReading`].
 pub fn read_lcm(data: &[u8]) -> Result<InstrumentReading> {
     let ole = OleFile::parse(data)?;
     read_lcm_ole(&ole)
 }
 
-/// Parses a Shimadzu `.lcm` method file from an already-opened [`OleFile`].
 pub fn read_lcm_ole(ole: &OleFile<'_>) -> Result<InstrumentReading> {
     if !ole.stream_names().any(|p| p.starts_with(GUMM_PREFIX)) {
         return Err(InstrumentError::InvalidShimadzu(
@@ -133,13 +119,11 @@ pub fn read_lcm_ole(ole: &OleFile<'_>) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses a Shimadzu `.lcd` compound file into a unified [`InstrumentReading`].
 pub fn read_lcd(data: &[u8]) -> Result<InstrumentReading> {
     let ole = OleFile::parse(data)?;
     read_lcd_ole(&ole)
 }
 
-/// Parses a Shimadzu `.lcd` from an already-opened [`OleFile`].
 pub fn read_lcd_ole(ole: &OleFile<'_>) -> Result<InstrumentReading> {
     let run = LcdRun::read(ole, &read_optional_properties(ole));
     Ok(InstrumentReading {
@@ -154,7 +138,6 @@ pub fn read_lcd_ole(ole: &OleFile<'_>) -> Result<InstrumentReading> {
     })
 }
 
-/// What both `.lcd` readers take from the `File Property` stream and the method and peak streams.
 struct LcdRun {
     acquired_at: Option<String>,
     sample_name: Option<String>,
@@ -188,9 +171,6 @@ fn read_optional_properties(ole: &OleFile<'_>) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// Extracts key-value XML leaf fields from a Shimadzu `File Property` stream.
-///
-/// Decodes `@StoX@` hex strings using GB18030 and preserves the first occurrence of each tag.
 #[must_use]
 pub fn parse_properties(stream: &[u8]) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
@@ -246,7 +226,6 @@ fn decode_property_value(raw: &[u8]) -> String {
     raw.iter().map(|&b| b as char).collect()
 }
 
-/// Converts a Windows `FILETIME` split across two signed 32-bit decimal strings into ISO-8601 UTC.
 #[must_use]
 pub fn parse_filetime(low: Option<&str>, high: Option<&str>) -> Option<String> {
     let lo_str = low?.trim();
@@ -282,7 +261,6 @@ pub fn parse_filetime(low: Option<&str>, high: Option<&str>) -> Option<String> {
     }
 }
 
-/// Decodes a Shimadzu `inj_vol` property (`@FtoX@` big-endian IEEE-754 float hex or decimal).
 #[must_use]
 pub fn parse_inj_vol(raw: &str) -> Option<f64> {
     let trimmed = raw.trim();
@@ -295,7 +273,6 @@ pub fn parse_inj_vol(raw: &str) -> Option<f64> {
     (val.is_finite() && val >= 0.0).then_some(val)
 }
 
-/// Parses one detector channel's binary `PT-*` peak table (`VER1` 20-byte or legacy 8-byte header).
 #[must_use]
 pub fn parse_peak_table(stream: &[u8]) -> Vec<Peak> {
     if stream.len() < 8 {
@@ -348,7 +325,6 @@ pub fn parse_peak_table(stream: &[u8]) -> Vec<Peak> {
         .collect()
 }
 
-/// Decodes one delta-encoded chromatogram sub-block into cumulative `i64` intensities.
 pub fn decode_deltas(sub_block: &[u8]) -> Result<Vec<i64>> {
     let mut out = Vec::with_capacity(sub_block.len());
     let mut acc = 0i64;
@@ -385,7 +361,6 @@ pub fn decode_deltas(sub_block: &[u8]) -> Result<Vec<i64>> {
     Ok(out)
 }
 
-/// Parses a raw chromatogram stream into `(minutes, raw_values)`.
 pub fn parse_trace(stream: &[u8]) -> Result<(Vec<f64>, Vec<i64>)> {
     if stream.len() < TRACE_HEADER_LEN {
         return Err(InstrumentError::InvalidShimadzu(
@@ -422,23 +397,15 @@ pub fn parse_trace(stream: &[u8]) -> Result<(Vec<f64>, Vec<i64>)> {
     Ok((minutes, values))
 }
 
-/// Extracts chromatogram traces from a Shimadzu `.lcd` byte slice.
-///
-/// Prefers `PDA 3D Raw Data/Max Plot` when non-empty; otherwise reads each `Chromatogram Ch<n>`.
 pub fn chromatograms(data: &[u8]) -> Result<Vec<Trace>> {
     let ole = OleFile::parse(data)?;
     chromatograms_ole(&ole)
 }
 
-/// Extracts chromatogram traces from an already-parsed [`OleFile`].
 pub fn chromatograms_ole(ole: &OleFile<'_>) -> Result<Vec<Trace>> {
     chromatogram_streams(ole.stream_names(), |name| Ok(ole.stream(name)))
 }
 
-/// Reads the allocation tables and chromatogram streams of an OLE2 file by byte range.
-///
-/// Before reading the first stream of the PDA trace or of the detector channels, it prefetches
-/// every stream of that trace family together with its status stream.
 pub fn chromatograms_ranged(src: &mut impl ReadAt) -> Result<Vec<Trace>> {
     let streams = ole::read_layout(src)?.streams;
     let mut prefetched = Vec::new();
@@ -460,7 +427,6 @@ pub fn chromatograms_ranged(src: &mut impl ReadAt) -> Result<Vec<Trace>> {
     })
 }
 
-/// The streams one chromatogram source reads: the PDA's Max Plot or the detector channels.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TraceFamily {
     Pda,

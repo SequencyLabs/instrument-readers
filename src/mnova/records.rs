@@ -1,5 +1,3 @@
-//! The records of a MestReNova document that hold what a person typed, beyond its file table and parameter rows.
-
 use super::rich::{gbk, rich};
 use super::{MnovaEmbedded, MnovaRow, NULL_STR, invalid, parse_embedded, parse_rows};
 use memchr::memmem;
@@ -16,9 +14,6 @@ const LAST_DAY: u32 = 2_488_070;
 const TIME_SPECS: [u8; 5] = [0, 1, 2, 3, 0xFF];
 const LONGEST_PATH: usize = 2048;
 
-/// Where a string sits that a record holds, what the record calls it, its text, and for a table's cell the text of
-/// the cell before it in its row. A kind is `path`, `login`, `host` or `file name`, or of rich text `text` between
-/// tags outside a table, `cell` in a table, or `attribute` for an attribute's value no style or layout gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MnovaField {
     pub start: usize,
@@ -29,8 +24,6 @@ pub struct MnovaField {
     pub wide: bool,
 }
 
-/// What the reader knows of a document: its embedded files, its parameter rows, and the strings its other records
-/// hold.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MnovaDocument {
     pub embedded: Vec<MnovaEmbedded>,
@@ -38,19 +31,6 @@ pub struct MnovaDocument {
     pub fields: Vec<MnovaField>,
 }
 
-/// The document's records:
-///
-/// - each history record's header: MestReNova's name, its build and version, the computer's system and name
-///   (`host`), then per record its length and name, a UUID, the login that made it, and the time as a Julian day,
-///   milliseconds and a time spec. MestReNova 6 writes the header once, at the document's start
-/// - a double after a header of 25 bytes the reader knows no more of (`SHIFT`), a chemical shift in ppm on every
-///   document seen, such as 76.9
-/// - a property's key and a QVariant double, and a processing setting's double, whose bytes can read as 8-bit text
-/// - a `Filename` property, as a string key and a QVariant string
-/// - a path string, and the rich text of a note or a table, whose text between tags MestReNova shows: UTF-16, or
-///   8-bit text in GBK
-///
-/// Fails on a record that does not parse, or a file table stream that does not inflate ([`InstrumentError::CorruptStream`](crate::InstrumentError::CorruptStream)).
 pub fn document(content: &[u8]) -> Result<MnovaDocument> {
     let embedded = parse_embedded(content)?;
     let rows = parse_rows(content)?;
@@ -157,8 +137,6 @@ fn field(span: (usize, usize), kind: &'static str, text: String, wide: bool) -> 
     }
 }
 
-/// Where the text of the Qt string at `at` sits: empty after its length when there is none. A wide string is
-/// UTF-16, so its byte length is even.
 fn qt_string(content: &[u8], at: usize, wide: bool) -> Result<(usize, usize)> {
     let size = read_u32_be(content, at)
         .ok_or_else(|| invalid(format!("the document ends before byte {}", at + 4)))?;
@@ -172,11 +150,8 @@ fn qt_string(content: &[u8], at: usize, wide: bool) -> Result<(usize, usize)> {
     Ok((at + 4, end))
 }
 
-/// A history record's start, where its login sits, and where its time ends.
 type HistoryRecord = (usize, (usize, usize), usize);
 
-/// Each history record's start, where its login sits, and where its time ends: its length, its name in 8 bits, a
-/// UUID, the login, and the time as a Julian day, milliseconds and a time spec.
 fn history(content: &[u8]) -> Result<Vec<HistoryRecord>> {
     let mut found = Vec::new();
     for at in 0..content.len() {
@@ -219,14 +194,10 @@ fn history(content: &[u8]) -> Result<Vec<HistoryRecord>> {
     Ok(found)
 }
 
-/// Whether `text` is the characters a person types: printable ASCII and Latin-1, Greek, punctuation, and CJK.
 fn is_text(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| text_unit(c.into()))
 }
 
-/// Whether `c` is Chinese as sequency_chinese defines it: Han, or `FORMS`, the CJK symbols and punctuation block and
-/// the halfwidth and fullwidth forms block. Rust's regex reads scripts but not blocks, so the two blocks are given by
-/// their bounds, which are sequency_chinese's `FORMS` (db/test_english.py checks they match).
 fn is_chinese(c: char) -> bool {
     crate::written::pattern!(
         regex::Regex,
@@ -240,7 +211,6 @@ fn text_unit(c: u32) -> bool {
         || char::from_u32(c).is_some_and(is_chinese)
 }
 
-/// UTF-16 big-endian, each unpaired surrogate as U+FFFD.
 fn utf_16(bytes: &[u8]) -> String {
     char::decode_utf16(utf16_units(bytes, u16::from_be_bytes))
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))

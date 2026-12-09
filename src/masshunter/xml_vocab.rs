@@ -1,7 +1,3 @@
-//! Closed vendor vocabularies for Agilent MassHunter XML documents.
-
-/// Exact closed vendor strings for non-syntax-validated `ValueRule::Vendor` XML fields.
-/// Sorted by `(root_tag, schema_path)` for binary search.
 pub(super) const VENDOR_EXACT_VALUES: &[(&str, &str, &[&str])] = &[
     (
         "ActualsDef",
@@ -1710,8 +1706,6 @@ pub(super) const VENDOR_EXACT_VALUES: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// Exact closed English vendor UI strings for `ValueRule::Localized` XML fields.
-/// Chinese text in these fields is checked against `LOCALIZED_ZH_VALUES`; any other ASCII fails closed.
 pub(super) const LOCALIZED_ASCII_VALUES: &[(&str, &str, &[&str])] = &[
     (
         "DSRdlReport",
@@ -2639,7 +2633,6 @@ pub(super) const LOCALIZED_ASCII_VALUES: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// Closed set of `DSRdlReport/Section/ParameterID` keys.
 pub(super) const DSRDL_PARAM_IDS: &[&str] = &[
     "AcquireRawReference",
     "AcquireRawSignal",
@@ -2754,7 +2747,6 @@ pub(super) const DSRDL_PARAM_IDS: &[&str] = &[
     "UseSolventTypes",
 ];
 
-/// Closed non-numeric English values for `DSRdlReport/Section/ParameterValue` by `ParameterID`.
 pub(super) const DSRDL_PARAM_ENUMS: &[(&str, &[&str])] = &[
     ("AcquireRawReference", &["No"]),
     ("AcquireRawSignal", &["No"]),
@@ -2838,7 +2830,6 @@ pub(super) const DSRDL_PARAM_ENUMS: &[(&str, &[&str])] = &[
     ("UseSolventTypes", &["Yes"]),
 ];
 
-/// Closed set of `NewDataSet/SectionInfo/ID` keys.
 pub(super) const NEWDATASET_SECTION_IDS: &[&str] = &[
     "AutoRecalibration",
     "AverageScans",
@@ -2928,7 +2919,6 @@ pub(super) const NEWDATASET_SECTION_IDS: &[&str] = &[
     "ionPolarity",
 ];
 
-/// Closed non-numeric values for `NewDataSet/SectionInfo/Value` by `SectionInfo/ID`.
 pub(super) const NEWDATASET_ENUMS: &[(&str, &[&str])] = &[
     ("ComponentModel", &["G6530A"]),
     ("ComponentName", &["MS Q-TOF"]),
@@ -2971,7 +2961,6 @@ pub(super) enum DevCfgParamKind {
     Path,
 }
 
-/// Closed set of `DeviceConfigInformation/Parameter/ResourceID` keys and their value kinds.
 pub(super) const DEVCFG_PARAM_RULES: &[(&str, DevCfgParamKind)] = &[
     ("Position_Name", DevCfgParamKind::LabTyped),
     ("Position_Number", DevCfgParamKind::Number),
@@ -3053,7 +3042,6 @@ pub(super) const DEVCFG_PARAM_RULES: &[(&str, DevCfgParamKind)] = &[
     ("Tag_State", DevCfgParamKind::TagState),
 ];
 
-/// Closed set of `Method` `Parameter/@id` keys whose values are masked as `LabTyped`.
 pub(super) const METHOD_LAB_PARAM_IDS: &[&str] = &[
     "AcquisitionMethodReportTemplate",
     "AnalysisReportTemplate",
@@ -3101,7 +3089,6 @@ pub(super) const METHOD_LAB_PARAM_IDS: &[&str] = &[
     "Worklist",
 ];
 
-/// Closed set of non-numeric vendor enum values for `Method` `Parameter/@id` keys.
 pub(super) const METHOD_PARAM_ENUMS: &[(&str, &[&str])] = &[
     (
         "AbundanceFilterType",
@@ -3248,8 +3235,6 @@ pub(super) const METHOD_PARAM_ENUMS: &[(&str, &[&str])] = &[
     ("WidthType", &["Default"]),
 ];
 
-/// Closed zh-CN vendor strings for Agilent-localized XML fields (sorted for `binary_search`).
-/// Chinese values in this set are kept; any other Chinese text fails closed.
 pub(super) const LOCALIZED_ZH_VALUES: &[(&str, &str, &[&str])] = &[
     (
         "DSRdlReport",
@@ -3981,7 +3966,6 @@ pub(super) const LOCALIZED_ZH_VALUES: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-/// Closed zh-CN vendor enum values for `DSRdlReport/Section/ParameterValue` by `ParameterID`.
 pub(super) const DSRDL_PARAM_ZH_ENUMS: &[(&str, &[&str])] = &[
     ("AcquireRawReference", &["否"]),
     ("AcquireRawSignal", &["否"]),

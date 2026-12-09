@@ -1,21 +1,3 @@
-"""The Python `jcamp` 1.2.2 reader reads every JCAMP-DX golden the writers write, and finds every point bit for bit.
-
-The goldens are `tests/jcamp_spectrum` (infrared and UV/Vis), `tests/jcamp_nmr` (1D NMR) and `tests/jcamp_nmr_2d` (2D NMR),
-each with `expected.json`,
-which `cargo test` writes and keeps current. Every value is synthetic.
-
-`jcamp` reads an `(X++(Y..Y))` file into arrays, scaled by `##YFACTOR`. It gives no arrays for an NTUPLES file, such
-as an NMR FID: it keeps only the last page's lines, as text, under the `##DATA TABLE` label. For those, this test
-splits the pages out of the file and parses each data line with `jcamp.jcamp_parse`, the tokenizer `jcamp` reads every
-data line with. That tokenizer is what misread exponent form: it reads `1e-7` as `1`, `-5` and `-7`. Every golden
-holds a value near 1e-7.
-nmrglue, in `tests/jcamp_nmr/test_nmrglue.py`, is the reader that checks the NMR goldens as files.
-
-A point stored as `f32` prints as the shortest decimal that parses back to it as an `f32`. Its expected value here is
-that decimal, found with numpy, parsed as a float and scaled by `##YFACTOR`, as `jcamp` does; the test also checks
-the decimal parses back to the stored bits.
-"""
-
 import datetime
 import json
 import struct
@@ -73,7 +55,6 @@ def test_jcamp_reads_every_point_of_each_spectrum(name):
 
 
 def pages(path: Path) -> list[list[float]]:
-    """Each `##DATA TABLE` page's y values, every data line parsed by `jcamp.jcamp_parse`, its x value dropped."""
     out: list[list[float]] = []
     in_page = False
     for line in path.read_text().splitlines():

@@ -1,20 +1,5 @@
-//! The closed tables of the measurement document (`document`): each entry a value and its [`Source`].
-//!
-//! A source is a page of a Bruker TopSpin manual ([`Source::VendorDoc`]), a file of Bruker's TopSpin example data
-//! ([`Source::VendorExample`]) with the copy it was read from pinned to a full commit, or a published description by
-//! someone else ([`Source::Published`]): an open NMR reader's code, pinned to a full commit and never its test data, or a
-//! catalogue page. A lab's files are never a source, and nor is an open reader's test data. A value missing from a table
-//! reads as a text slot.
-
 use crate::document::{Entry, Source};
 
-/// Nuclei (`NUC1` to `NUC8`, `AXNUC`, `LOCNUC` and the like), each with its source.
-///
-/// This and the tables after it are the closed tables of the measurement document (`document.rs`). Every entry records
-/// its source: a page of a Bruker TopSpin manual, an open NMR reader's code pinned to a commit, or a file of Bruker's
-/// own example data, named by its example set. A lab's files are never a source, and neither is an open reader's test
-/// data. A value missing from a table reads as
-/// a text slot.
 pub const NUCLEI: &[Entry<&str>] = &[
     Entry::new(
         "119Sn",
@@ -156,7 +141,6 @@ pub const NUCLEI: &[Entry<&str>] = &[
     ),
 ];
 
-/// Solvents (`SOLVENT`), each with its source, spelled as the source writes it.
 pub const SOLVENTS: &[Entry<&str>] = &[
     Entry::new(
         "Acetone",
@@ -202,7 +186,6 @@ pub const SOLVENTS: &[Entry<&str>] = &[
     ),
 ];
 
-/// Pulse programs (`PULPROG`), each with its source.
 pub const PULSE_PROGRAMS: &[Entry<&str>] = &[
     Entry::new(
         "cosycwgppsqf",
@@ -452,7 +435,6 @@ pub const PULSE_PROGRAMS: &[Entry<&str>] = &[
     ),
 ];
 
-/// Acquisition AU programs (`AUNM`), each with its source.
 pub const AU_PROGRAMS: &[Entry<&str>] = &[
     Entry::new(
         "au_getlcosy",
@@ -480,7 +462,6 @@ pub const AU_PROGRAMS: &[Entry<&str>] = &[
     ),
 ];
 
-/// Processing AU programs (`AUNMP`), each with its source.
 pub const PROCESSING_AU_PROGRAMS: &[Entry<&str>] = &[Entry::new(
     "proc_1d",
     Source::VendorDoc(
@@ -488,7 +469,6 @@ pub const PROCESSING_AU_PROGRAMS: &[Entry<&str>] = &[Entry::new(
     ),
 )];
 
-/// Scaling region files (`SREGLST`), each with its source. The manual names only `1H.CDCl3`; any other is a text slot.
 pub const SCALING_REGION_FILES: &[Entry<&str>] = &[Entry::new(
     "1H.CDCl3",
     Source::VendorDoc(
@@ -496,7 +476,6 @@ pub const SCALING_REGION_FILES: &[Entry<&str>] = &[Entry::new(
     ),
 )];
 
-/// Shaped pulses (`SPNAM`), each with its source. A shape no Bruker source names is a text slot.
 pub const SHAPES: &[Entry<&str>] = &[Entry::new(
     "Q3.1000",
     Source::VendorDoc(
@@ -504,7 +483,6 @@ pub const SHAPES: &[Entry<&str>] = &[Entry::new(
     ),
 )];
 
-/// Composite pulse decoupling programs (`CPDPRG`), each with its source.
 pub const DECOUPLING_PROGRAMS: &[Entry<&str>] = &[
     Entry::new(
         "garp",
@@ -526,7 +504,6 @@ pub const DECOUPLING_PROGRAMS: &[Entry<&str>] = &[
     ),
 ];
 
-/// Standard parameter sets, the values of `EXP`, each with its source.
 pub const PARAMETER_SETS: &[Entry<&str>] = &[
     Entry::new(
         "C13CPD",
@@ -542,7 +519,6 @@ pub const PARAMETER_SETS: &[Entry<&str>] = &[
     ),
 ];
 
-/// Values of the JCAMP-DX `##JCAMPDX=`, `##DATATYPE=` and `##ORIGIN=` records, each with its source.
 pub const JCAMP_HEADERS: &[Entry<&str>] = &[
     Entry::new(
         "5.0",
@@ -564,7 +540,6 @@ pub const JCAMP_HEADERS: &[Entry<&str>] = &[
     ),
 ];
 
-/// The entry of `table`, one of the sourced tables above, whose value is `value`.
 #[must_use]
 pub fn sourced(table: &'static [Entry<&'static str>], value: &str) -> Option<&'static str> {
     table
@@ -590,7 +565,6 @@ mod sourced_tables {
         JCAMP_HEADERS,
     ];
 
-    /// The commit and path after `@` in `source`, when it pins one: the commit must be a full 40-character hash.
     fn pinned(source: &str) -> Option<(&str, &str)> {
         let (_, rest) = source.split_once('@')?;
         let (commit, path) = rest.split_once(':')?;
@@ -604,7 +578,6 @@ mod sourced_tables {
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 
-    /// Whether `path` lies under a directory of tests, fixtures or data.
     fn under_test_data(path: &str) -> bool {
         let dirs: Vec<&str> = path.split('/').collect();
         dirs[..dirs.len().saturating_sub(1)].iter().any(|d| {
@@ -615,13 +588,6 @@ mod sourced_tables {
         })
     }
 
-    /// Each table is sorted for binary search, and each entry's source is one a reviewer can find again:
-    ///
-    /// - a Bruker manual page;
-    /// - a published description: an open reader's code at a full commit, never under a test, fixture or data
-    ///   directory, or a catalogue page;
-    /// - a file of Bruker's TopSpin example data, named by its example set and file, with the copy read pinned to a
-    ///   full commit.
     #[test]
     fn every_entry_is_sorted_and_sourced() {
         for table in TABLES {
@@ -652,7 +618,6 @@ mod sourced_tables {
         assert_eq!(sourced(SOLVENTS, "my solvent"), None);
     }
 
-    /// A test, fixture or data path fails the rule for open-reader code, and a short commit fails every pin.
     #[test]
     fn the_rule_refuses_test_data_and_short_commits() {
         assert!(under_test_data("tests/fixtures/acqus"));

@@ -1,7 +1,3 @@
-//! JCAMP-DX NMR export: fidelity of every point, the self-check, planted strings and an independent parser.
-//!
-//! Every fixture here is synthetic: a decaying complex sinusoid and a Lorentzian line, with made-up parameters.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -14,11 +10,9 @@ use sequency_instruments::export::id::{ExportId, NameKind, NamePart};
 use sequency_instruments::export::jcamp;
 use sequency_instruments::export::jcamp_nmr::{self, FID_NAME, Withheld};
 
-/// The release name of the TypeID specification's example UUID, as an analysis of step 1's first experiment.
 const ID: &str = "prod_01h2e8kqvbfwea724h75qc655w-S1-01-03";
 const UUID: u128 = 0x0188_9c89_df6b_7f1c_a388_9139_6ec3_14bc;
 
-/// The `f64` values of points the fixtures build as `f64`.
 fn v(p: &Points) -> &[f64] {
     match p {
         Points::F64(v) => v,
@@ -41,7 +35,6 @@ fn id() -> ExportId {
     )
 }
 
-/// A decaying complex sinusoid stored as `i32` values, with the extremes of `i32` at its first points.
 fn int_fid(n: usize) -> Fid {
     let mut real = Vec::with_capacity(n);
     let mut imag = Vec::with_capacity(n);
@@ -62,7 +55,6 @@ fn int_fid(n: usize) -> Fid {
     }
 }
 
-/// A FID stored as `f64` values that are not integers, including tiny and huge magnitudes.
 fn float_fid(n: usize) -> Fid {
     let mut fid = int_fid(n);
     for (i, v) in vm(&mut fid.real).iter_mut().enumerate() {
@@ -77,7 +69,6 @@ fn float_fid(n: usize) -> Fid {
     fid
 }
 
-/// A Lorentzian line stored as `i32` values, high frequency first.
 fn spectrum(n: usize, with_imag: bool) -> Spectrum {
     let line = |i: usize| {
         let d = (i as f64 - n as f64 / 3.0) / 4.0;
@@ -130,7 +121,6 @@ fn experiment() -> NmrExperiment {
     }
 }
 
-/// The pages of a written file: each `##NPOINTS` and the values of the data block after it, X values dropped.
 fn read_pages(bytes: &[u8]) -> Vec<(usize, Vec<f64>)> {
     let text = std::str::from_utf8(bytes).unwrap();
     let mut out: Vec<(usize, Vec<f64>)> = Vec::new();
@@ -173,8 +163,6 @@ fn same_bits(written: &[f64], stored: &[f64]) {
     }
 }
 
-/// A FID of real points, as Bruker `AQ_mod` `qf` or `qseq` samples it, is one `XYDATA` page of its stored values, in
-/// seconds, with `$TD` equal to its point count.
 #[test]
 fn a_fid_of_real_points_is_one_xydata_page() {
     let mut fid = float_fid(33);
@@ -191,7 +179,6 @@ fn a_fid_of_real_points_is_one_xydata_page() {
     assert_eq!(label(&bytes, "NTUPLES"), None);
 }
 
-/// `##.ACQUISITION MODE=` names how the points were detected, for a complex and a real FID alike.
 #[test]
 fn a_fid_names_its_acquisition_mode() {
     for (mode, imag, name) in [
@@ -209,7 +196,6 @@ fn a_fid_names_its_acquisition_mode() {
     }
 }
 
-/// Every FID point the writer emits equals the struct's stored value, page by page, and the counts match.
 #[test]
 fn fid_values_and_counts_equal_the_struct() {
     for fid in [int_fid(4096), int_fid(1), float_fid(777)] {
@@ -231,7 +217,6 @@ fn fid_values_and_counts_equal_the_struct() {
     }
 }
 
-/// Every spectrum point equals the struct's, unscaled and undownsampled, in both layouts.
 #[test]
 fn spectrum_values_and_counts_equal_the_struct() {
     let only_real = spectrum(32768, false);
@@ -252,7 +237,6 @@ fn spectrum_values_and_counts_equal_the_struct() {
     same_bits(&pages[1].1, v(complex.imag.as_ref().unwrap()));
 }
 
-/// `write` gives the FID and the spectrum under this module's names, with only our constants as text.
 #[test]
 fn an_experiment_writes_both_files_with_our_constants() {
     let files = jcamp_nmr::write(&experiment(), &id()).unwrap();
@@ -271,7 +255,6 @@ fn an_experiment_writes_both_files_with_our_constants() {
     }
 }
 
-/// A parameter that is absent or not finite is left out, never written as text.
 #[test]
 fn an_untyped_parameter_is_left_out() {
     let mut p = NmrParams {
@@ -293,7 +276,6 @@ fn an_untyped_parameter_is_left_out() {
     }
 }
 
-/// The ID is the release's name, spelled from the UUID and numbers alone, as `TypeID.from_uuid` and the release spell it.
 #[test]
 fn the_id_is_the_release_name() {
     assert_eq!(id().as_str(), ID);
@@ -309,7 +291,6 @@ fn the_id_is_the_release_name() {
     );
 }
 
-/// Strings a lab types: a name, a notebook code, Chinese, full-width digits, a path, a comment and a forged label.
 const PLANTED: &[&str] = &[
     "Zhang Wei",
     "NB-2401-A",
@@ -326,7 +307,6 @@ const PLANTED: &[&str] = &[
     "off",
 ];
 
-/// Every string slot rejects every planted string, so none can reach the output.
 #[test]
 fn planted_strings_reach_no_slot() {
     for s in PLANTED {
@@ -355,7 +335,6 @@ fn planted_strings_reach_no_slot() {
     }
 }
 
-/// The self-check refuses a file with any text that is not a number, one of our constants or the ID.
 #[test]
 fn the_self_check_refuses_planted_text() {
     let good = jcamp_nmr::write_fid(&int_fid(64), &params(), &id()).unwrap();
@@ -403,7 +382,6 @@ fn the_self_check_refuses_planted_text() {
     );
 }
 
-/// An experiment that cannot be written whole is withheld, with a reason of this module's own.
 #[test]
 fn a_broken_experiment_is_withheld() {
     let p = params();
@@ -473,7 +451,6 @@ fn a_broken_experiment_is_withheld() {
     );
 }
 
-/// Every number prints as a positional decimal, with no exponent, so that parsing it gives back the same `f64`.
 #[test]
 fn numbers_round_trip_exactly() {
     for v in [
@@ -505,8 +482,6 @@ fn numbers_round_trip_exactly() {
     }
 }
 
-/// Each file states the counts and axis of its own arrays: `$TD` and `$SI` equal its `NPOINTS`, and its spectrum
-/// parameters are those of the spectrum it holds.
 #[test]
 fn each_file_states_its_own_counts_and_axis() {
     let mut second = spectrum(512, false);
@@ -581,7 +556,6 @@ fn list_of(bytes: &[u8], name: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Each data line starts with the X of its first value, in units of the X factor: `x(i)` for the line's first point.
 fn assert_x_column(bytes: &[u8], x: impl Fn(usize) -> f64) {
     let text = std::str::from_utf8(bytes).unwrap();
     let mut in_data = false;
@@ -602,15 +576,12 @@ fn assert_x_column(bytes: &[u8], x: impl Fn(usize) -> f64) {
     assert!(lines > 1);
 }
 
-/// Integers in `i32`, from arithmetic alone so that every platform writes the same file.
 fn ints(n: usize, seed: i64) -> Vec<f64> {
     (0..n as i64)
         .map(|i| ((i * 7919 + seed) % 20011 - 10005) as f64 * 101.0)
         .collect()
 }
 
-/// The files `tests/jcamp_nmr/test_nmrglue.py` reads with nmrglue, and what it should find in each: the axis
-/// (observe frequency, nmrglue's width, first X and size) and the arrays scaled by their factors.
 fn nmrglue_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
     let p = params();
     let scaled = |v: &[f64], f: f64| v.iter().map(|x| x * f).collect::<Vec<f64>>();
@@ -681,9 +652,6 @@ fn nmrglue_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
     out
 }
 
-/// `tests/jcamp_nmr` holds what the writer writes now, and what nmrglue should read from it, for
-/// `tests/jcamp_nmr/test_nmrglue.py`. This writes them, then fails when that changed them: check the change and commit
-/// it.
 #[test]
 fn nmrglue_cases_are_current() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jcamp_nmr");

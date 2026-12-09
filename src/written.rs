@@ -1,4 +1,3 @@
-//! Values written by a lab into instrument files, located by byte offset or surrounding bytes.
 mod archive;
 mod clean;
 pub use clean::*;
@@ -15,8 +14,6 @@ use patterns::*;
 use regex::bytes::Regex;
 pub use registry::*;
 
-/// The regex `$pat` compiles to, compiled once. Every pattern is a constant, so one that does not compile is a bug
-/// any test that reaches it finds.
 macro_rules! pattern {
     ($ty:ty, $pat:expr) => {{
         static RE: std::sync::LazyLock<$ty> = std::sync::LazyLock::new(|| {
@@ -45,24 +42,16 @@ pub enum Error {
     MissingMember(String),
 }
 
-/// Wire encoding used to write mask placeholder bytes (`'X'`) into a field without producing
-/// invalid or Han UTF-16 code units such as `0x5858` (U+5858).
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaskEncoding {
-    /// 8-bit text or raw byte field: overwrite each non-zero byte with `0x58` (`'X'`).
     #[default]
     Bytes,
-    /// Little-endian UTF-16: overwrite each non-NUL 2-byte code unit with `[0x58, 0x00]`.
     Utf16Le,
-    /// Big-endian UTF-16: overwrite each non-NUL 2-byte code unit with `[0x00, 0x58]`.
     Utf16Be,
-    /// Opaque whole stream or unallocated slack: overwrite every byte with `0x00`, avoiding `58 58`
-    /// (`U+5858`) regardless of alignment or length.
     Zero,
 }
 
 impl MaskEncoding {
-    /// The code unit an X is in this encoding, or None in 8-bit text or zeroed areas.
     pub(crate) fn x(self) -> Option<[u8; 2]> {
         match self {
             Self::Bytes | Self::Zero => None,
@@ -113,8 +102,6 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// Where the value starts in `data`, the file it was read from: at its offset, or at each place its bytes and
-    /// those around it occur, as the cleaner masks it and as a clean copy is checked (`measure::outside`).
     pub(super) fn starts(&self, data: &[u8]) -> Vec<usize> {
         if let Some(at) = self.at {
             return vec![at];
@@ -148,9 +135,6 @@ fn matches<'a>(re: &Regex, data: &'a [u8], groups: &[usize]) -> Vec<Value<'a>> {
     out
 }
 
-/// What a person or the lab wrote into a MassHunter qualitative result (`QualResult.bin`), resolved
-/// byte-for-byte through the MS-NRBF object graph (`masshunter::parse_qual_result`). Any trailing
-/// stale bytes left after the last stream's `MessageEnd` are masked whole rather than held.
 fn qual_result(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
     let parsed = crate::masshunter::parse_qual_result(data)?;
     Ok(parsed
@@ -160,8 +144,6 @@ fn qual_result(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
         .collect())
 }
 
-/// What a person or the lab wrote into a MassHunter XML file, typed byte-for-byte against the
-/// closed MassHunter XML schemas (`masshunter::parse_xml_file`).
 fn masshunter_xml(data: &[u8]) -> Result<Vec<Value<'_>>, Error> {
     let parsed = crate::masshunter::parse_xml_file(data)?;
     Ok(parsed
@@ -197,7 +179,6 @@ fn andi(data: &[u8]) -> Vec<Value<'_>> {
     out
 }
 
-/// The fields the Bruker reader masks in `data`, the file at `path`.
 fn bruker<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let check_path = if place(path).0 == path {
         path
@@ -262,8 +243,6 @@ fn thermo<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
         .collect())
 }
 
-/// The operators of a UV quantitation file (`spe::operators`). A UV text export (`.all`, `.sca`,
-/// `.xls`, `.txt`) holds no person field, so the cleaner reads nothing in one.
 fn uv<'a>(path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     if ![".spe", ".sp2", ".sp3", ".sp4"]
         .iter()
@@ -333,8 +312,6 @@ fn waters_written<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Erro
         .collect())
 }
 
-/// Whether an OpenLab file at `name`, lowercase, is one its reader reads nothing in: a checksum, or a zip archive,
-/// whose members it reads instead.
 fn openlab_unread(name: &str) -> Result<bool, Error> {
     Ok(name.ends_with(".chk")
         || format_named("openlab")?
@@ -342,10 +319,6 @@ fn openlab_unread(name: &str) -> Result<bool, Error> {
             .is_some_and(|z| z.is_match(name)))
 }
 
-/// The person fields the reader of `format` locates in `data`, the file at `path`: each field that names a person,
-/// such as an operator, a user, a login, an analyst, an author or a signer, which the cleaner masks in place. A field
-/// is a person's when its reader says so (`Value::personal`) or the bytes before it name one (`PERSONAL`). Nothing
-/// else in a file is masked, and a format whose reader knows no person field gives none.
 pub fn read<'a>(format: &str, path: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let name = path.to_lowercase();
     let mut out = Vec::new();

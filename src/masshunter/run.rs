@@ -1,5 +1,3 @@
-//! What a MassHunter run's XML files say about it, and the injections a worklist (`.wkl`) lists.
-
 use std::collections::BTreeSet;
 
 use roxmltree::Node;
@@ -9,45 +7,30 @@ use crate::binary::{file_name, is_py_space, py_strip};
 use crate::error::{InstrumentError, Result};
 use crate::xml::{decode_xml, find_text, named_children, named_descendants, parse_strict};
 
-/// What a run's XML files say about it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MassHunterRun {
-    /// The `Sample Name` field of `sample_info.xml`, when it has one.
     pub sample_name: Option<String>,
-    /// The `Sample Type` field of `sample_info.xml`, when it has one.
     pub sample_type: Option<String>,
-    /// The acquisition time as the run writes it: `Contents.xml`'s `AcquiredTime`, else `sample_info.xml`'s `AcqTime`.
     pub acquired: Option<String>,
-    /// The Windows login that ran it: `sample_info.xml`'s `OperatorName`, empty when it has none.
     pub operator: String,
-    /// `Agilent` and the model of the first device `Devices.xml` names a mass spectrometer.
     pub instrument: Option<String>,
-    /// The one ion polarity, `+` or `-`, `AcqMethod.xml` sets, or `None` when it sets none or both.
     pub polarity: Option<String>,
-    /// The number of scans `MSTS.xml` gives its time segments.
     pub scans: i64,
 }
 
-/// One injection a worklist lists, each text stripped, and `None` when empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MassHunterWorklistRow {
-    /// The job's `ID` as written.
     pub id: Option<String>,
     pub sample_name: Option<String>,
-    /// The data file's name, without its folder.
     pub data_file: Option<String>,
     pub sample_type: Option<String>,
     pub vial: Option<String>,
-    /// The acquisition method's file name, without its folder.
     pub method: Option<String>,
-    /// When it ran, as the worklist writes it.
     pub acquired: Option<String>,
 }
 
-/// Each field of `sample_info.xml`, as (`Name`, stripped `Value`), in order. A file that is missing or not XML has
-/// none.
 #[must_use]
 fn sample_info(content: Option<&[u8]>) -> Vec<(Option<String>, String)> {
     read_xml(content, |root| {
@@ -61,8 +44,6 @@ fn sample_info(content: Option<&[u8]>) -> Vec<(Option<String>, String)> {
     .unwrap_or_default()
 }
 
-/// The one ion polarity, `+` or `-`, an `AcqMethod.xml` sets, or `None` when it sets none or both. The method stores
-/// its settings as escaped XML inside the outer document.
 #[must_use]
 fn method_polarity(content: Option<&[u8]>) -> Option<String> {
     let text =
@@ -82,8 +63,6 @@ fn method_polarity(content: Option<&[u8]>) -> Option<String> {
     }
 }
 
-/// A run from the XML files inside its `AcqData/`, each `None` when the run lacks it. A file that is not XML reads
-/// as one that says nothing. Fails when `MSTS.xml` gives a number of scans that is not a whole number.
 pub fn read_run(
     sample_info_xml: Option<&[u8]>,
     contents_xml: Option<&[u8]>,
@@ -132,8 +111,6 @@ pub fn read_run(
     })
 }
 
-/// Each injection a worklist (`.wkl`) lists, and the login that ran it, empty when it names none. Fails on a
-/// worklist that is not XML.
 pub fn read_worklist(content: &[u8]) -> Result<(Vec<MassHunterWorklistRow>, String)> {
     let text = decode_xml(content)
         .ok_or_else(|| InstrumentError::Xml("the worklist is not text".to_owned()))?;
@@ -164,8 +141,6 @@ pub fn read_worklist(content: &[u8]) -> Result<(Vec<MassHunterWorklistRow>, Stri
     Ok((rows, operator))
 }
 
-/// What `read` gives of the document's root, or `None` when the file is missing, empty, or not XML, as a file that
-/// says nothing.
 fn read_xml<T>(content: Option<&[u8]>, read: impl FnOnce(Node<'_, '_>) -> T) -> Option<T> {
     let text = decode_xml(content.filter(|c| !c.is_empty())?)?;
     Some(read(parse_strict(&text).ok()?.root_element()))
@@ -176,7 +151,6 @@ fn stripped(text: Option<String>) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
-/// A whole number as Python's `int()` reads it: an empty text is zero here, as `int(text or 0)`.
 fn py_int(text: &str) -> Option<i64> {
     let t = py_strip(text);
     if text.is_empty() {
@@ -199,7 +173,6 @@ fn py_int(text: &str) -> Option<i64> {
     Some(if negative { -value } else { value })
 }
 
-/// Each value an `<ID>ionPolarity</ID>` sets, as `<ID>ionPolarity</ID>\s*<Value>(\w+)</Value>` finds them.
 fn ion_polarities(text: &str) -> Vec<&str> {
     const ID: &str = "<ID>ionPolarity</ID>";
     const CLOSE: &str = "</Value>";

@@ -1,6 +1,3 @@
-//! Each ANDI number has the netCDF type and shape its source writes, the listed times are the signal's, and a time
-//! unit no name the vocabulary holds can carry is refused rather than dropped. Fixtures are synthetic: no lab values.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::netcdf_builder::{AttrSpec, NetCdfBuilder, f32_bytes, f64_bytes};
@@ -12,12 +9,8 @@ fn why(data: &[u8]) -> String {
     document::read_document(data).unwrap_err().to_string()
 }
 
-/// Bytes that would read as text if the reader took them as numbers.
 const TEXT: &[i8] = &[0x4d, 0x61, 0x64, 0x65, 0x2d, 0x75, 0x70];
 
-/// A byte array, a byte global and a byte fill cannot carry text into the document: no source writes `BYTE` for an
-/// ANDI number. A double signal and a short peak area are refused the same way, since the template declares both
-/// `float`.
 #[test]
 fn refuses_a_number_of_a_type_its_source_does_not_write() {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
@@ -53,8 +46,6 @@ fn refuses_a_number_of_a_type_its_source_does_not_write() {
     assert!(why(&b.build()).contains("ordinate_values holds Double"));
 }
 
-/// A signal of two dimensions, a scalar peak array, an array where the template writes a scalar, and a global of two
-/// numbers where it writes one are refused.
 #[test]
 fn refuses_a_number_of_another_shape() {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
@@ -95,7 +86,6 @@ fn refuses_a_number_of_another_shape() {
     assert!(why(&b.build()).contains("sample_amount is not one number"));
 }
 
-/// Each listed time is a point's time, so `raw_data_retention` on another dimension than the signal's is refused.
 #[test]
 fn refuses_listed_times_on_another_dimension_than_the_signal() {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
@@ -118,8 +108,6 @@ fn refuses_listed_times_on_another_dimension_than_the_signal() {
     assert!(why(&b.build()).contains("raw_data_retention is not on the dimension"));
 }
 
-/// `Units` on a time, a global `Retention_Unit`, a `retention_unit` on a variable and a global `units` would each be
-/// dropped as unlisted and the times read in seconds, so each fails the read.
 #[test]
 fn refuses_a_time_unit_name_in_another_case_or_scope() {
     for (name, global) in [
@@ -149,9 +137,6 @@ fn refuses_a_time_unit_name_in_another_case_or_scope() {
     }
 }
 
-/// No source defines the plural `retention_units`, but `EXAMPLE.CDF` and `PCB.CDF` write it holding the default,
-/// `time in seconds`, which reads the same as dropping it. In any case, any other value fails the read rather than
-/// letting the times read in seconds.
 #[test]
 fn refuses_a_plural_time_unit_unless_it_holds_the_default() {
     let build = |name: &str, value: &str| {
@@ -185,9 +170,6 @@ fn refuses_a_plural_time_unit_unless_it_holds_the_default() {
     }
 }
 
-/// netCDF-C reads the first of two attributes of one name and another reader may read the last, so `units` written as
-/// `Minutes` then `seconds` would read 60 times off in one of them. A name padded with a NUL or trailing whitespace is
-/// not the name it pads, so dropping it would read minutes as seconds. Each fails the read.
 #[test]
 fn refuses_a_name_written_twice_or_padded() {
     let build = |dim: &str,
@@ -254,8 +236,6 @@ fn refuses_a_name_written_twice_or_padded() {
     }
 }
 
-/// The signal's unit comes from `SIGNAL_UNITS` alone, so a time unit on `ordinate_values` names no unit. Only a time
-/// variable reads in minutes.
 #[test]
 fn reads_a_time_unit_on_the_signal_as_no_unit() {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
@@ -276,7 +256,6 @@ fn reads_a_time_unit_on_the_signal_as_no_unit() {
     assert_eq!(doc.minutes("ordinate_values"), None);
 }
 
-/// The document holds each name by its place in the vocabulary, and is `FileFree`.
 #[test]
 fn holds_each_name_by_its_place_in_the_vocabulary() {
     fn file_free<T: FileFree>(_: &T) {}

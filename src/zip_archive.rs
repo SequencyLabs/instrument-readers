@@ -1,5 +1,3 @@
-//! Read OpenLab ZIP members and locate their payloads and checksum fields.
-
 use std::borrow::Cow;
 use std::io::Read;
 
@@ -9,27 +7,19 @@ use crate::binary::{read_u16_le, read_u32_le};
 use crate::error::{InstrumentError, Result};
 use serde::{Deserialize, Serialize};
 
-/// Four-byte local file header magic (`PK\x03\x04`) or empty archive magic (`PK\x05\x06`).
 pub const ZIP_LOCAL_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
 pub const ZIP_EOCD_MAGIC: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 const ZIP_LFH_MAGIC: u32 = 0x0403_4B50;
 
-/// The reader and cleaner read only stored and deflated members. As of November 29, 2026, the 13,341 OpenLab zips in
-/// production held no others.
 const METHOD_STORED: u16 = 0;
 const METHOD_DEFLATED: u16 = 8;
 const MAX_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 
-/// Metadata for a single member inside a ZIP container (`.dx` or `.rx`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZipEntryInfo {
-    /// Archive-relative member path, such as `"Base/InjectionACAML"` or `"12af0742.CH"`.
     pub name: String,
-    /// Compressed payload size in bytes.
     pub compressed_size: usize,
-    /// Uncompressed payload size in bytes.
     pub uncompressed_size: usize,
-    /// `true` when deflated (`method == 8`), `false` when stored (`method == 0`).
     pub is_compressed: bool,
 }
 
@@ -55,7 +45,6 @@ pub(crate) struct Member<'name, 'data> {
     pub central_crc: usize,
 }
 
-/// Borrowed reader over an in-memory ZIP archive.
 #[derive(Debug)]
 pub struct ZipArchive<'a> {
     data: &'a [u8],
@@ -63,7 +52,6 @@ pub struct ZipArchive<'a> {
 }
 
 impl<'a> ZipArchive<'a> {
-    /// Parses the End of Central Directory and Central Directory records of `data`.
     pub fn parse(data: &'a [u8]) -> Result<Self> {
         let archive = rawzip::ZipArchive::from_slice(data)
             .map_err(|_| InstrumentError::InvalidZip("invalid End of Central Directory"))?;
@@ -115,18 +103,15 @@ impl<'a> ZipArchive<'a> {
         Ok(Self { data, entries })
     }
 
-    /// Iterates over public metadata for every entry in central-directory order.
     pub fn entries(&self) -> impl Iterator<Item = &ZipEntryInfo> {
         self.entries.iter().map(|e| &e.info)
     }
 
-    /// Collects owned [`ZipEntryInfo`] records for every entry in the archive.
     #[must_use]
     pub fn entry_infos(&self) -> Vec<ZipEntryInfo> {
         self.entries.iter().map(|e| e.info.clone()).collect()
     }
 
-    /// Reads an entry by exact name, returning `Ok(None)` when no entry has that name.
     pub fn read_by_name(&self, target: &str) -> Result<Option<Cow<'a, [u8]>>> {
         let Some(entry) = self.entries.iter().find(|e| e.info.name == target) else {
             return Ok(None);
@@ -134,7 +119,6 @@ impl<'a> ZipArchive<'a> {
         self.extract_entry(entry).map(Some)
     }
 
-    /// Reads an entry by case-insensitive name match.
     pub fn read_by_name_ignore_ascii_case(&self, target: &str) -> Result<Option<Cow<'a, [u8]>>> {
         let Some(entry) = self
             .entries
@@ -233,7 +217,6 @@ impl<'a> ZipArchive<'a> {
     }
 }
 
-/// ZIP names default to IBM code page 437 unless the UTF-8 flag is set.
 fn member_name(bytes: &[u8], utf8: bool) -> Result<String> {
     let bytes = bytes.split(|&b| b == 0).next().unwrap_or_default();
     if utf8 || bytes.is_ascii() {
@@ -269,7 +252,6 @@ mod tests {
 
     use super::*;
 
-    /// A one-member archive whose deflated `text` declares `declared` bytes uncompressed.
     fn archive(text: &[u8], declared: u32) -> Vec<u8> {
         let mut encoder =
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());

@@ -1,18 +1,3 @@
-//! Byte-complete, fail-closed MS-NRBF reader and key-aware masker for Agilent MassHunter
-//! `QualResult.bin` files.
-//!
-//! A `QualResult.bin` holds a sequence of .NET `BinaryFormatter` (MS-NRBF) streams (11 in every
-//! observed MassHunter 10.0.10305.x file), optionally followed by stale trailing bytes left over
-//! when a shorter save overwrote a longer file without truncating (`StringRole::TrailingSlack`).
-//!
-//! Unlike a flat member-name walk, this reader builds each stream's object graph to follow
-//! `MemberReference` links and assign roles to strings inside generic containers
-//! (`ResultAttributeValueDictionary`, `DataItem.m_xmlAttrKeyValueKey`/`Value`,
-//! `StringParameter`, `StringCollectionParameter`/`CoreList<string>`/`List<string>`, and
-//! `KeyValuePair<K, V>`). Every byte in `[0..data.len())` is assigned to a typed [`ByteSpan`],
-//! and any unknown assembly, unknown class/member string owner, unknown container key, unowned
-//! string, or unexpected localized/path text in a vendor field fails closed.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -28,10 +13,8 @@ use super::qual_tables::{
 use super::types::{ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole};
 use crate::error::{InstrumentError, Result};
 
-/// Maximum inline object nesting depth so a damaged stream cannot exhaust the stack.
 const MAX_DEPTH: usize = 256;
 
-/// MS-NRBF `SerializedStreamHeader` (record 0, root 1, header -1, version 1.0).
 const STREAM_HEADER: [u8; 17] = [
     0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 0, 0, 0, 0,
 ];
@@ -40,7 +23,6 @@ const MESSAGE_END: u8 = 11;
 const OBJECT_NULL_MULTIPLE_256: u8 = 13;
 const OBJECT_NULL_MULTIPLE: u8 = 14;
 
-/// Closed allowlist of .NET assemblies referenced in MassHunter 10.0.10305.x `QualResult.bin` streams.
 const KNOWN_LIBRARIES: &[&str] = &[
     "BaseCommon, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null",
     "BaseDataAccess, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null",
@@ -53,7 +35,6 @@ const KNOWN_LIBRARIES: &[&str] = &[
     "System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a",
 ];
 
-/// Closed set of safe `DataItem.m_xmlAttrKeyValueKey` attribute keys (other than `DI_ATTR_ANALYSIS_PATH`).
 const SAFE_DATAITEM_ATTR_KEYS: &[&str] = &[
     "DI_ATTR_CHECK_MARK_STATE",
     "DI_ATTR_DATA_SOURCE_ID",
@@ -91,9 +72,6 @@ const KVP_DATAVIEW_STRING: &str = "System.Collections.Generic.KeyValuePair`2[[Ag
 const KVP_STRING_IPARAM: &str = "System.Collections.Generic.KeyValuePair`2[[System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089],[Agilent.MassSpectrometry.DataAnalysis.IParameter, CoreDefinitions, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null]]";
 const KVP_STRING_INT32: &str = "System.Collections.Generic.KeyValuePair`2[[System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089],[System.Int32, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089]]";
 
-/// Known Agilent `Parameter` and `PSet*` classes that carry `m_displayName`, `m_usageKey`,
-/// `m_recommendedFormat`, or `m_validationMessage` (either directly or inherited via `Parameter+`
-/// / `ParameterSet+` / `PSetSmoothing+`).
 const KNOWN_PARAM_AND_PSET_CLASSES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.BoolParameter",
     "Agilent.MassSpectrometry.DataAnalysis.CollectionParameter`1[[Agilent.MassSpectrometry.DataAnalysis.PSetIntegrationEvent, CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null]]",
@@ -207,9 +185,6 @@ struct Parser<'a> {
     stream: StreamGraph,
 }
 
-/// Parses a MassHunter `QualResult.bin` file byte-for-byte, resolving every string's semantic
-/// role via the MS-NRBF object graph and selecting all sensitive fields (and any trailing
-/// overwrite slack) for masking.
 pub fn parse_qual_result(data: &[u8]) -> Result<ParsedFile> {
     let mut p = Parser {
         data,
@@ -324,8 +299,6 @@ impl<'a> Parser<'a> {
             .map_err(|_| invalid(at, "negative MS-NRBF count"))
     }
 
-    /// Reads an MS-NRBF 7-bit length-prefixed UTF-8 string, recording its length prefix as
-    /// [`FieldKind::Fixed`] and its text payload with `role`.
     fn lps(&mut self, role: StringRole) -> Result<(Range<usize>, usize, &'a str)> {
         let len_start = self.at;
         let mut n = 0usize;
@@ -436,8 +409,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The class name a member's type names (binary type 3 or 4), which must be one of `known`, as a file that
-    /// names any other is not read, and the cleaner types the name as a closed constant.
     fn type_name(&mut self, known: &[&str]) -> Result<()> {
         let at = self.at;
         let name = self.meta_text(StringRole::ClassName)?;
@@ -717,8 +688,6 @@ impl<'a> Parser<'a> {
         Ok((kind, node))
     }
 
-    /// Resolves every string in `self.stream` through the object graph and key-aware containers,
-    /// updates its `ByteSpan` role, validates vendor/numeric invariants, and emits `MaskSpan`s.
     fn resolve_stream_strings(&mut self) -> Result<()> {
         let mut roles: Vec<Option<StringRole>> = vec![None; self.stream.strings.len()];
         let mut vendor_owners: Vec<Vec<(Rc<str>, Rc<str>)>> =
@@ -1069,9 +1038,6 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Whether `class` declares a member `member` in a MassHunter `QualResult.bin`: one in `KNOWN_CLASS_MEMBERS`, or
-/// a `ResultAttributeValueDictionary` entry's numbered key or value. A member name is the vendor's .NET field name,
-/// so the cleaner types it as a closed constant, and a file that declares any other is not read.
 fn is_known_member(class: &str, member: &str) -> bool {
     if class == "Agilent.MassSpectrometry.DataAnalysis.ResultAttributeValueDictionary"
         && crate::written::pattern!(
@@ -1097,8 +1063,6 @@ fn fixed_primitive_size(kind: u8) -> Option<usize> {
     }
 }
 
-/// Validates formatted numeric peak labels stored in `ResultAttributeValueDictionary` under key 138
-/// (for example `"192.9861"`, `"1.645"`, `"* 12.400"`).
 fn is_numeric_peak_label(s: &str) -> bool {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -1111,8 +1075,6 @@ fn is_numeric_peak_label(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-' | b'e' | b'E' | b','))
 }
 
-/// Validates values stored under safe `DataItem.m_xmlAttrKeyValueKey` entries against their closed
-/// enum, boolean, or signed-integer domains.
 fn is_valid_dataitem_safe_value(key: &str, value: &str) -> bool {
     if value.is_empty() {
         return true;
@@ -1159,8 +1121,6 @@ fn is_valid_dataitem_safe_value(key: &str, value: &str) -> bool {
     }
 }
 
-/// Closed table mapping `(class_name, member_name)` to its semantic [`StringRole`] for every
-/// directly owned string member in MassHunter `QualResult.bin`.
 fn direct_member_role(class: &str, member: &str) -> Option<StringRole> {
     if class == KVP_DATAVIEW_STRING && member == "value" {
         return Some(StringRole::LabTyped);
@@ -1265,8 +1225,6 @@ fn direct_member_role(class: &str, member: &str) -> Option<StringRole> {
     }
 }
 
-/// Validates a non-empty `StringRole::VendorCode` string in `QualResult.bin` against the closed
-/// vendor vocabulary for `(class, member)`. Defaults to `false` (fail closed).
 fn is_valid_qual_vendor_value(class: &str, member: &str, value: &str) -> bool {
     if class == KVP_STRING_IPARAM && member == "key" {
         return KNOWN_QUAL_USAGE_KEYS.binary_search(&value).is_ok();

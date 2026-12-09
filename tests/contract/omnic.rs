@@ -1,5 +1,3 @@
-//! OMNIC `.spa` on the contract. Every fixture is synthetic: made-up points and made-up text.
-
 use sequency_instruments::document::{Counts, Decoded};
 use sequency_instruments::omnic::document::{SpaDocument, read_document};
 use sequency_instruments::types::VendorFormat;
@@ -8,8 +6,6 @@ use crate::harness::{Files, Format};
 
 const HEADER_LEN: usize = 304;
 
-/// An `.spa` file: the header with `title`, then a 16-byte directory entry and the payload for each block. A key 130
-/// block's entry takes its sequence number from its order among them, counting from 1.
 fn spa(title: &[u8], blocks: &[(u8, u8, &[u8])]) -> Vec<u8> {
     let mut out = vec![0u8; HEADER_LEN + blocks.len() * 16];
     out[0..20].copy_from_slice(b"Spectral Data File\r\n");
@@ -37,7 +33,6 @@ fn spa(title: &[u8], blocks: &[(u8, u8, &[u8])]) -> Vec<u8> {
     out
 }
 
-/// A key 2 spectrum header: `n` points, wavenumbers in cm⁻¹, `y_code`, from `first` to `last`.
 fn key2(n: u32, y_code: u8, first: f32, last: f32) -> Vec<u8> {
     let mut h = vec![0u8; 140];
     h[4..8].copy_from_slice(&n.to_le_bytes());
@@ -60,7 +55,6 @@ fn minimal() -> Vec<u8> {
     )
 }
 
-/// A spectrum with a comment, a history, interferograms and bench parameters, in transmittance percent.
 fn rich() -> Vec<u8> {
     let n = 64u32;
     let points = floats((0..n).map(|i| 100.0 - (i as f32).sqrt() * 3.0));
@@ -86,8 +80,6 @@ fn rich() -> Vec<u8> {
     )
 }
 
-/// A spectrum with every other block the reader knows: peak labels (key 104), flags (key 105), bench parameters with
-/// values other than zero (key 106), and the experiment, system status and report table sub-blocks of key 130.
 fn annotated() -> Vec<u8> {
     let n = 8u32;
     let points = floats((0..n).map(|i| 0.5 + i as f32 / 16.0));
@@ -187,10 +179,8 @@ impl Format for Omnic {
         }
     }
 
-    /// An `.spa` file has no checksum, and its lengths are the directory's, which a probe may break.
     fn fix_up(_files: &mut Files) {}
 
-    /// One spectrum of the point count at byte 4 of the key 2 block, found through the directory.
     fn declared(files: &Files) -> Counts {
         let data = &files[0].1;
         let u32_at = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
@@ -208,7 +198,6 @@ impl Format for Omnic {
     }
 }
 
-/// Runs every check, and prints the injection and honesty tally, which the pull request reports.
 #[test]
 fn omnic_spa_passes_the_contract() {
     let tally = crate::harness::run::<Omnic>();
@@ -254,8 +243,6 @@ fn omnic_spa_measurement_is_the_spectrum_alone() {
     assert_eq!(doc.text_slots().len(), 3);
 }
 
-/// The interferograms, bench parameters and peak positions are in the document, typed, for the vendor writer, and no
-/// open file carries them.
 #[test]
 fn omnic_spa_holds_its_vendor_only_numbers_and_arrays() {
     use sequency_instruments::document::{Document, FieldKind};
@@ -295,7 +282,6 @@ fn omnic_spa_holds_its_vendor_only_numbers_and_arrays() {
     }
 }
 
-/// The lab's text is in the review store the reader returns beside the document, and nowhere in the document.
 #[test]
 fn omnic_spa_keeps_its_text_in_the_review_store_alone() {
     use sequency_instruments::document::{Document, Region};
@@ -313,8 +299,6 @@ fn omnic_spa_keeps_its_text_in_the_review_store_alone() {
     );
 }
 
-/// ASCII text is labeled ASCII, text with other UTF-8 is labeled UTF-8, and each terminator stays outside its slot. The
-/// report table's name is structure, not text.
 #[test]
 fn omnic_spa_labels_each_slot_and_keeps_terminators_outside() {
     use sequency_instruments::document::{Document, Encoding, FieldKind};
@@ -360,7 +344,6 @@ fn omnic_spa_labels_each_slot_and_keeps_terminators_outside() {
     assert_eq!(encodings, [Encoding::Ascii, Encoding::Utf8]);
 }
 
-/// A string whose length the file declares must end in its terminator, so one that does not fails the read.
 #[test]
 fn omnic_spa_refuses_a_declared_string_without_its_terminator() {
     let mut data = annotated();

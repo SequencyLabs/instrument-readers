@@ -1,4 +1,3 @@
-//! Patch archive members in their original slots so offsets and file lengths stay stable.
 use super::{Error, NO_SLOT, format_of, pattern, patterns::MFX_FILE, place};
 use crate::{deflate, mnova, zip_archive::ZipArchive};
 use std::borrow::Cow;
@@ -8,8 +7,6 @@ pub const TOO_TIGHT: &str = "a masked file no longer fits its stream in a MestRe
 pub fn is_mnova(path: &str, data: &[u8]) -> bool {
     data.starts_with(b"Mestrelab Research S.L.") && path.to_lowercase().ends_with(".mnova")
 }
-/// The compressed streams of a MestReNova document, each from its qCompress frame: the scan for names reads the file
-/// each holds (`unpack`) in its stead.
 pub fn compressed(path: &str, data: &[u8]) -> Result<Vec<(usize, usize)>, Error> {
     if !is_mnova(path, data) {
         return Ok(vec![]);
@@ -135,11 +132,6 @@ fn rezip<'a>(
 
 pub const UNSETTLED: &str = "its OpenLab methods list each other, so no MD5 they give settles";
 
-/// Each file packed back into its archive, with the MD5 each OpenLab `.mfx` gives a file it lists
-/// made that of the file's final bytes. A method can list another method, whose MD5 changes once
-/// its own list is patched, so it patches until no MD5 changes: a chain of n methods settles
-/// within n passes. Methods that list each other in a cycle never settle, so they are refused
-/// (`UNSETTLED`) rather than shipped with a stale MD5.
 pub fn pack<'a>(files: &[(&'a str, &'a [u8])]) -> Result<Packed<'a>, Error> {
     use md5::Digest;
     let mut originals = Vec::new();

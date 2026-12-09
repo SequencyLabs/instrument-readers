@@ -1,18 +1,9 @@
-//! Byte-complete reader and masker for UV quantitation files (`.spe`, `.sp2`, `.sp3`, `.sp4`).
-//!
-//! Each file is a fixed-record Delphi `array[0..24] of string[20]` binary table: a 1,050-byte
-//! header (50 Pascal `ShortString[20]` slots of 21 bytes, stored as two 525-byte halves) followed
-//! by zero or more 525-byte measurement records (25 slots of 21 bytes). Every byte from `0` to
-//! `EOF` is assigned to a typed [`ByteSpan`], including stale buffer bytes left past a slot's
-//! active Pascal length when the vendor software reuses an in-memory record buffer.
-
 use std::collections::HashSet;
 
 use crate::error::{InstrumentError, Result};
 use crate::types::prominent_peaks;
 use crate::uvtext::UvPeak;
 
-/// Strictly ASCII acquisition date and clock time from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct UvSpeHeader {
@@ -20,77 +11,46 @@ pub struct UvSpeHeader {
     pub clock_time: Option<String>,
 }
 
-/// Header byte length (50 Pascal `ShortString[20]` slots).
 pub const HEADER_LEN: usize = 1050;
-/// Measurement record byte length (25 Pascal `ShortString[20]` slots).
 pub const RECORD_LEN: usize = 525;
-/// Byte length of one Pascal `ShortString[20]` slot (1 length byte + 20 payload bytes).
 pub const SLOT_LEN: usize = 21;
-/// Number of 21-byte slots in the header.
 pub const HEADER_SLOTS: usize = HEADER_LEN / SLOT_LEN;
-/// Number of 21-byte slots in each record.
 pub const RECORD_SLOTS: usize = RECORD_LEN / SLOT_LEN;
 
-/// Text encoding of a string payload inside a UV `.spe`/`.sp2`/`.sp3`/`.sp4` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StringEncoding {
-    /// Pure 7-bit ASCII text.
     Ascii,
-    /// Legacy 8-bit Windows code page text (ASCII or GBK on Chinese workstations).
     Gbk,
 }
 
-/// Semantic role of a string payload or stale tail inside a UV quantitation slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StringRole {
-    /// Header ISO or slash date (slots 0, 6).
     HeaderDate,
-    /// Header integer/numeric instrument parameter (slots 1..=4).
     HeaderParam,
-    /// Header concentration unit (slot 5, such as `ug/l` or `ug/ml`).
     HeaderUnit,
-    /// Header project or sample identifier (slot 8, lab-typed).
     HeaderSampleId,
-    /// Header method or sample description (slot 9, lab-typed, often Chinese GBK).
     HeaderDescription,
-    /// Operator login in header slot 16 or stale tail in record slot 16.
     Operator,
-    /// Secondary operator/note field in header/record slot 17.
     OperatorExtra,
-    /// Auxiliary parameter or note in header/record slot 18.
     AuxiliaryNote,
-    /// Record row index (slot 0).
     RowIndex,
-    /// Record sample name (slot 1, lab-typed; missing/empty is valid).
     SampleName,
-    /// Record sample name stale tail bytes after `1 + len` in slot 1.
     SampleNameTail,
-    /// Record numeric measurement value, wavelength, concentration, RSD%, or replicate CSV.
     MeasurementNumber,
-    /// Record mode tag (`A`, `T`, `E`, numeric factor, or blank) in slot 4.
     MeasurementMode,
-    /// Record wall-clock time or timestamp in slots 5 and 8.
     MeasurementTime,
-    /// Record free-text comment in slot 9.
     RecordComment,
-    /// Stale header/previous-record bytes in a numeric/date slot (ASCII only).
     NumericStaleTail,
-    /// Stale bytes copied from header slots 8 or 9 into record slots 8 or 9.
     SensitiveStaleTail,
 }
 
-/// High-level byte classification assigned to every byte range of a UV `.spe` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
-    /// NUL zero padding or unused all-zero slots.
     Fixed,
-    /// Pascal string length prefix byte (`0..=20`).
     Number,
-    /// Active string bytes or non-zero stale tail bytes inside a 21-byte slot.
     String(StringEncoding, StringRole),
 }
 
-/// One typed, non-empty byte span within a UV `.spe` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteSpan {
     pub start: usize,
@@ -98,7 +58,6 @@ pub struct ByteSpan {
     pub kind: FieldKind,
 }
 
-/// One typed string or stale-tail span extracted during parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StringField {
     pub start: usize,
@@ -107,7 +66,6 @@ pub struct StringField {
     pub role: StringRole,
 }
 
-/// Complete byte-for-byte structured parse of a UV `.spe`/`.sp2`/`.sp3`/`.sp4` file.
 #[derive(Debug, Clone)]
 pub struct ParsedSpe {
     pub doc_len: usize,
@@ -117,7 +75,6 @@ pub struct ParsedSpe {
 }
 
 impl ParsedSpe {
-    /// Verifies that `self.spans` partitions `[0..self.doc_len)` with no gaps and no overlaps.
     pub fn verify_full_coverage(&self) -> Result<()> {
         match crate::binary::coverage_gap(self.spans.iter().map(|s| (s.start, s.end)), self.doc_len)
         {
@@ -127,7 +84,6 @@ impl ParsedSpe {
     }
 }
 
-/// One byte span selected for in-place masking in a UV `.spe` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaskedField {
     pub start: usize,
@@ -301,8 +257,6 @@ fn parse_unused_slot(data: &[u8], off: usize, spans: &mut Vec<ByteSpan>) -> Resu
     Ok(())
 }
 
-/// Parses a UV quantitation `.spe`/`.sp2`/`.sp3`/`.sp4` file from byte 0 to EOF, assigning every
-/// byte of the 1,050-byte header and every 525-byte record to a typed [`ByteSpan`].
 pub fn parse_document(data: &[u8]) -> Result<ParsedSpe> {
     if data.len() < HEADER_LEN || !data.len().is_multiple_of(RECORD_LEN) {
         return Err(err(
@@ -634,7 +588,6 @@ pub fn parse_document(data: &[u8]) -> Result<ParsedSpe> {
     Ok(doc)
 }
 
-/// Selects every byte span to mask in a parsed UV `.spe`/`.sp2`/`.sp3`/`.sp4` file.
 #[must_use]
 pub fn select_fields_to_mask(data: &[u8], doc: &ParsedSpe) -> Vec<MaskedField> {
     let mut out = Vec::new();
@@ -700,7 +653,6 @@ fn normalize_header_date(bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// Parses the strictly ASCII acquisition date and first record's clock time from a UV `.spe` file.
 pub fn parse_header(data: &[u8]) -> Result<UvSpeHeader> {
     let doc = parse_document(data)?;
     let date = normalize_header_date(slot_bytes(data, 0))
@@ -718,7 +670,6 @@ pub fn parse_header(data: &[u8]) -> Result<UvSpeHeader> {
     Ok(UvSpeHeader { date, clock_time })
 }
 
-/// Extracts up to `max_peaks` prominent λ_max absorbance peaks from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` file.
 pub fn extract_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<UvPeak>> {
     let doc = parse_document(data)?;
     if max_peaks == 0 {

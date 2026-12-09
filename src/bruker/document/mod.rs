@@ -1,40 +1,3 @@
-//! The full Bruker TopSpin NMR measurement of one experiment directory, decoded into one typed document on the shared
-//! contract of [`crate::document`].
-//!
-//! [`read_document`] reads every file of the folder. It decodes the acquired `fid` or `ser`, every processed spectrum
-//! under every `pdata/<procno>` (`1r`, `1i`, `2rr`, `2ri`, `2ir`, `2ii`, and the 3D `3rrr` to `3iii`), and the
-//! acquisition and processing parameters the measurement needs, from `acqus`, `acqu2s`, `acqu3s`, `procs`, `proc2s`
-//! and `proc3s`, read through the byte-complete parser in `jcamp.rs` ([`super::params`]). Every other file, and every
-//! file it refuses, is a [`DroppedFile`] covering the whole file, with why. One refused file does not lose the rest.
-//! [`ALLOWED_DROPPED`] names each file the reader may drop, with its reason; any other dropped file fails coverage
-//! ([`BrukerDocument::uncovered`]). A file is named by its position in the list the reader was given
-//! ([`FileIndex`]), never by its path, which can be lab text.
-//!
-//! Every byte of a file the document holds is a field, a text slot or a dropped region ([`Document`]):
-//!
-//! - a number the instrument measured or set is a [`Scalar`] of its quantity, with its unit and [`Domain`], and its bytes are
-//!   [`FieldKind::Number`]. A number spelled other than the one way `params::spelled_number` accepts refuses its file, so no
-//!   flip of one of its bytes reads as the same value, and a scalar outside its domain refuses its file;
-//! - a value from a sourced closed table of `constants.rs` ([`Named::Constant`]), a flag, and `AQ_mod` are constants;
-//! - lab text is a [`TextSlot`], whose bytes are in the [`ReviewTexts`] beside the document: a string outside its
-//!   table, the name of a key `jcamp.rs` does not know, an identifier written as a number (`HOLDER`, `EXPNO`), a `$$`
-//!   login or path, and the `title` file;
-//! - the points of `fid`, `ser` and each processed spectrum are measured values;
-//! - everything else is structure a writer recomputes: `##` framing, keys, `=`, `<` and `>`, whitespace, `(0..N)`
-//!   counts, `##END=`, `$$ hash MD5` checksum lines, the counts and storage codes that size the points (`TD`, `SI`,
-//!   `BYTORDA`, `DTYPA`, `BYTORDP`, `DTYPP`) when a signal file the document holds checks them, and the zeros
-//!   padding each acquired row. A row whose padding is not all zero refuses the `fid` or `ser`.
-//!
-//! The document keeps the samples as stored, beside the factor that scales them to the vendor's intensity, `2^NC`
-//! (acquired) or `2^NC_proc` (processed), which [`Storage::factor`] gives. The reader refuses a point that the scaling
-//! does not keep exactly, or that is not a finite number, so each scaled value maps back to its stored bits. It does not shift the FID by its digital filter's group delay (`GRPDLY`), apodize, or phase it: the group
-//! delay is a number in the document for whoever does.
-//!
-//! [`Document::measurements`] builds the neutral NMR measurement: a [`doc::NmrExperiment`] for a 1D experiment, its
-//! FID, complex or real, and each 1D processed spectrum; a [`doc::NmrNd`] for a 2D experiment, its `ser` and each
-//! processed spectrum with two axes. [`Document::withheld`] names each FID or spectrum the document
-//! holds that no measurement does, with why, from the gaps in `gaps.rs`.
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -70,23 +33,12 @@ pub use model::*;
 pub use number::*;
 use signal::*;
 
-/// The full measurement of one Bruker TopSpin experiment directory.
-///
-/// `PartialEq` compares what the document holds: the acquisition, the signal, the processings and each parameter
-/// file's parameters, numbers and points by their bits. It ignores where values lie, every text slot (a slot equals
-/// no slot, and a slot among a parameter's values equals `<>`), how each `pdata` folder is numbered (only their
-/// order), how a processed spectrum is tiled, and the files the document drops.
 #[derive(Debug, Clone)]
 pub struct BrukerDocument {
-    /// From `acqus` and its indirect dimensions, when the experiment holds an `acqus` the reader reads.
     pub acquisition: Option<Acquisition>,
-    /// The acquired `fid` or `ser`, when the experiment holds one the reader reads.
     pub fid: Option<Fid>,
-    /// Every `pdata/<procno>` with a `procs` the reader reads, in procno order.
     pub processings: Vec<Processing>,
-    /// Every parameter file read.
     pub parameter_files: Vec<ParameterFile>,
-    /// Every other file of the folder, whole, with why, in the order the reader was given them.
     pub dropped_files: Vec<DroppedFile>,
     fields: Vec<Field>,
     texts: Vec<Text>,
@@ -103,8 +55,6 @@ impl PartialEq for BrukerDocument {
     }
 }
 
-/// What a text slot or a vendor name holds for comparison: a constant, or nothing, since a slot's text is the lab's and
-/// a slot a writer blanks may read back as no slot at all.
 fn compared_named(n: &mut Option<Named>) {
     if matches!(n, Some(Named::Text(_))) {
         *n = None;
@@ -112,9 +62,6 @@ fn compared_named(n: &mut Option<Named>) {
 }
 
 impl BrukerDocument {
-    /// A copy that holds only what [`PartialEq`] compares: no text slot, a `Named` text as no value, an empty string
-    /// in place of a slot among a parameter's values, each `pdata` folder numbered by its rank from 1, and each
-    /// processing axis untiled, so a tiled and an untiled spectrum with the same points compare equal.
     fn compared(&self) -> Self {
         let mut doc = self.clone();
         let mut procnos: Vec<u32> = doc.processings.iter().map(|p| p.procno).collect();
@@ -162,13 +109,11 @@ impl BrukerDocument {
 }
 
 impl BrukerDocument {
-    /// The processing in the `pdata` folder numbered `procno`.
     #[must_use]
     pub fn processing(&self, procno: u32) -> Option<&Processing> {
         self.processings.iter().find(|p| p.procno == procno)
     }
 
-    /// The parameter file `name` (`acqus`, `procs`) of `procno`, or of the acquisition for `None`.
     #[must_use]
     pub fn parameter_file(&self, name: &str, procno: Option<u32>) -> Option<&ParameterFile> {
         self.parameter_files
@@ -176,8 +121,6 @@ impl BrukerDocument {
             .find(|f| f.name == name && f.procno == procno)
     }
 
-    /// The files that fail coverage: each the reader refused, and each it did not decode that [`ALLOWED_DROPPED`] does
-    /// not name.
     #[must_use]
     pub fn uncovered(&self) -> Vec<&DroppedFile> {
         self.dropped_files
@@ -186,7 +129,6 @@ impl BrukerDocument {
             .collect()
     }
 
-    /// Why the file at position `file` of the list the reader was given is not in the document, when it is not.
     #[must_use]
     pub fn dropped_file(&self, file: FileIndex) -> Option<&DropReason> {
         self.dropped_files
@@ -217,18 +159,11 @@ impl Document for BrukerDocument {
 
     const ALLOWED_WITHHELD: &'static [AllowedWithheldMeasurement] = ALLOWED_WITHHELD;
 
-    /// Each FID or spectrum the document holds that no measurement does, with the gap that withholds it.
-    /// [`Document::measurements`] and this together account for every FID and spectrum, a multidimensional spectrum
-    /// once for each part.
     fn withheld(&self) -> Vec<WithheldMeasurement> {
         self.neutral().withheld
     }
 }
 
-/// Decodes one experiment directory, given as every file's path relative to it (such as `acqus`, `fid` or
-/// `pdata/1/1r`; case and `\` separators do not matter) and its bytes. `files[i]` is [`FileIndex`] `i`. Returns the
-/// document and, beside it, the review store of every text slot's bytes. Fails only when the folder holds no `acqus`
-/// and no `pdata/<procno>/procs` it can read.
 pub fn read_document(files: &[(&str, &[u8])]) -> Result<Decoded<BrukerDocument>> {
     let mut folder = Folder {
         files: BTreeMap::new(),
@@ -387,9 +322,6 @@ pub fn read_document(files: &[(&str, &[u8])]) -> Result<Decoded<BrukerDocument>>
     })
 }
 
-/// Reads every file under the experiment directory at `exp_dir` (the one holding `acqus` and `pdata`) and decodes it
-/// ([`read_document`]). Returns each file's path relative to `exp_dir`, in the order the reader was given them, beside
-/// what it read.
 pub fn read_document_dir(exp_dir: &Path) -> Result<(Vec<String>, Decoded<BrukerDocument>)> {
     let mut owned: Vec<(String, Vec<u8>)> = Vec::new();
     let mut pending = vec![(exp_dir.to_path_buf(), String::new())];

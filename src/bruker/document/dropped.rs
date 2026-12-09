@@ -1,5 +1,3 @@
-//! The files of an experiment folder the reader may drop whole, each with why.
-
 use super::*;
 
 pub(super) const PARAMETER_COPY: &str = "TopSpin's current, editable copy of a parameter file; the document reads the file as \
@@ -15,19 +13,14 @@ pub(super) const DISPLAY: &str =
 pub(super) const ANALYSIS_NOT_DECODED: &str = "peaks, integrals, multiplets, projections or a quantitative result derived from \
      the spectrum: measurement data the document does not decode yet";
 
-/// The dropped region of a file the reader refused. [`ALLOWED_DROPPED`] does not name it, so it fails coverage.
 pub const REFUSED_FILE: &str = "a file the reader refuses";
 
-/// The dropped region of a file the reader does not decode and [`ALLOWED_DROPPED`] does not name, so it fails coverage.
 pub const UNNAMED_FILE: &str = "a file no allowed pattern names";
 
 pub(super) const fn allow(name: &'static str, reason: &'static str) -> AllowedDrop {
     AllowedDrop { name, reason }
 }
 
-/// Each file of an experiment folder the reader may drop whole, with its reason. A file's name is its path relative to the
-/// experiment folder, lowercase and `/`-separated, and `<n>` stands for a run of digits. A file no entry names, and a
-/// file the reader refuses, fail coverage ([`BrukerDocument::uncovered`]): there is no entry for any other file.
 pub const ALLOWED_DROPPED: &[AllowedDrop] = &[
     allow("acqu", PARAMETER_COPY),
     allow("acqu2", PARAMETER_COPY),
@@ -127,7 +120,6 @@ pub const ALLOWED_DROPPED: &[AllowedDrop] = &[
     allow("vtc_pid_settings", SETUP),
 ];
 
-/// Whether `path` (lowercase, `/`-separated) matches `pattern`, where `<n>` matches a run of one or more digits.
 pub(super) fn matches_pattern(pattern: &str, path: &str) -> bool {
     match pattern.split_once("<n>") {
         None => pattern == path,
@@ -138,7 +130,6 @@ pub(super) fn matches_pattern(pattern: &str, path: &str) -> bool {
     }
 }
 
-/// The [`ALLOWED_DROPPED`] entry that names the file at `path`, relative to the experiment folder, when one does.
 pub(super) fn allowed_entry(path: &str) -> Option<&'static AllowedDrop> {
     let path = normalize(path);
     ALLOWED_DROPPED
@@ -146,8 +137,6 @@ pub(super) fn allowed_entry(path: &str) -> Option<&'static AllowedDrop> {
         .find(|a| matches_pattern(a.name, &path))
 }
 
-/// The reason [`ALLOWED_DROPPED`] gives for dropping the file at `path`, relative to the experiment folder, when it
-/// names the file.
 #[must_use]
 pub fn allowed_drop(path: &str) -> Option<&'static str> {
     allowed_entry(path).map(|a| a.reason)

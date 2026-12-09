@@ -1,8 +1,5 @@
-//! `read_document`: walks the netCDF file and decodes each name against the ANDI vocabulary.
-
 use super::*;
 
-/// Replaces the dropped runs inside `start..end` with one run of `kind` over all of it.
 fn drop_whole(dropped: &mut Vec<DroppedRun>, (start, end): (usize, usize), kind: DropKind) {
     dropped.retain(|d| d.end <= start || d.start >= end);
     if start < end {
@@ -10,8 +7,6 @@ fn drop_whole(dropped: &mut Vec<DroppedRun>, (start, end): (usize, usize), kind:
     }
 }
 
-/// Where every byte the document keeps lies, as `read_document` places it: its fields, its text slots and their
-/// bytes, and the runs it drops.
 struct Placed {
     fields: Vec<Field>,
     texts: Vec<Text>,
@@ -29,7 +24,6 @@ impl Placed {
         }
     }
 
-    /// The text slot of `raw`, at `at`, in the encoding the shared `Encoding::detect` gives it.
     fn lab(&mut self, raw: &[u8], at: usize) -> Text {
         let text = self
             .review
@@ -39,10 +33,6 @@ impl Placed {
     }
 }
 
-/// The text of the `width` bytes at `at` in `raw`, typed as `kind` under `role`. The text is a field of kind `held`
-/// when it is a number, a timestamp or a revision, a constant when it is from a table, and a text slot when it is the
-/// lab's. Its terminator is structure. The bytes after the terminator are structure when they are all zero, and a
-/// text slot otherwise: the reader holds which, so a flipped zero byte turns the tail into a slot.
 fn chars(
     role: Name,
     kind: Kind,
@@ -106,8 +96,6 @@ fn chars(
     })
 }
 
-/// What `entry`'s value of `nc_type` may be: as text, or as numbers. A type the entry does not allow fails: numbers
-/// must have a type `Number::types` gives, where `variable` is the type of the variable an attribute is on.
 fn typed(
     entry: &Term,
     nc_type: NcType,
@@ -134,17 +122,10 @@ fn typed(
     })
 }
 
-/// The attribute names whose value is a time unit, which scales the times: `units` on a variable and the global
-/// `retention_unit`.
 const TIME_UNIT_NAMES: [&str; 2] = ["units", "retention_unit"];
 
-/// The plural `retention_units` that `EXAMPLE.CDF` and `PCB.CDF` write as a global. No source defines it, so it is
-/// dropped only when it holds the default, `time in seconds`, which reads the same as dropping it.
 const PLURAL_TIME_UNIT: &str = "retention_units";
 
-/// Whether the unlisted attribute `attr` could hold a time unit that dropping it would misread: one of
-/// `TIME_UNIT_NAMES` in another case or scope, or `PLURAL_TIME_UNIT` in any case unless it is text holding the
-/// default, with or without its terminator.
 fn names_a_time_unit(attr: &WalkedAttr<'_>) -> bool {
     let is = |n: &str| n.as_bytes().eq_ignore_ascii_case(attr.name);
     if TIME_UNIT_NAMES.iter().any(|n| is(n)) {
@@ -157,7 +138,6 @@ fn names_a_time_unit(attr: &WalkedAttr<'_>) -> bool {
     attr.nc_type != NcType::Char || text != b"time in seconds"
 }
 
-/// Checks each of `values` against `domain`, skipping the fill values in `fills`.
 fn check_domain(name: &str, domain: Domain, values: &[f64], fills: &[f64]) -> Result<()> {
     for &v in values {
         if !fills.iter().any(|&f| f.to_bits() == v.to_bits() || f == v) && !admits(domain, v) {
@@ -169,8 +149,6 @@ fn check_domain(name: &str, domain: Domain, values: &[f64], fills: &[f64]) -> Re
     Ok(())
 }
 
-/// The field kind of a value of `entry` the document holds: measured, or a number the instrument or its software
-/// set.
 fn held(entry: &Term) -> FieldKind {
     if entry.numbers.is_some_and(|n| n.measured) {
         FieldKind::Measured
@@ -179,10 +157,6 @@ fn held(entry: &Term) -> FieldKind {
     }
 }
 
-/// The attribute `attr`, of a variable of type `variable` or a global when None, or None when its name is not in
-/// `table`, in which case it is dropped whole. An unlisted name that, in another case or scope, is one of
-/// `TIME_UNIT_NAMES`, or a `PLURAL_TIME_UNIT` that is not the default, fails, since dropping it could read the times
-/// in another unit.
 fn attribute(
     scope: Scope,
     attr: &WalkedAttr<'_>,
@@ -226,9 +200,6 @@ fn attribute(
     Ok(Some(Attribute { name, values }))
 }
 
-/// The variable `var` of `walk`, or None when its name is not in the vocabulary and it is a `CHAR` variable, in which
-/// case it is dropped whole. A numeric variable whose name is not in the vocabulary fails, since it may hold a channel
-/// or an axis of the measurement. A time variable's `units` must be a time unit.
 fn decode_variable(
     var: &WalkedVar<'_>,
     walk: &Walk<'_>,
@@ -353,8 +324,6 @@ fn decode_variable(
     }))
 }
 
-/// Refuses time variable `name` whose `units` is the lab's text or a unit other than seconds or minutes: a time unit
-/// scales the numbers.
 fn check_time_unit(name: &str, attributes: &[Attribute]) -> Result<()> {
     let Some(Values::Chars(units)) = attributes
         .iter()
@@ -376,8 +345,6 @@ fn check_time_unit(name: &str, attributes: &[Attribute]) -> Result<()> {
     }
 }
 
-/// Refuses listed times, `raw_data_retention`, on another dimension than the signal's, `ordinate_values`: each listed
-/// time is a point's time, so the two must have one length.
 fn check_listed_times(variables: &[Variable]) -> Result<()> {
     let dims = |name: &str| variables.iter().find(|v| v.name == name).map(|v| &v.dims);
     match (dims("ordinate_values"), dims("raw_data_retention")) {
@@ -388,8 +355,6 @@ fn check_listed_times(variables: &[Variable]) -> Result<()> {
     }
 }
 
-/// The dimensions some variable uses, with each variable's dimension indices renumbered to them. Every other
-/// dimension's header entry is dropped (`DropKind::UnusedDimension`).
 fn prune_unused_dimensions(
     dimensions: Vec<Dimension>,
     variables: &mut [Variable],
@@ -424,13 +389,6 @@ fn prune_unused_dimensions(
     kept
 }
 
-/// Refuses a name that two readers could take as different names, or an attribute two readers could take as different
-/// values:
-///
-/// - a dimension, variable or attribute name that holds a NUL or ends in whitespace. Such a name is not the listed name
-///   it pads, so it would be dropped as unlisted, and a padded `units` would read minutes as seconds.
-/// - two attributes of the same name in one list, global or of one variable. netCDF-C's `NC_findattr` (v4.9.2,
-///   `libsrc/attr.m4`, lines 346 to 376) returns the first, and another reader may take the last.
 fn check_names(walk: &Walk<'_>) -> Result<()> {
     let padded = |name: &[u8]| {
         name.contains(&0)
@@ -467,8 +425,6 @@ fn check_names(walk: &Walk<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Decodes `data`, an ANDI Chromatography netCDF file, into its typed document, and beside it the bytes of every
-/// text slot.
 pub fn read_document(data: &[u8]) -> Result<Decoded<AndiDocument>> {
     let walk = Walk::new(data)?;
     check_names(&walk)?;

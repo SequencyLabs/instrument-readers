@@ -1,9 +1,3 @@
-"""nmrglue reads every JCAMP-DX file the NMR writer writes, and finds the axis and arrays the writer was given.
-
-`cargo test` writes these files and `expected.json` (`nmrglue_cases_are_current` in `jcamp_nmr_export.rs`) and fails
-when they change, so these are the writer's current output. Every value here is synthetic.
-"""
-
 import json
 import struct
 import warnings

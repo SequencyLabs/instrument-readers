@@ -1,11 +1,3 @@
-//! Pure-Rust reader for Thermo Nicolet OMNIC `.spa` infrared spectra.
-//!
-//! Reads the 16-byte block directory at offset 304 (key 2 = spectrum header, key 3 = float32
-//! points, key 27 = history text, keys 100–103 = interferograms, key 104 = peak labels,
-//! keys 105–106 = bench/collection parameters, key 128 = reserved, key 130 = typed sub-blocks),
-//! the title at offset 30, y-axis unit code, and acquisition timestamp at offset 296 (seconds
-//! since 1899-12-31T00:00:00Z).
-
 pub mod document;
 pub mod parser;
 pub mod types;
@@ -23,7 +15,6 @@ use crate::types::{InstrumentReading, Technique, Trace, VendorFormat, prominent_
 const OMNIC_EPOCH_UNIX_SECS: i64 = -2_209_075_200;
 const KEY_PEAK_LABELS: u8 = 104;
 
-/// One infrared absorption peak position and intensity (strictly numeric, no text labels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct OmnicPeak {
@@ -31,34 +22,23 @@ pub struct OmnicPeak {
     pub intensity: f64,
 }
 
-/// Lightweight header metadata parsed from an OMNIC `.spa` file.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct OmnicHeader {
-    /// Spectrum title stored at offset 30.
     pub title: String,
-    /// Canonical y-axis unit (`"reflectance_pct"`, `"transmittance_pct"`, or `"absorbance"`).
     pub y_unit: Option<String>,
-    /// Acquisition timestamp as seconds since 1899-12-31T00:00:00Z.
     pub acquired_epoch_secs: u32,
 }
 
-/// Parsed OMNIC `.spa` spectrum with wavenumber axis, intensity values, metadata, and timestamp.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OmnicSpectrum {
-    /// Ascending wavenumbers in cm^-1.
     pub wavenumbers: Vec<f64>,
-    /// Intensity values matching `wavenumbers`.
     pub intensities: Vec<f64>,
-    /// Spectrum title stored at offset 30.
     pub title: String,
-    /// Canonical y-axis unit (`"reflectance_pct"`, `"transmittance_pct"`, or `"absorbance"`).
     pub y_unit: Option<String>,
-    /// Acquisition timestamp as seconds since 1899-12-31T00:00:00Z.
     pub acquired_epoch_secs: u32,
 }
 
-/// Parses header metadata (title, y-axis unit, timestamp) of an OMNIC `.spa` buffer via [`parse_document`].
 pub fn parse_header(data: &[u8]) -> Result<OmnicHeader> {
     let doc = parse_document(data)?;
     Ok(OmnicHeader {
@@ -68,7 +48,6 @@ pub fn parse_header(data: &[u8]) -> Result<OmnicHeader> {
     })
 }
 
-/// Parses an OMNIC `.spa` buffer into an [`OmnicSpectrum`] via [`parse_document`].
 pub fn parse_spa(data: &[u8]) -> Result<OmnicSpectrum> {
     spectrum(data).map(|(spectrum, _)| spectrum)
 }
@@ -142,11 +121,6 @@ fn absorption_inverted(y_unit: Option<&str>, intensities: &[f64]) -> bool {
     }
 }
 
-/// Extracts compact numeric infrared absorption peaks from an OMNIC `.spa` file.
-///
-/// Prefers key 104 vendor-picked peak positions (numeric cm^-1 only, dropping all text labels)
-/// paired with the spectrum's intensity at each wavenumber. Falls back to up to `max_peaks`
-/// prominent absorption bands from key 3 when key 104 is absent or empty.
 pub fn extract_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<OmnicPeak>> {
     if max_peaks == 0 {
         return Ok(Vec::new());
@@ -212,7 +186,6 @@ pub fn extract_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<OmnicPeak>> {
     Ok(peaks)
 }
 
-/// The spectrum of an OMNIC `.spa` buffer, and the unit of its x axis.
 fn spectrum(data: &[u8]) -> Result<(OmnicSpectrum, XUnit)> {
     let doc = parse_document(data)?;
     let (wavenumbers, intensities) = points_from_doc(data, &doc)?;
@@ -229,7 +202,6 @@ fn spectrum(data: &[u8]) -> Result<(OmnicSpectrum, XUnit)> {
     ))
 }
 
-/// Parses an OMNIC `.spa` buffer into a unified [`InstrumentReading`].
 pub fn read_spa(data: &[u8]) -> Result<InstrumentReading> {
     let (spec, x_unit) = spectrum(data)?;
     let acquired_at = format_unix_timestamp(

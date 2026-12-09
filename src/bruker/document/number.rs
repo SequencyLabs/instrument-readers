@@ -1,10 +1,5 @@
-//! The numbers of a parameter file: their domains, their grammar, and which of their bytes a flip could change
-//! without changing the value; and the time stamp of a `$$` line.
-
 use super::*;
 
-/// Declares a quantity of the document: a zero-sized type whose [`Quantity`] gives the name a refusal shows, the
-/// domain and the unit.
 macro_rules! quantity {
     ($(#[$doc:meta])* $name:ident, $label:literal, $unit:expr, $domain:expr) => {
         $(#[$doc])*
@@ -20,7 +15,6 @@ macro_rules! quantity {
 }
 
 quantity!(
-    /// A count of points, rows or scans (`TD`, `SI`, `XDIM`, `NS`, `DS`).
     Count,
     "Bruker count",
     None,
@@ -30,7 +24,6 @@ quantity!(
     }
 );
 quantity!(
-    /// A spectrometer frequency in MHz (`SFO1`, `BF1`, `SF`).
     Frequency,
     "Bruker frequency",
     Some(Unit::Megahertz),
@@ -40,7 +33,6 @@ quantity!(
     }
 );
 quantity!(
-    /// A spectral width in Hz (`SW_h`, `SW_p`).
     WidthHz,
     "Bruker spectral width in Hz",
     Some(Unit::Hertz),
@@ -50,7 +42,6 @@ quantity!(
     }
 );
 quantity!(
-    /// The transmitter offset in Hz (`O1`).
     OffsetHz,
     "Bruker transmitter offset",
     Some(Unit::Hertz),
@@ -60,7 +51,6 @@ quantity!(
     }
 );
 quantity!(
-    /// A spectral width in ppm (`SW`).
     WidthPpm,
     "Bruker spectral width in ppm",
     Some(Unit::PartsPerMillion),
@@ -70,7 +60,6 @@ quantity!(
     }
 );
 quantity!(
-    /// The chemical shift of the first point in ppm (`OFFSET`).
     ShiftPpm,
     "Bruker shift of the first point",
     Some(Unit::PartsPerMillion),
@@ -80,14 +69,12 @@ quantity!(
     }
 );
 quantity!(
-    /// The acquisition mode code of an indirect dimension (`FnMODE`).
     FnMode,
     "Bruker FnMODE",
     None,
     Domain::Int { min: 0, max: 7 }
 );
 quantity!(
-    /// The sample temperature in K (`TE`).
     Temperature,
     "Bruker temperature",
     Some(Unit::Kelvin),
@@ -97,7 +84,6 @@ quantity!(
     }
 );
 quantity!(
-    /// The receiver gain (`RG`).
     ReceiverGain,
     "Bruker receiver gain",
     Some(Unit::Dimensionless),
@@ -107,7 +93,6 @@ quantity!(
     }
 );
 quantity!(
-    /// When the acquisition ended (`DATE`): whole seconds since 1970-01-01T00:00:00Z, up to the last a `u32` holds.
     AcquiredAt,
     "Bruker acquisition date",
     None,
@@ -119,7 +104,6 @@ quantity!(
     })
 );
 quantity!(
-    /// The digital filter's group delay in points (`GRPDLY`); TopSpin writes -1 when it does not record it.
     GroupDelay,
     "Bruker group delay",
     None,
@@ -129,7 +113,6 @@ quantity!(
     }
 );
 quantity!(
-    /// The decimation factor of the digital filter (`DECIM`).
     Decimation,
     "Bruker decimation",
     None,
@@ -139,21 +122,18 @@ quantity!(
     }
 );
 quantity!(
-    /// The firmware version of the digital filter (`DSPFVS`).
     DspFirmware,
     "Bruker DSPFVS",
     None,
     Domain::Int { min: -1, max: 1000 }
 );
 quantity!(
-    /// The digitizer mode code (`DIGMOD`).
     DigitizerMode,
     "Bruker DIGMOD",
     None,
     Domain::Int { min: 0, max: 3 }
 );
 quantity!(
-    /// A delay in seconds (`D`).
     Delay,
     "Bruker delay",
     Some(Unit::Second),
@@ -163,7 +143,6 @@ quantity!(
     }
 );
 quantity!(
-    /// A parameter written as a whole number, whose range the document does not otherwise know.
     Whole,
     "Bruker whole-number parameter",
     None,
@@ -173,7 +152,6 @@ quantity!(
     }
 );
 quantity!(
-    /// A parameter written with a fraction or exponent, whose range the document does not otherwise know.
     Real,
     "Bruker parameter",
     None,
@@ -183,13 +161,11 @@ quantity!(
     }
 );
 
-/// The scalar's value as an `f64`, when there is one.
 #[must_use]
 pub fn f64_of<Q: Quantity>(scalar: Option<Scalar<Q>>) -> Option<f64> {
     scalar.map(|s| s.as_f64())
 }
 
-/// The scalar's value as an integer, when it is one.
 #[must_use]
 pub fn as_int<Q: Quantity>(scalar: &Scalar<Q>) -> Option<i64> {
     match scalar.value() {
@@ -198,8 +174,6 @@ pub fn as_int<Q: Quantity>(scalar: &Scalar<Q>) -> Option<i64> {
     }
 }
 
-/// `text` as a value of `domain`: an integer for an integer or time stamp domain, when it is a whole number, and a
-/// decimal for a decimal domain; `None` when it is neither.
 pub(super) fn domain_value(text: &str, domain: Domain) -> Option<doc::Value> {
     let value = grammar_value(text)?;
     Some(match (domain, value) {
@@ -214,32 +188,20 @@ pub(super) fn domain_value(text: &str, domain: Domain) -> Option<doc::Value> {
     })
 }
 
-/// The time stamp TopSpin writes at the start of a `$$` comment line, `YYYY-MM-DD HH:MM:SS[.fff] +ZZZZ`: a real date
-/// and time with its offset from UTC. Its bytes are a number in the grammar of [`Timestamp::DOMAIN`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timestamp {
-    /// The year.
     pub year: i32,
-    /// The month, 1 to 12.
     pub month: u8,
-    /// The day of the month, 1 to 31.
     pub day: u8,
-    /// The hour, 0 to 23.
     pub hour: u8,
-    /// The minute, 0 to 59.
     pub minute: u8,
-    /// The second, 0 to 60.
     pub second: u8,
-    /// The fraction of the second, in nanoseconds.
     pub nanosecond: u32,
-    /// The digits of the fraction as written, 0 when there is none.
     pub fraction_digits: u8,
-    /// The offset from UTC, in minutes.
     pub utc_offset_minutes: i16,
 }
 
 impl Timestamp {
-    /// Nanoseconds since 1970-01-01T00:00:00Z, from 1970 to 2200.
     pub const DOMAIN: Domain = Domain::Grammar(Grammar::Timestamp {
         epoch_unix: 0,
         ticks_per_second: 1_000_000_000,
@@ -247,8 +209,6 @@ impl Timestamp {
         latest_unix: 7_258_118_400,
     });
 
-    /// Parses the time stamp TopSpin writes at the start of a `$$` line, or None when `text` is not one or names no
-    /// real date and time in [`Self::DOMAIN`].
     pub(super) fn parse(text: &str) -> Option<Self> {
         let b = text.as_bytes();
         let digits = |r: std::ops::Range<usize>| -> Option<u32> {
@@ -318,7 +278,6 @@ impl Timestamp {
             .then_some(stamp)
     }
 
-    /// Seconds since 1970-01-01T00:00:00Z, by Howard Hinnant's `days_from_civil`.
     #[must_use]
     pub fn unix_seconds(&self) -> i64 {
         let (m, d) = (i64::from(self.month), i64::from(self.day));
@@ -335,7 +294,6 @@ impl Timestamp {
             - i64::from(self.utc_offset_minutes) * 60
     }
 
-    /// Nanoseconds since 1970-01-01T00:00:00Z, the stamp's value in [`Self::DOMAIN`].
     #[must_use]
     pub fn unix_nanos(&self) -> Option<i64> {
         self.unix_seconds()
@@ -343,7 +301,6 @@ impl Timestamp {
             .checked_add(i64::from(self.nanosecond))
     }
 
-    /// `YYYY-MM-DD HH:MM:SS +ZZZZ`, to the second.
     #[must_use]
     pub fn to_seconds_string(&self) -> String {
         let sign = if self.utc_offset_minutes < 0 {

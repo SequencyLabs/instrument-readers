@@ -1,37 +1,20 @@
-//! A text slot, where the lab or the instrument wrote something, and the review store that holds what it wrote.
-//!
-//! The two are separate types so a writer cannot reach lab text. A document holds only [`Text`]: where each slot is
-//! and how it is encoded. The slots' bytes live in [`ReviewTexts`], which a reader returns beside the document, in a
-//! [`Decoded`]. The pipeline takes both. A vendor writer takes the document alone, and an open writer takes a
-//! [`crate::document::Measurement`], so neither can name a slot's value.
-
 use std::borrow::Cow;
 
 use super::Region;
 
-/// How a text slot's bytes are encoded in the lab's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
     Ascii,
     Utf8,
-    /// UTF-16, little-endian.
     Utf16Le,
-    /// UTF-16, big-endian.
     Utf16Be,
-    /// GBK, as Windows writes it on Chinese workstations (code page 936).
     Gbk,
-    /// Windows-1252.
     Windows1252,
-    /// Latin-1 (ISO 8859-1): each byte is the code point of the same value.
     Latin1,
-    /// A binary identifier, such as a UUID, which a reader sets explicitly; [`Encoding::detect`] never returns it.
-    /// The review store shows it as hexadecimal.
     Bytes,
 }
 
 impl Encoding {
-    /// `raw` read as this encoding: a byte that does not decode shows as the replacement character, and `Bytes` shows
-    /// as hexadecimal.
     #[must_use]
     pub fn decode(self, raw: &[u8]) -> Cow<'_, str> {
         let decoder = match self {
@@ -46,31 +29,6 @@ impl Encoding {
         decoder.decode_without_bom_handling(raw).0
     }
 
-    /// The encoding of one value whose encoding the format does not record. This is the one detection every reader
-    /// uses. It returns the first that holds:
-    ///
-    /// 1. ASCII, when every byte is ASCII.
-    /// 2. UTF-8, when the value is valid UTF-8, or valid UTF-8 cut inside its last character after at least one
-    ///    whole character past ASCII, as a fixed-width field cuts it.
-    /// 3. GBK, when every byte past ASCII is a lead byte (0x81 to 0xFE) followed by a trail byte (0x40 to 0x7E or
-    ///    0x80 to 0xFE), at least one trail byte is 0x80 or higher, GBK decodes the value without a replacement, and
-    ///    it holds a Han character or a symbol of GBK rows 0xA1 to 0xA9 (such as ℃, °, μ, full-width digits and
-    ///    kana).
-    /// 4. Latin-1, when the value has a byte Windows-1252 leaves undefined (0x81, 0x8D, 0x8F, 0x90 or 0x9D).
-    /// 5. Windows-1252.
-    ///
-    /// The bytes alone cannot settle every value. The choice changes only how the review store shows the slot; the
-    /// store always keeps the raw bytes, and shows the encoding it chose. What still reads wrong:
-    ///
-    /// - Windows-1252 text with two accented letters side by side often pairs into Han, as `Größe` (`F6 DF`) does,
-    ///   and reads as GBK: about 86% of such adjacent pairs do. So does a Windows-1252 symbol from `¡` to `©`
-    ///   (0xA1 to 0xA9) followed by a byte of 0x80 or higher.
-    /// - GBK text that is also valid UTF-8, such as `一` (`D2 BB`), reads as UTF-8.
-    /// - GBK text whose every pair has a trail byte below 0x80, such as `Müller` would be (`FC 6C`), reads as
-    ///   Windows-1252, as does GBK text with neither a Han character nor a symbol of rows 0xA1 to 0xA9.
-    /// - GBK text cut inside its last character reads as Windows-1252 or Latin-1.
-    /// - UTF-8 text cut inside its only character past ASCII falls through to GBK or Windows-1252, since a single
-    ///   Windows-1252 accent at the end of a value, as in `café`, looks the same.
     #[must_use]
     pub fn detect(raw: &[u8]) -> Self {
         if raw.is_ascii() {
@@ -94,14 +52,11 @@ impl Encoding {
     }
 }
 
-/// Whether `text` holds a character of the Unicode Han script. This crate is mirrored on its own, so it reads the
-/// script from Unicode rather than from sequency-chinese.
 #[must_use]
 pub fn contains_han(text: &str) -> bool {
     crate::written::pattern!(regex::Regex, r"\p{Han}").is_match(text)
 }
 
-/// Whether `raw` is UTF-8, or UTF-8 cut inside its last character after at least one whole character past ASCII.
 fn utf8_or_cut(raw: &[u8]) -> bool {
     match std::str::from_utf8(raw) {
         Ok(_) => true,
@@ -109,8 +64,6 @@ fn utf8_or_cut(raw: &[u8]) -> bool {
     }
 }
 
-/// Each GBK pair of `raw` past ASCII, as lead and trail; `None` when a byte past ASCII is not a lead byte, 0x81 to
-/// 0xFE, followed by a trail byte, 0x40 to 0x7E or 0x80 to 0xFE.
 fn pairs(raw: &[u8]) -> Option<Vec<[u8; 2]>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -131,21 +84,14 @@ fn pairs(raw: &[u8]) -> Option<Vec<[u8; 2]>> {
     Some(out)
 }
 
-/// Whether every byte of `raw` past ASCII pairs as GBK and at least one trail byte is 0x80 or higher.
 fn gbk_pairs(raw: &[u8]) -> bool {
     pairs(raw).is_some_and(|p| p.iter().any(|&[_, trail]| trail >= 0x80))
 }
 
-/// Whether a GBK pair of `raw` lies in the symbol rows 0xA1 to 0xA9.
 fn gbk_symbol_row(raw: &[u8]) -> bool {
     pairs(raw).is_some_and(|p| p.iter().any(|&[lead, _]| (0xA1..=0xA9).contains(&lead)))
 }
 
-/// A slot where the lab or the instrument wrote text, such as a sample name, an operator, a comment, a path or a
-/// serial number: where it is and how it is encoded. It holds no byte of the value, which is in [`ReviewTexts`].
-///
-/// The region is public: the coverage check needs it, and the vendor writer writes a slot blank at its format's fixed
-/// length, never at this one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Text {
     region: Region,
@@ -153,51 +99,38 @@ pub struct Text {
 }
 
 impl Text {
-    /// Where the slot is.
     #[must_use]
     pub const fn region(&self) -> Region {
         self.region
     }
 
-    /// How the slot's bytes are encoded.
     #[must_use]
     pub const fn encoding(&self) -> Encoding {
         self.encoding
     }
 }
 
-/// The lab's text, for review only: the bytes of every text slot a reader read, each with its slot.
-///
-/// The pipeline uses it for the review app and to link a reading by its run name. No writer takes it. It implements
-/// nothing that exposes a value by accident: no `Display`, `Deref`, `AsRef` or `Serialize`, and its `Debug` shows only
-/// how many slots it holds.
 #[derive(Clone, Default)]
 pub struct ReviewTexts {
     slots: Vec<(Text, Box<[u8]>)>,
 }
 
 impl ReviewTexts {
-    /// An empty store.
     #[must_use]
     pub const fn new() -> Self {
         Self { slots: Vec::new() }
     }
 
-    /// Records the slot at `region`, holding `raw` in `encoding`, and returns the [`Text`] the document keeps. A reader
-    /// makes every slot through this, so the store holds each slot the document names.
     pub fn slot(&mut self, region: Region, raw: &[u8], encoding: Encoding) -> Text {
         let text = Text { region, encoding };
         self.slots.push((text, raw.into()));
         text
     }
 
-    /// Every slot recorded, in the order the reader recorded them.
     pub fn slots(&self) -> impl Iterator<Item = Text> + '_ {
         self.slots.iter().map(|(t, _)| *t)
     }
 
-    /// The value of the slot at `region`, decoded from its encoding, or `None` when no slot is there. A byte its
-    /// encoding cannot decode becomes U+FFFD.
     #[must_use]
     pub fn value(&self, region: Region) -> Option<Cow<'_, str>> {
         let (text, raw) = self.slots.iter().find(|(t, _)| t.region == region)?;
@@ -205,7 +138,6 @@ impl ReviewTexts {
     }
 }
 
-/// `raw` as lowercase hexadecimal, two digits a byte.
 fn hex(raw: &[u8]) -> String {
     raw.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -218,7 +150,6 @@ impl std::fmt::Debug for ReviewTexts {
     }
 }
 
-/// What a reader returns: the document, which the writers take, and the lab's text, which only the pipeline takes.
 #[derive(Debug, Clone)]
 pub struct Decoded<D> {
     pub document: D,

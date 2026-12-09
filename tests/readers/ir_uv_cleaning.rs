@@ -1,7 +1,3 @@
-//! End-to-end synthetic tests for byte-complete OMNIC `.spa`, UV quantitation `.spe`/`.sp2`/`.sp3`/`.sp4`,
-//! and UV text export (`.all`, `.sca`, `.xls`, `.txt`) readers through the single real cleaning path
-//! (`written::clean` and `written::measure::changed`): person fields masked in place, measurements unchanged.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use sequency_instruments::written::measure::Shipped;
@@ -17,7 +13,6 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Asserts each person field the reader locates in `raw` ships masked in `out`, and returns how many there are.
 fn assert_person_fields_masked(format: &str, path: &str, raw: &[u8], out: &[u8]) -> usize {
     let fields = written::read(format, path, raw).unwrap();
     for v in &fields {

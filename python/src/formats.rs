@@ -1,5 +1,3 @@
-//! Format-specific PyO3 wrappers for ANDI, Chromeleon, OMNIC, UV text, Thermo Finnigan, and Waters MassLynx.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use pyo3::prelude::*;
@@ -8,10 +6,8 @@ use sequency_instruments::{andi, bruker, chromeleon, omnic, thermo, uvspe, uvtex
 
 use crate::{Peak, Trace, f64_bytes, packed, py_result};
 
-/// Little-endian bytes Python reads with `np.frombuffer`.
 pub(crate) type Packed = Py<PyBytes>;
 
-/// Parsed ANDI Chromatography netCDF-3 dataset.
 #[pyclass(get_all)]
 #[derive(Clone)]
 pub struct AndiDataset {
@@ -26,7 +22,6 @@ pub struct AndiDataset {
     pub traces: Vec<Trace>,
 }
 
-/// Parses an ANDI Chromatography netCDF-3 `.cdf` buffer.
 #[pyfunction]
 pub fn andi_parse_cdf(py: Python<'_>, data: &[u8]) -> PyResult<AndiDataset> {
     let ds = py_result(py.detach(|| andi::parse_cdf(data)))?;
@@ -43,7 +38,6 @@ pub fn andi_parse_cdf(py: Python<'_>, data: &[u8]) -> PyResult<AndiDataset> {
     })
 }
 
-/// Parses compact numeric 1D NMR peaks from Bruker `pdata/1/peaklist.xml`, stripping all text attributes.
 #[pyfunction]
 #[pyo3(signature = (data, max_peaks=50))]
 pub fn bruker_parse_peaklist_xml(
@@ -54,8 +48,6 @@ pub fn bruker_parse_peaklist_xml(
     py_result(py.detach(|| bruker::parse_peaklist_xml(data, max_peaks)))
 }
 
-/// Extracts compact numeric 1D NMR peaks from a Bruker dataset, preferring `peaklist.xml` and falling back
-/// to prominent peaks over `procs` + `1r`.
 #[pyfunction]
 #[pyo3(signature = (peaklist_xml=None, procs=None, data_1r=None, acqus=None, max_peaks=50))]
 pub fn bruker_extract_peaks(
@@ -69,7 +61,6 @@ pub fn bruker_extract_peaks(
     py_result(py.detach(|| bruker::extract_peaks(peaklist_xml, procs, data_1r, acqus, max_peaks)))
 }
 
-/// Extracts normalized baseline-subtracted integration regions from Bruker `pdata/1/intrng` over `procs` + `1r`.
 #[pyfunction]
 #[pyo3(signature = (intrng, procs, data_1r, acqus=None))]
 pub fn bruker_extract_integrals(
@@ -82,7 +73,6 @@ pub fn bruker_extract_integrals(
     py_result(py.detach(|| bruker::extract_integrals(intrng, procs, data_1r, acqus)))
 }
 
-/// Extracts top prominent positive NMR peaks from a 1D `(ppm, signal)` trace, normalized to relative intensity.
 #[pyfunction]
 #[pyo3(signature = (ppm, signal, max_peaks=50))]
 #[expect(clippy::needless_pass_by_value)]
@@ -95,13 +85,11 @@ pub fn nmr_prominent_peaks(
     py.detach(|| bruker::extract_peaks_from_xy(&ppm, &signal, max_peaks))
 }
 
-/// Extracts the channel name from a Thermo Chromeleon `SignHdr` buffer.
 #[pyfunction]
 pub fn chromeleon_signal_name(py: Python<'_>, data: &[u8]) -> Option<String> {
     py.detach(|| chromeleon::signal_name(data))
 }
 
-/// Decodes a Thermo Chromeleon `SignHdr` `.raw` signal into `(minutes, values)` as little-endian `f64` bytes.
 #[pyfunction]
 pub fn chromeleon_decode_signal<'py>(
     py: Python<'py>,
@@ -111,7 +99,6 @@ pub fn chromeleon_decode_signal<'py>(
     Ok((f64_bytes(py, &minutes)?, f64_bytes(py, &values)?))
 }
 
-/// Reads the sequences and injections of a Chromeleon `header.xml`.
 #[pyfunction]
 pub fn chromeleon_read_header(
     py: Python<'_>,
@@ -120,13 +107,11 @@ pub fn chromeleon_read_header(
     py_result(py.detach(|| chromeleon::read_header(content)))
 }
 
-/// The logins a Chromeleon sequence file (`.cmd`) prints in the clear.
 #[pyfunction]
 pub fn chromeleon_logins(py: Python<'_>, cmd: &[u8]) -> BTreeSet<String> {
     py.detach(|| chromeleon::logins(cmd))
 }
 
-/// Parsed Thermo Nicolet OMNIC `.spa` spectrum, its arrays as little-endian `f64` bytes.
 #[pyclass(get_all)]
 pub struct OmnicSpectrum {
     pub wavenumbers: Packed,
@@ -136,13 +121,11 @@ pub struct OmnicSpectrum {
     pub acquired_epoch_secs: u32,
 }
 
-/// Parses only the header metadata of an OMNIC `.spa` spectrum buffer.
 #[pyfunction]
 pub fn omnic_parse_header(py: Python<'_>, data: &[u8]) -> PyResult<omnic::OmnicHeader> {
     py_result(py.detach(|| omnic::parse_header(data)))
 }
 
-/// Parses a Thermo Nicolet OMNIC `.spa` spectrum buffer.
 #[pyfunction]
 pub fn omnic_parse_spa(py: Python<'_>, data: &[u8]) -> PyResult<OmnicSpectrum> {
     let s = py_result(py.detach(|| omnic::parse_spa(data)))?;
@@ -155,7 +138,6 @@ pub fn omnic_parse_spa(py: Python<'_>, data: &[u8]) -> PyResult<OmnicSpectrum> {
     })
 }
 
-/// Extracts compact numeric infrared absorption peaks from an OMNIC `.spa` buffer.
 #[pyfunction]
 #[pyo3(signature = (data, max_peaks=15))]
 pub fn omnic_peaks(
@@ -166,28 +148,23 @@ pub fn omnic_peaks(
     py_result(py.detach(|| omnic::extract_peaks(data, max_peaks)))
 }
 
-/// Parses the strictly ASCII acquisition date and clock time from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` buffer.
 #[pyfunction]
 pub fn uvspe_parse_header(py: Python<'_>, data: &[u8]) -> PyResult<uvspe::UvSpeHeader> {
     py_result(py.detach(|| uvspe::parse_header(data)))
 }
 
-/// Extracts top-N λ_max absorbance peaks from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` buffer.
 #[pyfunction]
 #[pyo3(signature = (data, max_peaks=10))]
 pub fn uvspe_peaks(py: Python<'_>, data: &[u8], max_peaks: usize) -> PyResult<Vec<uvtext::UvPeak>> {
     py_result(py.detach(|| uvspe::extract_peaks(data, max_peaks)))
 }
 
-/// Parsed plain-text UV-Vis tabular export: ascending wavelengths, then each scan's absorbance at every wavelength,
-/// scan after scan, as little-endian `f64` bytes.
 #[pyclass(get_all)]
 pub struct UvTextTable {
     pub wavelengths: Packed,
     pub scans: Packed,
 }
 
-/// Parses a plain-text UV-Vis export buffer.
 #[pyfunction]
 pub fn uvtext_parse(py: Python<'_>, data: &[u8]) -> PyResult<UvTextTable> {
     let t = py_result(py.detach(|| uvtext::parse_uvtext(data)))?;
@@ -197,13 +174,11 @@ pub fn uvtext_parse(py: Python<'_>, data: &[u8]) -> PyResult<UvTextTable> {
     })
 }
 
-/// Parses the strictly ASCII mode and acquisition timestamp from a UV `.txt` spectrum export.
 #[pyfunction]
 pub fn uvtext_parse_txt_header(py: Python<'_>, data: &[u8]) -> PyResult<uvtext::UvTextHeader> {
     py_result(py.detach(|| uvtext::parse_txt_header(data)))
 }
 
-/// Extracts `Apex` peak rows from a UV `.sca` peak/valley summary table.
 #[pyfunction]
 #[pyo3(signature = (data, max_peaks=10))]
 pub fn uvtext_sca_peaks(
@@ -214,7 +189,6 @@ pub fn uvtext_sca_peaks(
     py_result(py.detach(|| uvtext::parse_sca_peaks(data, max_peaks)))
 }
 
-/// Extracts top-N λ_max absorbance peaks from the first scan of a UV `.all` table.
 #[pyfunction]
 #[pyo3(signature = (data, max_peaks=10))]
 pub fn uvtext_peaks(
@@ -225,7 +199,6 @@ pub fn uvtext_peaks(
     py_result(py.detach(|| uvtext::extract_peaks(data, max_peaks)))
 }
 
-/// Decoded Thermo Finnigan scan index entries: minutes and TIC as little-endian `f64` bytes, offsets as `u64`.
 #[pyclass(get_all)]
 pub struct ThermoScans {
     pub minutes: Packed,
@@ -300,7 +273,6 @@ pub fn thermo_decode_peak_pairs<'py>(
     Ok((f64_bytes(py, &mz)?, f64_bytes(py, &intensity)?))
 }
 
-/// Extracts up to `max_ions` strongest background-subtracted ions from a Thermo GC-MS `.raw` buffer.
 #[pyfunction]
 #[pyo3(signature = (data, max_ions=15))]
 pub fn thermo_strongest_ions(
@@ -311,15 +283,12 @@ pub fn thermo_strongest_ions(
     py_result(py.detach(|| thermo::strongest_ions(data, max_ions)))
 }
 
-/// One UV channel from a Waters MassLynx `.raw` run, its values as little-endian `f64` bytes.
 #[pyclass(get_all)]
 pub struct WatersUvChannel {
     pub wavelength: f64,
     pub values: Packed,
 }
 
-/// Full 2D MS + UV polarity slice parsed from a Waters MassLynx `.raw` bundle, its arrays as little-endian `f64`
-/// bytes, `intensity` row by row of `rt`.
 #[pyclass(get_all)]
 pub struct WatersPolarityRun {
     pub polarity: String,
@@ -334,7 +303,6 @@ pub struct WatersPolarityRun {
     pub uv: Vec<Py<WatersUvChannel>>,
 }
 
-/// Parses every MS polarity and UV channel from a Waters MassLynx `.raw` file bundle.
 #[pyfunction]
 #[pyo3(signature = (files, bin_width=0.1, apex_only=false))]
 pub fn waters_read_polarities(

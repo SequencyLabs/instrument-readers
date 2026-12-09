@@ -1,15 +1,11 @@
-//! Which bytes of each file are fields, text slots and structure, and the parameter files as the reader reads them.
-
 use super::*;
 
-/// A file of the folder: its position in the reader's list and its bytes.
 #[derive(Clone, Copy)]
 pub(super) struct File<'a> {
     pub(super) index: FileIndex,
     pub(super) data: &'a [u8],
 }
 
-/// What the document maps the bytes of its files to, and the review store of their text.
 #[derive(Default)]
 pub(super) struct Map {
     pub(super) fields: Vec<Field>,
@@ -19,7 +15,6 @@ pub(super) struct Map {
 }
 
 impl Map {
-    /// Adds the fields and text slots of a file the document holds.
     pub(super) fn commit(&mut self, layout: Layout, data: &[u8]) {
         for (region, encoding) in layout.slots {
             let raw = &data[region.offset..region.end()];
@@ -29,7 +24,6 @@ impl Map {
     }
 }
 
-/// The files of the folder by normalized path, each taken at most once; whatever is not taken is dropped.
 pub(super) struct Folder<'a> {
     pub(super) files: BTreeMap<String, File<'a>>,
     pub(super) dropped: Vec<DroppedFile>,
@@ -50,7 +44,6 @@ impl<'a> Folder<'a> {
     }
 }
 
-/// A slice of a file as a region of it.
 pub(super) const fn region(file: FileIndex, start: usize, end: usize) -> Region {
     Region {
         file,
@@ -59,13 +52,10 @@ pub(super) const fn region(file: FileIndex, start: usize, end: usize) -> Region 
     }
 }
 
-/// The fields and text slots of one file, before the document takes it: a file the reader refuses later adds
-/// nothing.
 pub(super) struct Layout {
     pub(super) file: FileIndex,
     pub(super) fields: Vec<Field>,
     pub(super) slots: Vec<(Region, Encoding)>,
-    /// The slot made for the string at each first byte, from a store of this file alone.
     pub(super) texts: BTreeMap<usize, Text>,
     pub(super) scratch: ReviewTexts,
 }
@@ -107,12 +97,10 @@ impl Layout {
         Some(t)
     }
 
-    /// The slot made for the string at `start`.
     pub(super) fn slot(&self, start: usize) -> Option<TextSlot> {
         self.texts.get(&start).copied().map(TextSlot)
     }
 
-    /// Maps every byte no field or slot covers to structure, up to `len`.
     pub(super) fn fill(&mut self, len: usize) {
         let mut taken: Vec<(usize, usize)> = self
             .fields
@@ -138,7 +126,6 @@ impl Layout {
     }
 }
 
-/// A parameter file read, with its layout: every value typed as a field or a text slot.
 pub(super) struct Read<'a> {
     pub(super) file: File<'a>,
     pub(super) params: Params,
@@ -146,9 +133,6 @@ pub(super) struct Read<'a> {
 }
 
 impl Read<'_> {
-    /// Adds the file to the document: its fields and slots, and every record no dedicated field took. Each key of
-    /// `checked`, one of [`STRUCTURE_KEYS`] whose value a data file the document holds checked by its size or layout,
-    /// is structure a writer recomputes; any other is a number. Fails for a number [`Self::value_of`] does not type.
     pub(super) fn finish(
         mut self,
         name: &'static str,
@@ -211,8 +195,6 @@ impl Read<'_> {
             .map_or_else(|| Key::Vendor(key.to_owned()), Key::Text)
     }
 
-    /// One value of the record keyed `key`, typed as [`item_kind`] types its bytes. Fails for a number that is not a
-    /// finite `f64`, which [`Params::read`] has already refused.
     pub(super) fn value_of(&self, key: &str, item: &Item) -> Result<ParameterValue> {
         let text_at = |start| {
             self.layout.slot(start).map_or(ParameterValue::Empty, |t| {
@@ -240,7 +222,6 @@ impl Read<'_> {
         })
     }
 
-    /// The private key `key`'s one string, as the closed table's constant or the file's text slot.
     pub(super) fn named(&self, key: &str, table: Option<Table>) -> Result<Option<Named>> {
         let Some((text, start)) = self.params.string(key)? else {
             return Ok(None);
@@ -255,8 +236,6 @@ impl Read<'_> {
     }
 }
 
-/// Reads the parameter file `name` at the top of the folder, or None when the folder has none or the reader refuses
-/// it.
 pub(super) fn read_params<'a>(folder: &mut Folder<'a>, name: &'static str) -> Option<Read<'a>> {
     read_params_at(folder, name, name)
 }
@@ -283,28 +262,17 @@ pub(super) fn read_params_at<'a>(
     }
 }
 
-/// What the bytes of one value of a parameter file are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// A number the instrument measured or set.
     Number,
-    /// A `$$` time stamp that parses as one, a number in [`Timestamp::DOMAIN`].
     Stamp,
-    /// A flag, `AQ_mod`, or a string the key's closed table holds.
     Constant,
-    /// Lab text.
     Text,
-    /// A count or storage code that sizes the points, or an empty string.
     Structure,
 }
 
-/// Private keys, written without `$`, whose number sizes or lays out the points. When a data file the document holds
-/// checks it, a writer recomputes it from the points it writes, and it is structure; else it is a number.
 pub(super) const STRUCTURE_KEYS: &[&str] = &["BYTORDA", "BYTORDP", "DTYPA", "DTYPP", "SI", "TD"];
 
-/// Private keys, written without `$`, whose number names a thing rather than measuring it, by what the key holds: a sample changer position
-/// (`HOLDER`), experiment and processing numbers (`EXPNO`, `MULEXPNO`, `PROCNO`), and part, serial, order and register
-/// numbers. Each is a text slot.
 pub(super) const IDENTIFIER_KEYS: &[&str] = &[
     "AQSBDID",
     "AQSBDNO",
@@ -324,7 +292,6 @@ pub(super) const IDENTIFIER_KEYS: &[&str] = &[
     "ShimSysMatId",
 ];
 
-/// What the bytes of `item`, a value of the record keyed `key`, are. The document holds each value as this says.
 pub(super) fn item_kind(key: &str, item: &Item) -> Kind {
     let private = key.strip_prefix('$').filter(|_| key != "$$");
     match &item.raw {
@@ -350,8 +317,6 @@ pub(super) fn item_kind(key: &str, item: &Item) -> Kind {
     }
 }
 
-/// Types every value of `params`, read from `file`, as [`item_kind`] says, and each unknown key's name as a text slot.
-/// [`Layout::fill`] makes every other byte structure.
 pub(super) fn layout(file: File<'_>, params: &Params) -> Layout {
     let mut layout = Layout::new(file.index);
     for entry in params.entries() {
@@ -379,12 +344,8 @@ pub(super) fn layout(file: File<'_>, params: &Params) -> Layout {
     layout
 }
 
-/// A closed table of `constants.rs`: each entry is a value and its source.
 pub(super) type Table = &'static [Entry<&'static str>];
 
-/// The sourced closed table of the string values of `key`, for the keys that have one. A key with none, such as
-/// `PROBHD`, which holds a probe's serial number, `LAYOUT`, which may name a lab's own layout, or `AXNAME` and
-/// `SPECTYP`, whose values no outside source lists, is a text slot.
 pub(super) fn string_table(key: &str) -> Option<Table> {
     Some(match key {
         "$NUC1" | "$NUC2" | "$NUC3" | "$NUC4" | "$NUC5" | "$NUC6" | "$NUC7" | "$NUC8"

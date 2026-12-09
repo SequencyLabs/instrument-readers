@@ -1,5 +1,3 @@
-//! Agilent OpenLab CDS reader: `.acaml` XML metadata and zipped `.dx`/`.rx` container inspection.
-
 mod fields;
 pub use fields::*;
 
@@ -18,73 +16,46 @@ use crate::zip_archive::{ZipArchive, ZipEntryInfo};
 const NO_TIME_PREFIX: &str = "1601-01-01";
 const INJECTION_ACAML_PATH: &str = "Base/InjectionACAML";
 
-/// Metadata for one injection row inside an OpenLab `.acaml` result set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct OpenLabInjection {
-    /// Injection identifier (`InjectionId`).
     pub id: Option<String>,
-    /// Data file stem without `.dx` (`RawDataFileName`).
     pub data_file: String,
-    /// Sample name (`SampleName`).
     pub sample_name: String,
-    /// Sample role (`SampleType`, such as `"Sample"` or `"Blank"`).
     pub sample_type: String,
-    /// Autosampler vial number (`VialNumber`).
     pub vial: String,
-    /// Acquisition instrument (`InstrumentName`).
     pub instrument: Option<String>,
-    /// UTC acquisition timestamp (`InjectionAcqDateTime`), excluding sentinel `1601-01-01`.
     pub acquired_utc: Option<String>,
-    /// Acquisition method name (`AcqMethodName`).
     pub method: String,
-    /// Processing method name (`DaMethodName`).
     pub processing_method: Option<String>,
-    /// Completion status (`Completed`, `Aborted`, or `None`).
     pub status: Option<String>,
-    /// Relative `.rx` result path (`ExternalResultPath`).
     pub result_file: Option<String>,
-    /// Injection volume in microliters, when recorded.
     pub injection_volume_ul: Option<f64>,
 }
 
-/// Parsed OpenLab `.acaml` result set metadata and operator logins.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct AcamlResultSet {
-    /// Injection metadata rows in document order.
     pub injections: Vec<OpenLabInjection>,
-    /// Distinct operator/system user names referenced in `<Username>` or `<CreatedByUser>`.
     pub logins: BTreeSet<String>,
 }
 
-/// Container contents and integrated peak table extracted from an OpenLab `.rx` archive.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RxInspection {
-    /// Members inside the `.rx` ZIP archive.
     pub entries: Vec<ZipEntryInfo>,
-    /// Integrated peaks parsed from `Base/InjectionACAML`, sorted by retention time.
     pub peaks: Vec<Peak>,
 }
 
-/// Container contents, injection metadata, and detector signals extracted from an OpenLab `.dx` archive.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DxInspection {
-    /// Members inside the `.dx` ZIP archive.
     pub entries: Vec<ZipEntryInfo>,
-    /// Sample name from `injection.acmd` or the ChemStation `.CH` header.
     pub sample_name: Option<String>,
-    /// Acquisition method file name from `injection.acmd` or the `.CH` header.
     pub method_name: Option<String>,
-    /// Instrument or workstation label from the `.CH` header, when available.
     pub instrument: Option<String>,
-    /// Optical detection wavelength in nm parsed from a DAD/VWD signal description, when present.
     pub wavelength_nm: Option<f64>,
-    /// Decoded detector chromatogram traces from `.CH` members.
     pub traces: Vec<Trace>,
 }
 
-/// Parses an Agilent OpenLab `.acaml` XML document, matching `sequency_lab_data.instruments.openlab.result_set`.
 pub fn parse_acaml(data: &[u8]) -> Result<AcamlResultSet> {
     let text = decode_text_auto(data);
     let doc = parse_xml(&text).map_err(|err| InstrumentError::Xml(err.to_string()))?;
@@ -132,7 +103,6 @@ pub fn parse_acaml(data: &[u8]) -> Result<AcamlResultSet> {
     Ok(AcamlResultSet { injections, logins })
 }
 
-/// Inspects an OpenLab `.rx` ZIP container and extracts peaks from `Base/InjectionACAML`.
 pub fn inspect_rx(data: &[u8]) -> Result<RxInspection> {
     let archive = ZipArchive::parse(data)?;
     let entries = archive.entry_infos();
@@ -143,7 +113,6 @@ pub fn inspect_rx(data: &[u8]) -> Result<RxInspection> {
     Ok(RxInspection { entries, peaks })
 }
 
-/// Parses peaks directly from an OpenLab `.rx` archive, matching `sequency_lab_data.instruments.openlab.peaks`.
 pub fn parse_rx_peaks(data: &[u8]) -> Result<Vec<Peak>> {
     let archive = ZipArchive::parse(data)?;
     let xml_bytes = archive.read_by_name(INJECTION_ACAML_PATH)?.ok_or_else(|| {
@@ -152,7 +121,6 @@ pub fn parse_rx_peaks(data: &[u8]) -> Result<Vec<Peak>> {
     parse_injection_acaml_peaks(&xml_bytes)
 }
 
-/// Inspects an OpenLab `.dx` ZIP container, reading `injection.acmd` and `.CH` detector signals.
 pub fn inspect_dx(data: &[u8]) -> Result<DxInspection> {
     let archive = ZipArchive::parse(data)?;
     let entries = archive.entry_infos();
@@ -196,7 +164,6 @@ pub fn inspect_dx(data: &[u8]) -> Result<DxInspection> {
     })
 }
 
-/// Converts an OpenLab `.acaml` file into a unified [`InstrumentReading`].
 pub fn read_acaml(data: &[u8]) -> Result<InstrumentReading> {
     let rs = parse_acaml(data)?;
     Ok(reading_from_acaml(&rs))
@@ -230,7 +197,6 @@ fn reading_from_acaml(rs: &AcamlResultSet) -> InstrumentReading {
     }
 }
 
-/// Converts an OpenLab `.rx` archive into a unified [`InstrumentReading`].
 pub fn read_rx(data: &[u8]) -> Result<InstrumentReading> {
     let inspection = inspect_rx(data)?;
     Ok(InstrumentReading {
@@ -241,7 +207,6 @@ pub fn read_rx(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Converts an OpenLab `.dx` archive into a unified [`InstrumentReading`].
 pub fn read_dx(data: &[u8]) -> Result<InstrumentReading> {
     let dx = inspect_dx(data)?;
     let technique = infer_openlab_technique(dx.instrument.as_deref(), dx.method_name.as_deref())
@@ -263,7 +228,6 @@ pub fn read_dx(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Combines an OpenLab result-set bundle (`.acaml` plus optional `.rx` and `.dx`) into one [`InstrumentReading`].
 pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     let acaml_bytes = files
         .iter()

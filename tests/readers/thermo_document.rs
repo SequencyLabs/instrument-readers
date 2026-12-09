@@ -1,6 +1,3 @@
-//! The typed Thermo `.raw` document on synthetic runs: every scan's arrays and event constants,
-//! every status channel, and counts equal to those the file declares in its own headers.
-
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use sequency_instruments::thermo::document::{
@@ -24,21 +21,17 @@ fn put(buf: &mut [u8], at: usize, bytes: &[u8]) {
     buf[at..at + bytes.len()].copy_from_slice(bytes);
 }
 
-/// One scan event: preamble bytes 4 to 7 (polarity, data mode, MS order, scan type) and its
-/// reactions as (mass, isolation width, collision energy).
 struct Event {
     constants: [u8; 4],
     reactions: Vec<(f64, f64, f64)>,
 }
 
-/// One scan: its event index, retention time and (m/z, intensity) centroids.
 struct Scan {
     event: u32,
     rt: f64,
     peaks: Vec<(f32, f32)>,
 }
 
-/// A generic data header field: wire type and label.
 fn gdh(fields: &[(u32, u32, &str)]) -> Vec<u8> {
     let mut out = (fields.len() as u32).to_le_bytes().to_vec();
     for &(dtype, len, label) in fields {
@@ -73,14 +66,10 @@ fn run_header(kind: u32, at: usize, scans: u32, status_records: u32) -> Vec<u8> 
     rh
 }
 
-/// Builds a v66 run with one status controller (two numeric status fields over three records)
-/// and one MS controller with `events` and `scans`.
 fn build_raw(events: &[Event], scans: &[Scan], packet_type: u32) -> Vec<u8> {
     build_raw_with(events, scans, packet_type, "", "On")
 }
 
-/// [`build_raw`] with the MS controller's `InstID` serial and the status controller's four-unit
-/// "Pump Mode" text.
 fn build_raw_with(
     events: &[Event],
     scans: &[Scan],
@@ -313,8 +302,6 @@ fn u64_at(data: &[u8], at: usize) -> usize {
     u64::from_le_bytes(data[at..at + 8].try_into().unwrap()) as usize
 }
 
-/// The numeric status field count and status record count a controller declares: its StatusLog
-/// header after `InstID`, and its RunHeader's `inst_log_length`, read from bytes.
 fn declared_status(data: &[u8], run_header: usize) -> (usize, usize) {
     let records = u32_at(data, run_header + 16) as usize;
     let mut at = run_header + RUN_HEADER_LEN + 12;
@@ -339,7 +326,6 @@ fn declared_status(data: &[u8], run_header: usize) -> (usize, usize) {
     (numeric, records)
 }
 
-/// The scan and point counts the MS RunHeader and each PacketHeader declare, read from bytes.
 fn declared_counts(data: &[u8], ms_run_header: usize) -> (usize, usize) {
     let first = u32_at(data, ms_run_header + 8);
     let last = u32_at(data, ms_run_header + 12);
@@ -629,7 +615,6 @@ fn only_a_sourced_model_is_a_constant_and_everything_else_is_a_slot() {
     assert!(matches!(doc.controllers[1].channel_tag, Text::Lab(_)));
 }
 
-/// 2023-10-09 15:04:05 at +08:00 is 07:04:05 UTC, 19,639 days after 1970-01-01.
 #[test]
 fn a_status_date_is_a_typed_timestamp() {
     let t = Timestamp::parse("10/9/2023 3:04:05 PM +08:00").expect("timestamp");

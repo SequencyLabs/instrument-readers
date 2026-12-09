@@ -1,8 +1,5 @@
-//! Standard base64 (RFC 4648, with padding), as mzML's `xs:base64Binary` holds binary arrays.
-
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// Appends the base64 of `bytes` to `out`.
 pub(crate) fn encode_into(bytes: &[u8], out: &mut String) {
     out.reserve(bytes.len().div_ceil(3) * 4);
     let (chunks, rest) = bytes.as_chunks::<3>();
@@ -41,8 +38,6 @@ fn sextet(c: u8) -> Option<u32> {
     }))
 }
 
-/// The bytes `text` encodes, or None unless it is canonical padded base64: a multiple of four characters of the
-/// alphabet, `=` only as the last one or two, and zero bits after the last byte.
 pub(crate) fn decode(text: &[u8]) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(4) {
         return None;

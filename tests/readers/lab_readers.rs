@@ -546,7 +546,6 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
     );
 }
 
-/// Sums rows `apex - 4..=apex + 4` of a row-major matrix one row at a time, as NumPy sums a window.
 fn window_sum(matrix: &[f64], ncols: usize, apex: usize) -> Vec<f64> {
     let rows: Vec<&[f64]> = matrix.chunks_exact(ncols).collect();
     let mut out = vec![0.0; ncols];
@@ -558,7 +557,6 @@ fn window_sum(matrix: &[f64], ncols: usize, apex: usize) -> Vec<f64> {
     out
 }
 
-/// The UV peaks at scan 9; without UV the last scan has the largest TIC.
 #[test]
 fn waters_plot_spectra_sum_the_apex_window_of_the_full_matrix() {
     let header = b"$$ Version: 01.00\r\n$$ Acquired Name: 20261126-APEX\r\n";

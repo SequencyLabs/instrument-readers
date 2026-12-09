@@ -1,6 +1,3 @@
-//! A builder of classic and 64-bit-offset netCDF files for the ANDI tests, and helpers that write numbers and
-//! fixed-width strings big-endian.
-
 #![allow(dead_code)]
 
 use sequency_instruments::andi::{NcType, NetCdfVersion};
@@ -25,8 +22,6 @@ struct VarSpec<'a> {
     dim_ids: Vec<u32>,
     attrs: Vec<(&'a str, AttrSpec<'a>)>,
     nc_type: NcType,
-    /// Non-record variables store all raw big-endian bytes in `slices[0]`.
-    /// Record variables store one raw big-endian slice per record in `slices`.
     slices: Vec<Vec<u8>>,
     is_record: bool,
 }

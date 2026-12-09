@@ -1,19 +1,11 @@
-//! The fidelity check's ANDI part: a channel's ANDI file holds the channel's detector, units, time axis, run length and
-//! injection volume, and no extremes or injection time, read back with the crate's ANDI reader rather than the crate
-//! that writes the file.
-
 use sequency_instruments::andi::document::{AndiDocument, Data, Numbers, Values, read_document};
 use sequency_instruments::document::Unit;
 use sequency_instruments::document::{Decoded, ReviewTexts};
 use sequency_instruments::export::andi::{Channel, StoredUnit};
 use sequency_instruments::netcdf::NetCdfVersion;
 
-/// netCDF's default fill for `float`, `NC_FILL_FLOAT` in `netcdf.h`, written here apart from the writer's. A channel's
-/// NaN point, a missing one, is this value in its ANDI file.
 pub const NC_FILL_FLOAT: f32 = f32::from_bits(0x7cf0_0000);
 
-/// `retention_unit` as the file must spell `unit`, written here apart from the writer's table: the template's own
-/// spelling for seconds, and Shimadzu's for minutes. Any other unit, or none, has none.
 pub fn retention_unit(unit: StoredUnit) -> Option<&'static str> {
     match unit {
         StoredUnit::Named(Unit::Second) => Some("time in seconds"),
@@ -22,7 +14,6 @@ pub fn retention_unit(unit: StoredUnit) -> Option<&'static str> {
     }
 }
 
-/// `v` as a `float`, when it is exactly one: what the file must hold for `v`.
 fn exact(v: f64) -> Result<f32, String> {
     #[allow(clippy::cast_possible_truncation)]
     let f = v as f32;
@@ -35,7 +26,6 @@ fn exact(v: f64) -> Result<f32, String> {
     }
 }
 
-/// The `float`s of variable `name`.
 fn floats<'a>(doc: &'a AndiDocument, name: &str) -> Option<&'a [f32]> {
     match &doc.variable(name)?.data {
         Data::Numbers(Numbers::Floats(v)) => Some(v),
@@ -43,14 +33,12 @@ fn floats<'a>(doc: &'a AndiDocument, name: &str) -> Option<&'a [f32]> {
     }
 }
 
-/// The bits of scalar `float` variable `name`.
 fn scalar_bits(doc: &AndiDocument, name: &str) -> Option<u32> {
     floats(doc, name)
         .filter(|v| v.len() == 1)
         .map(|v| v[0].to_bits())
 }
 
-/// The text of global attribute `name`.
 fn text(doc: &AndiDocument, review: &ReviewTexts, name: &str) -> Option<String> {
     match doc.global(name)? {
         Values::Chars(c) => Some(c.value.text(review)),
@@ -58,10 +46,6 @@ fn text(doc: &AndiDocument, review: &ReviewTexts, name: &str) -> Option<String> 
     }
 }
 
-/// A channel's ANDI file holds its detector, units, time axis, run length and injection volume as the measurement
-/// does: each time variable as stored, the times in the unit [`retention_unit`] names, each number by its bits as a
-/// `float`, and the volume as its decimal text. It holds no extremes and no injection time, since neither is a point
-/// or an allowed acquisition setting.
 pub fn channel_fidelity(c: &Channel, bytes: &[u8]) -> Result<(), String> {
     let Decoded {
         document: doc,

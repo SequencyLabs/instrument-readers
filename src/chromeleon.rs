@@ -1,8 +1,3 @@
-//! Pure-Rust reader for Thermo Chromeleon 7 `SignHdr` `.raw` signal streams.
-//!
-//! Decodes `PtsLL2Df` second-difference varint blocks used by Chromeleon UV-Vis and detector channels, and reads
-//! the sequences and injections a `.cmbx` export's `header.xml` lists.
-
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -17,7 +12,6 @@ use crate::xml::{decode_xml, named_descendants, parse_strict};
 pub(crate) const SIGNAL_TAG: &[u8; 8] = b"SignHdr\0";
 const POINTS_TAG: &[u8; 8] = b"PtsLL2Df";
 
-/// Extracts the channel name (such as `"UV_VIS_1"`) from a Chromeleon `SignHdr\0` buffer.
 #[must_use]
 pub fn signal_name(data: &[u8]) -> Option<String> {
     if !data.starts_with(SIGNAL_TAG) {
@@ -31,7 +25,6 @@ pub fn signal_name(data: &[u8]) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Decodes a single Chromeleon `SignHdr\0` signal file into `(minutes, values)`.
 pub fn decode_signal(data: &[u8]) -> Result<(Vec<f64>, Vec<f64>)> {
     if !data.starts_with(SIGNAL_TAG) {
         return Err(InstrumentError::InvalidChromeleon(
@@ -112,7 +105,6 @@ pub fn decode_signal(data: &[u8]) -> Result<(Vec<f64>, Vec<f64>)> {
     Ok((minutes, values))
 }
 
-/// Parses a single Chromeleon `SignHdr\0` `.raw` file into an [`InstrumentReading`].
 pub fn read_signal(data: &[u8]) -> Result<InstrumentReading> {
     let label = signal_name(data).unwrap_or_else(|| "Signal".to_owned());
     let (minutes, values) = decode_signal(data)?;
@@ -132,8 +124,6 @@ pub fn read_signal(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses a bundle of Chromeleon `.raw` channel files, skipping unsupported auxiliary blocks
-/// (such as `PtsLDiff` pump pressure or oven temperature streams) when readable UV channels exist.
 pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     let mut traces = Vec::new();
     let mut last_err: Option<InstrumentError> = None;
@@ -181,54 +171,38 @@ const INSTRUMENTS: [(&str, &str); 2] = [
 ];
 const LOGIN: &[u8] = b"<UserName value=\"";
 
-/// One injection a `header.xml` lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ChromeleonInjection {
-    /// The first 16 hex digits of the SHA-256 of `path`.
     pub id: String,
-    /// The injection's Url after its host, such as `LC_Data/成品检测/20240322.seq/215.smp`.
     pub path: String,
-    /// The name of the sequence that holds it.
     pub sequence: String,
     pub sample_name: String,
-    /// Such as `Unknown`, `Blank` or `Standard`.
     pub injection_type: String,
-    /// When its first acquired file was made, as `YYYY-MM-DD HH:MM:SS` on the lab's clock ([`made_at`]).
     pub acquired_at: Option<String>,
-    /// The names of its acquired files' channels, such as `UV_VIS_1`.
     pub channels: Vec<String>,
-    /// The zip member of each of its files.
     pub files: Vec<String>,
 }
 
-/// One sequence a `header.xml` lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ChromeleonSequence {
     pub path: String,
     pub name: String,
-    /// Its `.cmd` file's zip member.
     pub file: String,
-    /// The names of its instrument methods.
     pub methods: Vec<String>,
 }
 
-/// What a `.cmbx` export's `header.xml` lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct ChromeleonHeader {
-    /// The instrument PC: the host of the first Url.
     pub host: String,
-    /// The instrument the host names, when we know it.
     pub instrument: Option<String>,
-    /// What the channels say the instrument measured, when they say one thing: `gcms`, `hplc` or `gc`.
     pub technique: Option<String>,
     pub sequences: Vec<ChromeleonSequence>,
     pub injections: Vec<ChromeleonInjection>,
 }
 
-/// Reads the sequences and injections of a `header.xml`. Fails on a document that is not XML.
 pub fn read_header(content: &[u8]) -> Result<ChromeleonHeader> {
     let text = decode_xml(content)
         .ok_or_else(|| InstrumentError::Xml("header.xml is not text".to_owned()))?;
@@ -271,7 +245,6 @@ pub fn read_header(content: &[u8]) -> Result<ChromeleonHeader> {
     })
 }
 
-/// The logins a sequence file (`.cmd`) prints in the clear: whoever last processed each chromatogram.
 #[must_use]
 pub fn logins(cmd: &[u8]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -287,9 +260,6 @@ pub fn logins(cmd: &[u8]) -> BTreeSet<String> {
     found
 }
 
-/// When Chromeleon made a data file, from its id in the data vault such as `2024\\03\\22_0\\184907832.raw`: the
-/// folder is the day, and the number the time on the PC's clock, to the millisecond. Gives `YYYY-MM-DD HH:MM:SS`, or
-/// `None` for an id of another shape or a time that cannot be.
 #[must_use]
 pub fn made_at(vault_id: &str) -> Option<String> {
     let id = vault_id.strip_suffix('\n').unwrap_or(vault_id);
@@ -357,7 +327,6 @@ fn injection(e: Node<'_, '_>, sequence: &str) -> ChromeleonInjection {
     }
 }
 
-/// The technique every channel points to, when they point to one.
 fn technique(injections: &[ChromeleonInjection]) -> Option<&'static str> {
     let mut found = BTreeSet::new();
     for channel in injections.iter().flat_map(|i| &i.channels) {
@@ -391,7 +360,6 @@ fn kind<'a>(node: Node<'a, '_>) -> &'a str {
     item.strip_prefix(DATA).unwrap_or(item)
 }
 
-/// The host of a `chrom://` Url and its path after the host.
 fn url_parts(url: &str) -> (&str, &str) {
     let rest = url.strip_prefix("chrom://").unwrap_or(url);
     rest.split_once('/').unwrap_or((rest, ""))

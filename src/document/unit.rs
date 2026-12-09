@@ -1,28 +1,14 @@
-//! One closed table of units for every format.
-//!
-//! Each unit records its source. A Unit Ontology (UO) accession is from `uo.obo` in
-//! `bio-ontology-research-group/unit-ontology` at commit 311f3d222444fcf8adf032dfa58f3c1b55bd22af (data-version
-//! `releases/2026-10-12`), and a PSI-MS accession from `psi-ms.obo` at the commit `tests/python/vendor_psi_ms.py`
-//! pins. A unit with no term of its own is an SI prefix on a term (SI Brochure, 9th edition, 2019), or from NIST
-//! Special Publication 811 (2008 edition).
-//!
-//! A format whose unit is not here adds it here, with its source, rather than keeping a unit table of its own.
-
 use super::Source;
 
-/// A unit of a number in a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unit {
     Minute,
     Second,
     Millisecond,
     Microsecond,
-    /// Mass-to-charge ratio.
     MassToCharge,
-    /// Detector counts.
     Count,
     Nanometer,
-    /// Wavenumber, cm⁻¹.
     ReciprocalCentimeter,
     AbsorbanceUnit,
     MilliAbsorbanceUnit,
@@ -32,7 +18,6 @@ pub enum Unit {
     Microvolt,
     Picoampere,
     Nanoampere,
-    /// Conductance, as a conductivity detector reports it.
     Microsiemens,
     Pascal,
     Kilopascal,
@@ -50,15 +35,12 @@ pub enum Unit {
     PartsPerMillion,
     Kelvin,
     DegreeCelsius,
-    /// Angle, such as an NMR phase correction.
     Degree,
     Electronvolt,
-    /// A ratio or a scale factor.
     Dimensionless,
 }
 
 impl Unit {
-    /// Every unit, in declaration order.
     pub const ALL: &'static [Self] = &[
         Self::Minute,
         Self::Second,
@@ -98,7 +80,6 @@ impl Unit {
         Self::Dimensionless,
     ];
 
-    /// Where the unit is defined.
     #[must_use]
     pub const fn source(self) -> Source {
         use Source::Standard;

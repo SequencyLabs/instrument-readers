@@ -1,5 +1,3 @@
-//! Byte-complete parsers for non-JCAMP Bruker TopSpin text files.
-
 use crate::bruker::constants::{
     self, SHIM_COIL_NAMES, VENDOR_NUCLEI, VENDOR_PULPROGS, VENDOR_SOLVENTS, in_closed_set,
 };
@@ -10,8 +8,6 @@ use crate::bruker::jcamp::{
 use crate::bruker::types::{BrukerFileKind, ParsedBrukerFile, SpanBuilder, StringRole};
 use crate::error::{InstrumentError, Result};
 
-/// Parses a Bruker `title` file. Every non-empty line is lab text (`SampleTitle`). In a `title` that is not UTF-8, each
-/// line past ASCII is tagged with the encoding `Encoding::detect` finds for that line alone, as in a JCAMP-DX file.
 pub fn parse_title(data: &[u8]) -> Result<ParsedBrukerFile> {
     let mut b = SpanBuilder::new(data);
     b.set_foreign(std::str::from_utf8(data).is_err());
@@ -25,7 +21,6 @@ pub fn parse_title(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::Title)
 }
 
-/// Parses a Bruker `auditc.txt` file (`TITLE=<free text>TITLE_END`).
 pub fn parse_audit_comment(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("auditc.txt is not valid UTF-8".to_owned()))?;
@@ -63,10 +58,6 @@ pub fn parse_audit_comment(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::AuditComment)
 }
 
-/// Parses a preprocessed Bruker pulse program (`pulseprogram.precomp`, `pulseprogram`,
-/// `stanprogram*`): every `# <line> "<path>" [flags]` linemarker path is typed (`Path`, unless
-/// `<built-in>` or `<command-line>`), and the normalized pulse-program body must match the
-/// SHA-256 allowlist of verified Bruker pulse programs (`PRECOMP_BODY_SHA256`).
 pub fn parse_precompiled_pp(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("pulseprogram.precomp is not valid UTF-8".to_owned())
@@ -157,7 +148,6 @@ fn parse_cpp_linemarker(line: &str) -> Option<(usize, usize, usize)> {
     Some((num_end, q_start, q_end))
 }
 
-/// Parses a Bruker `EDIT_PAR COMMAND FILE` (`format.temp`, `format.ased`, `plot_acqu.form`).
 pub fn parse_edit_par(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("EDIT_PAR file is not valid UTF-8".to_owned())
@@ -651,7 +641,6 @@ fn is_known_edit_par_vendor_text(s: &str) -> bool {
     )
 }
 
-/// Parses a Bruker `uxnmr.info` spectrometer configuration file.
 pub fn parse_uxnmr_info(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("uxnmr.info is not valid UTF-8".to_owned()))?;
@@ -1460,10 +1449,6 @@ fn is_part_serial_slash(s: &str) -> bool {
     }
 }
 
-/// Refuses XML markup the vendor files never hold, so every byte of it is accounted for: comments, processing
-/// instructions, a declaration beyond version, encoding and standalone, and any namespace. roxmltree reports an
-/// element or attribute by its local name and keeps `xmlns` declarations out of `attributes()`, so a prefix, a
-/// namespace URI or an `xml:` attribute would otherwise ship unchecked.
 fn reject_unaccounted_xml_markup(doc: &roxmltree::Document<'_>, xml: &str) -> Result<()> {
     for node in doc.descendants() {
         if node.is_element()
@@ -1528,7 +1513,6 @@ fn reject_unaccounted_xml_markup(doc: &roxmltree::Document<'_>, xml: &str) -> Re
     Ok(())
 }
 
-/// Parses a Bruker `vtc_pid_settings` file (`VTC_REG_PID_SET_CH1=\` followed by `<pid_settings>` XML).
 pub fn parse_vtc_pid_settings(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("vtc_pid_settings is not valid UTF-8".to_owned())
@@ -1620,7 +1604,6 @@ pub fn parse_vtc_pid_settings(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::VtcPidSettings)
 }
 
-/// Parses a Bruker `shimvalues` file.
 pub fn parse_shimvalues(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("shimvalues is not valid UTF-8".to_owned()))?;
@@ -1746,7 +1729,6 @@ fn is_shim_coil_name(s: &str) -> bool {
     in_closed_set(SHIM_COIL_NAMES, s)
 }
 
-/// Parses a Bruker `topshimreport` file.
 pub fn parse_topshimreport(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("topshimreport is not valid UTF-8".to_owned())
@@ -1836,7 +1818,6 @@ pub fn parse_topshimreport(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::TopShimReport)
 }
 
-/// Parses a Bruker `adcInfo_TRX*.xml` file.
 pub fn parse_adcinfo_xml(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("adcInfo XML is not valid UTF-8".to_owned()))?;
@@ -1897,8 +1878,6 @@ pub fn parse_adcinfo_xml(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::AdcInfoXml)
 }
 
-/// Parses a Bruker `peaklist.xml` or `solventlist.xml` file, locating `creator`, `owner`,
-/// `name`, and `source` attributes by exact byte range.
 pub fn parse_peaklist_xml(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("peaklist.xml is not valid UTF-8".to_owned())
@@ -2082,7 +2061,6 @@ fn scan_xml_masked_attrs(text: &str) -> Vec<(usize, usize, StringRole)> {
     out
 }
 
-/// Parses a Bruker region list (`intrng`, `peakrng`, `reg`, `solvents.reg`, `peaklist`).
 pub fn parse_region_list(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("region list is not valid UTF-8".to_owned()))?;
@@ -2211,7 +2189,6 @@ fn parse_hash_comment_or_stamp(
     b.emit_whitespace(np)
 }
 
-/// Parses a Bruker `integrals.txt` or `int1d` table.
 pub fn parse_integrals_table(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("integrals table is not valid UTF-8".to_owned())
@@ -2304,8 +2281,6 @@ enum ExportVal {
     Empty,
 }
 
-/// Parses a TopSpin export metadata line with `NAME =`, `DU =`, `DATPATH =`, `USER =`,
-/// `EXPNO =`, `PROCNO =` (tab-, space-, or comma-separated).
 fn parse_keyed_export_line(
     b: &mut SpanBuilder<'_>,
     text: &str,
@@ -2458,7 +2433,6 @@ fn find_export_val_end(line: &str, start: usize) -> usize {
     bytes.len()
 }
 
-/// Parses a Bruker `peak.txt` export (`DU=..., USER=..., NAME=..., EXPNO=..., PROCNO=...`).
 pub fn parse_peak_table(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("peak.txt is not valid UTF-8".to_owned()))?;
@@ -2501,7 +2475,6 @@ pub fn parse_peak_table(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::PeakTable)
 }
 
-/// Parses a Bruker `parm.txt` parameter printout.
 pub fn parse_parm_table(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("parm.txt is not valid UTF-8".to_owned()))?;
@@ -2619,8 +2592,6 @@ pub fn parse_parm_table(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::ParmTable)
 }
 
-/// Parses a TopSpin multiplet or correlation table (`multiplet.txt`, `multiplethz.txt`,
-/// `daisymultiplet.txt`, `daisymultiplethz.txt`, `mol2ppm.txt`).
 pub fn parse_multiplet_table(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("multiplet table is not valid UTF-8".to_owned())
@@ -2678,7 +2649,6 @@ pub fn parse_multiplet_table(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::MultipletTable)
 }
 
-/// Parses a Bruker TopSpin portfolio file (`portf`, `portfolio.por`).
 pub fn parse_portfolio(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("portfolio is not valid UTF-8".to_owned()))?;
@@ -2847,8 +2817,6 @@ fn parse_portfolio_entry(line: &str) -> Option<PortfolioEntry> {
     })
 }
 
-/// Parses a Bruker 2D projection file (`f1projn`, `f1projp`, `f2projn`, `f2projp`):
-/// `<path> <int> <int> <int>`.
 pub fn parse_projection(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("projection is not valid UTF-8".to_owned()))?;
@@ -2904,8 +2872,6 @@ pub fn parse_projection(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::Projection)
 }
 
-/// Parses a pure numeric list (`difflist`, `baslpnts`, `nuslist`, `automatic`, `t1delay`,
-/// `t1elim.txt`, `t1ints.txt`, `t1peaks.txt`, `base_info`, `lists/vc/*`, `lists/vd/*`).
 pub fn parse_numeric_list(data: &[u8], kind: BrukerFileKind) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("numeric list is not valid UTF-8".to_owned())
@@ -2942,8 +2908,6 @@ pub fn parse_numeric_list(data: &[u8], kind: BrukerFileKind) -> Result<ParsedBru
     b.finish(kind)
 }
 
-/// Parses a Bruker frequency list (`fq1list`, `solvents.f1list`, `lists/f1/*`):
-/// header `O <freq>` (or `P`/`B`/`S` mode) followed by numeric lines.
 pub fn parse_freq_list(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("freq list is not valid UTF-8".to_owned()))?;
@@ -2992,7 +2956,6 @@ pub fn parse_freq_list(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::FreqList)
 }
 
-/// Parses a TopSpin SIMFIT text file (`ct1t2.txt`, `dt1t2.txt`, `pt1t2.par`, `ppmt1t2.txt`).
 pub fn parse_simfit_text(data: &[u8], kind: BrukerFileKind) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker("simfit file is not valid UTF-8".to_owned()))?;
@@ -3080,7 +3043,6 @@ pub fn parse_simfit_text(data: &[u8], kind: BrukerFileKind) -> Result<ParsedBruk
     b.finish(kind)
 }
 
-/// Parses a Bruker Shape Tool command file (`*.stc`): `st manipulate "<DatasetName>" <args...>`.
 pub fn parse_shape_tool_cmd(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker(".stc file is not valid UTF-8".to_owned()))?;
@@ -3151,7 +3113,6 @@ pub fn parse_shape_tool_cmd(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::ShapeToolCmd)
 }
 
-/// Parses a Java `.properties` file (`multiplet_options.prop`).
 pub fn parse_properties(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data)
         .map_err(|_| InstrumentError::InvalidBruker(".prop file is not valid UTF-8".to_owned()))?;
@@ -3231,7 +3192,6 @@ pub fn parse_properties(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::Properties)
 }
 
-/// Parses a Bruker `precom.output` pulse-program compiler listing.
 pub fn parse_precom_output(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("precom.output is not valid UTF-8".to_owned())
@@ -3272,7 +3232,6 @@ pub fn parse_precom_output(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::PrecomOutput)
 }
 
-/// Parses a Bruker `watercontent.txt` result file.
 pub fn parse_water_content(data: &[u8]) -> Result<ParsedBrukerFile> {
     let text = std::str::from_utf8(data).map_err(|_| {
         InstrumentError::InvalidBruker("watercontent.txt is not valid UTF-8".to_owned())

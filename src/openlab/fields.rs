@@ -3,8 +3,6 @@ use regex::Regex;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use unicode_casefold::UnicodeCaseFold;
-/// The fields of an OpenLab file that name a person, by path, by path with the names in its brackets left out, or
-/// by last part.
 const PERSON_FIELDS: &[&str] = &[
     "Username",
     "UserName",
@@ -32,11 +30,9 @@ const XML_TAG: &str = r#"(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([^
 const XML_ATTRIBUTE: &str = r#"([^\s=]+)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"#;
 const PLACEHOLDER: &str = "TODO: need user name here";
 
-/// Offset of each decoded UTF-8 boundary in the original Latin-1 or UTF-16LE view.
 pub(crate) struct Text<'a> {
     pub text: Cow<'a, str>,
     offsets: Offsets,
-    /// How the cleaner writes an X over the text: a UTF-16 code unit, or a byte.
     pub encoding: MaskEncoding,
 }
 enum Offsets {
@@ -144,8 +140,6 @@ fn spaces(bytes: &[u8]) -> usize {
     bytes.iter().take_while(|b| b.is_ascii_whitespace()).count()
 }
 
-/// Read ordinary ASCII element and attribute names in one pass. The original
-/// grammar handles declarations, comments, unusual names and malformed tags.
 fn simple_tag<'a>(text: &'a str, start: usize, attrs: &mut Vec<Attribute<'a>>) -> Option<Tag<'a>> {
     let bytes = text.as_bytes();
     let closing = bytes.get(start + 1) == Some(&b'/');
@@ -301,8 +295,6 @@ pub(crate) fn login(text: &str) -> bool {
     names_a_person(text) && text.trim() != PLACEHOLDER
 }
 
-/// Whether a field of an OpenLab file names a person (`PERSON_FIELDS`): by its whole path, then with the names in its
-/// brackets left out, then by its last part.
 fn names_person(field: &str) -> bool {
     PERSONS.contains(field)
         || field.contains('[')
@@ -310,8 +302,6 @@ fn names_person(field: &str) -> bool {
         || PERSONS.contains(field.rsplit('/').next().unwrap_or(""))
 }
 
-/// The person fields of an OpenLab XML file: each field `PERSON_FIELDS` names whose text is a login (`login`) and not
-/// markup escaped as text, as placed values the cleaner masks.
 pub fn written_values<'a>(data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
     let source = Text::from_xml(data)?;
     Ok(scan_fields(&source)?

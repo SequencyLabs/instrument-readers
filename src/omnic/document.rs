@@ -1,15 +1,3 @@
-//! The OMNIC `.spa` reader on the one-reader, two-writers contract (`WRITERS.md`): [`read_document`] returns a
-//! [`SpaDocument`], which implements [`Document`], and beside it the [`ReviewTexts`] that hold the lab's text.
-//!
-//! It is built on [`parse_document`], whose byte spans already type every byte of the file: each span becomes a
-//! [`Field`] or a [`Text`] slot. The open writer carries the spectrum: its points, its x axis, its y unit and its
-//! acquisition time, as a [`Spectrum1D`] in JCAMP-DX. The document also holds every other number and array the file
-//! records, typed, for the vendor writer: the interferograms, the bench parameters, the peak positions and the rest
-//! ([`SpaDocument::vendor_numbers`]). None of them reaches an open file. See `README.md`.
-//!
-//! Every byte is tagged by what flipping it does, as [`FieldKind`] says, which the harness's honesty check holds each
-//! field to.
-
 use crate::binary::{read_f32_le, read_u16_le, read_u32_le};
 use crate::document::file_free::{enum_file_free, struct_file_free};
 use crate::document::{
@@ -27,22 +15,18 @@ const KEY_SPECTRUM_DATA: u8 = 3;
 const KEY_SAMPLE_INTERFEROGRAM: u8 = 102;
 const KEY_BACKGROUND_INTERFEROGRAM: u8 = 103;
 
-/// Where the OMNIC y-axis unit codes come from. OMNIC has no public format specification.
 const SPECTROCHEMPY: Source = Source::Published(
     "SpectroChemPy src/spectrochempy/core/readers/read_omnic.py at commit 1db4e352, key 0x02 header notes",
 );
 
-/// The y-axis unit codes at byte 12 of the key 2 header that a writer can scale. Any other code is refused.
 pub const Y_UNITS: &[Entry<(u32, Ordinate)>] = &[
     Entry::new((0x0B, Ordinate::ReflectancePercent), SPECTROCHEMPY),
     Entry::new((0x10, Ordinate::TransmittancePercent), SPECTROCHEMPY),
     Entry::new((0x11, Ordinate::Absorbance), SPECTROCHEMPY),
 ];
 
-/// The x-axis unit code at byte 8 of the key 2 header for wavenumbers in cm⁻¹, the only one a writer can place.
 pub const X_UNIT_WAVENUMBER: Entry<u32> = Entry::new(0x01, SPECTROCHEMPY);
 
-/// The first or last x value of the spectrum.
 pub struct Wavenumber;
 impl Quantity for Wavenumber {
     const NAME: &'static str = "OMNIC spectrum x bound";
@@ -53,7 +37,6 @@ impl Quantity for Wavenumber {
     const UNIT: Option<Unit> = Some(Unit::ReciprocalCentimeter);
 }
 
-/// The acquisition time at byte 296: seconds since 1899-12-31T00:00:00Z, from 2000 to 2100.
 pub struct AcquiredAt;
 impl Quantity for AcquiredAt {
     const NAME: &'static str = "OMNIC acquisition time";
@@ -66,9 +49,6 @@ impl Quantity for AcquiredAt {
     const UNIT: Option<Unit> = None;
 }
 
-/// A number the file records that no open writer carries, as stored.
-///
-/// `PartialEq` compares bits: an `F32` of `-0.0` differs from one of `0.0`.
 #[derive(Debug, Clone, Copy)]
 pub enum Word {
     U16(u16),
@@ -87,38 +67,23 @@ impl PartialEq for Word {
     }
 }
 
-/// A number the file records that no open writer carries: what it is, and its value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VendorNumber {
     pub role: NumberRole,
     pub value: Word,
 }
 
-/// An OMNIC `.spa` spectrum, as the reader decoded it.
-///
-/// `PartialEq` compares what the document holds, floats by their bits, and not where it lies in the file nor the
-/// bytes of any text slot. Read-back and the honesty check both judge by it.
 #[derive(Debug, Clone)]
 pub struct SpaDocument {
     fields: Vec<Field>,
     texts: Vec<Text>,
-    /// What each point is.
     pub ordinate: Ordinate,
-    /// The x value of the first point.
     pub first_x: Scalar<Wavenumber>,
-    /// The x value of the last point.
     pub last_x: Scalar<Wavenumber>,
-    /// When the spectrum was acquired; `None` when the file stores 0.
     pub acquired_at: Option<Scalar<AcquiredAt>>,
-    /// Every point of key 3, as stored, first to last.
     pub points: Vec<f32>,
-    /// The sample interferogram, key 102, as stored.
     pub sample_interferogram: Option<Vec<f32>>,
-    /// The background interferogram, key 103, as stored.
     pub background_interferogram: Option<Vec<f32>>,
-    /// Every other number the file records, in file order: the header flags and edit count, the key 2, 100 and 101
-    /// parameters, the peak positions, the key 105 flags, the bench parameters, and the key 130 sub-blocks' numbers.
-    /// Counts, offsets and lengths are not here: they are structure, which a writer recomputes.
     pub vendor_numbers: Vec<VendorNumber>,
 }
 
@@ -142,8 +107,6 @@ struct_file_free!(SpaDocument {
 });
 
 impl SpaDocument {
-    /// The values of every number of `role`, in file order, such as each [`NumberRole::Bench`] parameter or each
-    /// [`NumberRole::PeakPosition`].
     pub fn vendor_values(&self, role: NumberRole) -> impl Iterator<Item = Word> + '_ {
         self.vendor_numbers
             .iter()
@@ -195,7 +158,6 @@ fn f32_array(data: &[u8]) -> Vec<f32> {
         .collect()
 }
 
-/// The value of the number at `at`, as `number` says it is stored.
 fn word(data: &[u8], at: usize, number: Number) -> Result<Word> {
     let truncated = || refuse(at, "a truncated number");
     Ok(match number.ty {
@@ -205,11 +167,6 @@ fn word(data: &[u8], at: usize, number: Number) -> Result<Word> {
     })
 }
 
-/// Reads an OMNIC `.spa` file into its document and its review texts, or refuses it. The key 2 point count is structure and its unit codes
-/// are closed-table constants, not free numbers.
-///
-/// It refuses a file it cannot place or scale. A y-axis or x-axis unit code the writers cannot scale
-/// or place is refused.
 pub fn read_document(data: &[u8]) -> Result<Decoded<SpaDocument>> {
     let parsed = parse_document(data)?;
     let block = |key: u8| parsed.blocks.iter().find(|b| b.key == key);

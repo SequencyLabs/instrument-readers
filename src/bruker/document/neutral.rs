@@ -1,21 +1,14 @@
-//! The neutral NMR measurement the document builds for the open writers, and each FID or spectrum it withholds by a
-//! named gap ([`super::gaps`]). An experiment with one acquired dimension, or with no `acqus` the reader reads, builds
-//! a 1D [`doc::NmrExperiment`]; a 2D one builds a [`doc::NmrNd`]; one of three or more dimensions builds none.
-
 use super::*;
 
-/// The measurement and the withheld data, built from the document.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Neutral {
     pub(super) measurement: Option<Measurement>,
     pub(super) withheld: Vec<WithheldMeasurement>,
 }
 
-/// A processing whose every axis is placed, with its frequency axes.
 type Placed<'a> = (&'a Processing, Vec<doc::FrequencyAxis>);
 
 impl BrukerDocument {
-    /// The measurement and the withheld data, built from the document as it is now.
     pub(super) fn neutral(&self) -> Neutral {
         let mut withheld = Vec::new();
         let dims = self.acquisition.as_ref().map_or(1, |a| a.axes.len().max(1));
@@ -31,7 +24,6 @@ impl BrukerDocument {
         }
     }
 
-    /// The regions of the measured fields of `file`: the points of a signal file.
     fn measured(&self, file: FileIndex) -> Vec<Region> {
         self.fields
             .iter()
@@ -40,7 +32,6 @@ impl BrukerDocument {
             .collect()
     }
 
-    /// The acquired `fid` or `ser` withheld for `gap`.
     fn withheld_fid(&self, gap: AllowedWithheldMeasurement, f: &Fid) -> WithheldMeasurement {
         WithheldMeasurement {
             regions: self.measured(f.file),
@@ -53,8 +44,6 @@ impl BrukerDocument {
         }
     }
 
-    /// The spectra of a processing withheld for `gap`, as the measurements count them: a 1D processing once, its
-    /// `1r` (or its `1i` when it has no `1r`) with its other part, and each part of a multidimensional one apiece.
     fn withheld_spectra(
         &self,
         gap: AllowedWithheldMeasurement,
@@ -94,8 +83,6 @@ impl BrukerDocument {
         }
     }
 
-    /// Each processing with a spectrum whose axes the measurement can hold, placed; the others are withheld: a 1D one
-    /// with no `1r`, one whose dimension count differs from the acquisition's, and one with an axis not placed.
     fn placed(&self, dims: usize, withheld: &mut Vec<WithheldMeasurement>) -> Vec<Placed<'_>> {
         let mut out = Vec::new();
         for p in self.processings.iter().filter(|p| !p.spectra.is_empty()) {
@@ -127,7 +114,6 @@ impl BrukerDocument {
         out
     }
 
-    /// The 1D experiment: the `fid`, complex or real, and each 1D processing with its `1r` and, when present, `1i`.
     fn one_d(
         &self,
         placed: Vec<Placed<'_>>,
@@ -189,8 +175,6 @@ impl BrukerDocument {
         })))
     }
 
-    /// The 2D experiment: the `ser` and each 2D processing, every part a quadrant. A `fid` beside `acqu2s` is withheld,
-    /// and a 3D experiment withholds all.
     fn multidimensional(
         &self,
         dims: usize,
@@ -266,7 +250,6 @@ impl BrukerDocument {
         })))
     }
 
-    /// `SW_h` of `acqus` when above zero: it times the `fid` or `ser`.
     fn direct_sw_h(&self) -> Option<f64> {
         self.acquisition
             .as_ref()
@@ -275,7 +258,6 @@ impl BrukerDocument {
             .filter(|&w| w > 0.0)
     }
 
-    /// The neutral parameters of the experiment, from `acqus`: its direct dimension's, and the experiment's own.
     fn params(&self) -> doc::NmrParams {
         let Some(a) = self.acquisition.as_ref() else {
             return doc::NmrParams::default();
@@ -308,10 +290,6 @@ impl BrukerDocument {
     }
 }
 
-/// How `AQ_mod` detects the points, as JCAMP-DX names it. "Processing Commands and Parameters" (v007, pp. 62 and 63,
-/// `ft`) gives the Fourier transform mode `ft` takes for each, by "the acquisition mode; single, sequential or
-/// simultaneous": `qf` single channel, `qseq` quadrature real (sequential), `qsim` and `DQD` quadrature complex.
-/// "Acquisition Commands and Parameters" (H9775SA4_018, p. 16, `AQ_mod`) calls `DQD` a "simultaneous mode".
 const fn detection_mode(mode: AcquisitionMode) -> doc::DetectionMode {
     match mode {
         AcquisitionMode::Qf => doc::DetectionMode::Single,
@@ -320,8 +298,6 @@ const fn detection_mode(mode: AcquisitionMode) -> doc::DetectionMode {
     }
 }
 
-/// The frequency axis of a processing axis: `SI` points, the first at `OFFSET * SF` Hz, spanning `SW_p` Hz, referenced
-/// to `SF` MHz. `None` without `SF` and `SW_p` above zero and `OFFSET`.
 fn frequency_axis(axis: &ProcessingAxis) -> Option<doc::FrequencyAxis> {
     let sf = f64_of(axis.sf).filter(|&v| v > 0.0)?;
     let sw_p = f64_of(axis.sw_p).filter(|&v| v > 0.0)?;
@@ -334,10 +310,6 @@ fn frequency_axis(axis: &ProcessingAxis) -> Option<doc::FrequencyAxis> {
     })
 }
 
-/// Each indirect dimension as the neutral type holds it, or the gap that withholds the experiment. Its width is
-/// `SW_h` of its own file ([`UNTIMED_INDIRECT`] gives the sources). A missing `FnMODE` is
-/// [`doc::FnMode::Undefined`]. The signal decoder has already checked that a `ser` holds the product of their `TD`
-/// rows.
 fn indirect_axes(
     axes: &[AcquisitionAxis],
 ) -> std::result::Result<Vec<doc::IndirectAxis>, AllowedWithheldMeasurement> {

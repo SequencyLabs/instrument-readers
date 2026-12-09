@@ -1,6 +1,3 @@
-//! Closed class and vendor-string allowlists for Agilent MassHunter `QualResult.bin`.
-
-/// Closed allowlist of MS-NRBF class names in MassHunter 10.0.10305.x `QualResult.bin`.
 pub(super) const KNOWN_CLASSES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.AcqDataSource",
     "Agilent.MassSpectrometry.DataAnalysis.AcquisitionMetaData",
@@ -220,7 +217,6 @@ pub(super) const KNOWN_CLASSES: &[&str] = &[
     "System.UnitySerializationHolder",
 ];
 
-/// Closed allowlist of Agilent `Parameter::m_usageKey` and `KeyValuePair<string, IParameter>::key` names.
 pub(super) const KNOWN_QUAL_USAGE_KEYS: &[&str] = &[
     "0",
     "1",
@@ -392,7 +388,6 @@ pub(super) const KNOWN_QUAL_USAGE_KEYS: &[&str] = &[
     "ViewSpectrumLineDefinition",
 ];
 
-/// Closed `AlgorithmInfo::m_Name` values.
 pub(super) const KNOWN_ALG_NAMES: &[&str] = &[
     "ExtractChrom",
     "Integrate",
@@ -403,7 +398,6 @@ pub(super) const KNOWN_ALG_NAMES: &[&str] = &[
     "Subtract",
 ];
 
-/// Closed `AlgorithmInfo::m_VariationName` values.
 pub(super) const KNOWN_ALG_VARIATIONS: &[&str] = &[
     "Agile2",
     "ChemStation",
@@ -417,10 +411,8 @@ pub(super) const KNOWN_ALG_VARIATIONS: &[&str] = &[
     "Subtract",
 ];
 
-/// Closed `AlgorithmInfo::m_Version` values.
 pub(super) const KNOWN_ALG_VERSIONS: &[&str] = &["1.0", "1.0.0.0", "2.0.0.0"];
 
-/// Closed `System.UnitySerializationHolder::Data` values.
 pub(super) const KNOWN_UNITY_DATA: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.BaselineCorrectionType",
     "Agilent.MassSpectrometry.DataAnalysis.BaselinePreferenceType",
@@ -446,7 +438,6 @@ pub(super) const KNOWN_UNITY_DATA: &[&str] = &[
     "System.Drawing.FontStyle",
 ];
 
-/// Closed `System.UnitySerializationHolder::AssemblyName` values.
 pub(super) const KNOWN_UNITY_ASSEMBLIES: &[&str] = &[
     "BaseCommon, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null",
     "CoreDefinitions, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null",
@@ -454,27 +445,22 @@ pub(super) const KNOWN_UNITY_ASSEMBLIES: &[&str] = &[
     "System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a",
 ];
 
-/// Closed `DelegateEntry::type` values.
 pub(super) const KNOWN_DELEGATE_TYPES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.PSetPolynomialTofCalStep+StepChangedDelegate",
     "Agilent.MassSpectrometry.DataAnalysis.PSetTraditionalTofCalStep+StepChangedDelegate",
     "Agilent.MassSpectrometry.DataAnalysis.Parameter+LimitTypeChangedEvent",
 ];
 
-/// Closed `DelegateEntry::assembly` values.
 pub(super) const KNOWN_DELEGATE_ASSEMBLIES: &[&str] = &[
     "CoreDefinitions, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null",
     "CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null",
 ];
 
-/// Closed `DelegateEntry::target` values.
 pub(super) const KNOWN_DELEGATE_TARGETS: &[&str] = &["target0"];
 
-/// Closed `DelegateEntry::targetTypeAssembly` values.
 pub(super) const KNOWN_DELEGATE_TARGET_ASSEMBLIES: &[&str] =
     &["CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null"];
 
-/// Closed `DelegateEntry::targetTypeName` values.
 pub(super) const KNOWN_DELEGATE_TARGET_TYPES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.DoubleListParameter",
     "Agilent.MassSpectrometry.DataAnalysis.DoubleParameter",
@@ -482,17 +468,13 @@ pub(super) const KNOWN_DELEGATE_TARGET_TYPES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.PSetTofCalibration",
 ];
 
-/// Closed `DelegateEntry::methodName` values.
 pub(super) const KNOWN_DELEGATE_METHODS: &[&str] = &["OnLimitTypeChanged", "OnStepChanged"];
 
-/// Closed `MemberInfoSerializationHolder::Name` values.
 pub(super) const KNOWN_MEMBERINFO_NAMES: &[&str] = &["OnLimitTypeChanged", "OnStepChanged"];
 
-/// Closed `MemberInfoSerializationHolder::AssemblyName` values.
 pub(super) const KNOWN_MEMBERINFO_ASSEMBLIES: &[&str] =
     &["CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null"];
 
-/// Closed `MemberInfoSerializationHolder::ClassName` values.
 pub(super) const KNOWN_MEMBERINFO_CLASSES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.DoubleListParameter",
     "Agilent.MassSpectrometry.DataAnalysis.DoubleParameter",
@@ -500,19 +482,14 @@ pub(super) const KNOWN_MEMBERINFO_CLASSES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.PSetTofCalibration",
 ];
 
-/// Closed `MemberInfoSerializationHolder::Signature` values.
 pub(super) const KNOWN_MEMBERINFO_SIGNATURES: &[&str] =
     &["Void OnLimitTypeChanged()", "Void OnStepChanged()"];
 
-/// Closed `MemberInfoSerializationHolder::Signature2` values.
 pub(super) const KNOWN_MEMBERINFO_SIGNATURES2: &[&str] = &[
     "System.Void OnLimitTypeChanged()",
     "System.Void OnStepChanged()",
 ];
 
-/// Closed allowlist of member names each class in `KNOWN_CLASSES` declares in MassHunter 10.0.10305.x
-/// `QualResult.bin`, by class, both sorted. A `ResultAttributeValueDictionary` also declares one numbered key and
-/// value member per entry, which `is_known_member` reads by their grammar instead.
 pub(super) const KNOWN_CLASS_MEMBERS: &[(&str, &[&str])] = &[
     (
         "Agilent.MassSpectrometry.DataAnalysis.AcqDataSource",
@@ -3076,8 +3053,6 @@ pub(super) const KNOWN_CLASS_MEMBERS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Closed allowlist of the system class names a member's type names (MS-NRBF binary type 3, `SystemClass`) in
-/// MassHunter 10.0.10305.x `QualResult.bin`, sorted.
 pub(super) const KNOWN_SYSTEM_TYPES: &[&str] = &[
     "System.Collections.ArrayList",
     "System.Collections.Generic.Dictionary`2[[Agilent.MassSpectrometry.DataAnalysis.DataView, CoreDefinitions, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null],[Agilent.MassSpectrometry.DataAnalysis.CheckMarkStatus, CoreDefinitions, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null]]",
@@ -3122,8 +3097,6 @@ pub(super) const KNOWN_SYSTEM_TYPES: &[&str] = &[
     "System.UnitySerializationHolder",
 ];
 
-/// Closed allowlist of the class names a member's type names with its library (MS-NRBF binary type 4, `Class`)
-/// in MassHunter 10.0.10305.x `QualResult.bin`, sorted.
 pub(super) const KNOWN_TYPES: &[&str] = &[
     "Agilent.MassSpectrometry.DataAnalysis.AcqDataSource",
     "Agilent.MassSpectrometry.DataAnalysis.AcquisitionMetaData",

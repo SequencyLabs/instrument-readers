@@ -1,6 +1,3 @@
-//! Bruker TopSpin constants, by table kind: vendor file hashes, the parameter names `jcamp.rs` knows, the old cleaner's
-//! allowlists, and the sourced closed tables of the measurement document.
-
 mod cleaner;
 mod hashes;
 mod keys;

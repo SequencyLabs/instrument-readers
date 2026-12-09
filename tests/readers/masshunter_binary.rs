@@ -1,6 +1,3 @@
-//! Integration tests for Agilent MassHunter binary files (`*.cd`, `*.cg`, `MSPeak.bin`, `*.stg`)
-//! using synthetic fixtures only.
-
 #![allow(clippy::unwrap_used)]
 
 use sequency_instruments::masshunter::{parse_cd, parse_stg};
@@ -419,8 +416,6 @@ fn registry_marks_cd_and_stg_parsed_and_cg_and_mspeak_signal() {
     assert_eq!(fmt.kind("r.d/acqdata/mspeak.bin"), Some(SIGNAL));
 }
 
-/// Verifies that `written::clean` reads `*.stg` and `*.cd`, which hold no person field, and leaves
-/// them unchanged, and still refuses a MassHunter XML file with an unknown element.
 #[test]
 fn clean_leaves_stg_and_cd_unchanged_and_refuses_unknown_xml() {
     let (cd, _cg) = synthetic_cd_and_cg(&[
@@ -456,7 +451,6 @@ fn clean_leaves_stg_and_cd_unchanged_and_refuses_unknown_xml() {
     assert!(matches!(err, written::Error::Refused(written::UNREADABLE)));
 }
 
-/// Verifies that the `*.stg` parser fails closed on every OLE2 smuggling probe.
 #[test]
 fn stg_parser_refuses_ole_smuggling_probes() {
     let base = synthetic_stg("TOFMassCalibration-3200mzRange.tun", None);
@@ -516,9 +510,6 @@ fn stg_parser_refuses_ole_smuggling_probes() {
     assert_refused(&second_root);
 }
 
-/// Verifies that the `*.stg` parser enforces per-slot VARTYPE and closed-value pinning across
-/// `MSMETHOD` and rejects UTF-32/UTF-16 smuggling in SAFEARRAYs, and that the `*.cd` parser
-/// refuses device/scale smuggling.
 #[test]
 fn stg_and_cd_parsers_enforce_slot_schema_safearrays_and_cd_pins() {
     let assert_stg_refused = |probe: &[u8]| {

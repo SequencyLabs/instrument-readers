@@ -1,5 +1,3 @@
-//! Pure acquisition-readiness validation for Waters MassLynx `.raw` directories.
-
 use std::collections::BTreeMap;
 
 use crate::binary::file_name;
@@ -7,12 +5,10 @@ use crate::binary::file_name;
 use super::metadata::parse_func_number;
 use super::{FUNCTNS_RECORD_LEN, IDX_RECORD_LEN, pair_has_complete_scan};
 
-/// Pure metadata view of one file inside a candidate Waters `.raw` directory.
 #[derive(Debug, Clone, Copy)]
 pub struct WatersBundleFile<'a> {
     pub relative_path: &'a str,
     pub size_bytes: u64,
-    /// Contents of `_FUNC*.IDX` files (only needed for `.IDX` files; `None` for other files).
     pub idx_bytes: Option<&'a [u8]>,
 }
 
@@ -83,13 +79,6 @@ fn parent_dir(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
-/// Pure canonical readiness check for Waters MassLynx `.raw` bundles (including nested `.raw`
-/// directories).
-///
-/// Requires every Waters directory in `files` to have a non-empty `_HEADER.TXT`, a non-empty
-/// `_EXTERN.INF` when present, a `_FUNCTNS.INF` whose size is a non-zero multiple of 416 bytes
-/// matching the `_FUNC*.DAT` count when present, matched `_FUNC*.DAT`/`_FUNC*.IDX` pairs, and
-/// every non-empty pair passing [`pair_has_complete_scan`] (with at least one non-empty pair).
 #[must_use]
 pub fn is_bundle_ready(files: &[WatersBundleFile<'_>]) -> bool {
     let mut groups: BTreeMap<&str, WatersDirGroup<'_>> = BTreeMap::new();

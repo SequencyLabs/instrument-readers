@@ -1,20 +1,3 @@
-//! The harness checked against itself: a toy format, and one broken variant of it for each check, which that check
-//! must fail.
-//!
-//! A toy file is `TOY1`, a `u32` point count, an 8-byte text slot, that many `f32` points, and a 4-byte trailer the
-//! reader drops. The toy vendor writer leaves the trailer out. A toy measurement may have a second file, `notes.txt`,
-//! which is one text slot, so the harness runs on a file index other than 0.
-//!
-//! A toy measurement is the points twice: as a UV/Vis spectrum, written as JCAMP-DX, and as a 254 nm UV channel with
-//! listed times, written as ANDI netCDF, so fidelity runs on both kinds of open file.
-//!
-//! [`STRUCTURE_TERMINATOR`] and [`NUMBER_TERMINATOR`] end the 8-byte text slot at a NUL, with zero padding after it.
-//!
-//! Every variant passes the honesty check except the ones [`HONESTY_FAILS`] lists, each of which tags a byte whose flip
-//! does not do what [`FieldKind`] says for its kind. Every variant passes the dropped-flip check except
-//! [`DROPPED_READ`] and [`DROPPED_SLOT`], which read a byte they drop. Coverage fails the coder tails that are too long
-//! or do not follow a measured field in their file.
-
 use sequency_instruments::document::{
     AllowedDrop, AllowedWithheldMeasurement, Counts, Decoded, Document, Dropped, Encoding, Field,
     FieldKind, FileIndex, Measurement, Region, ReviewTexts, Text, WithheldMeasurement,
@@ -27,9 +10,6 @@ use sequency_instruments::types::VendorFormat;
 
 use crate::harness::{self, Files, Format};
 
-/// Declares each variant as a `u8` const numbered by its place in the list, and [`VARIANTS`]: each variant's id,
-/// name, honesty check and dropped-flip check. A variant is declared here or nowhere, so none can be left out of
-/// [`VARIANTS`], and [`read_toy`] refuses to compile for an id past its end.
 macro_rules! variants {
     ($($(#[doc = $doc:literal])* $bug:ident,)*) => {
         variants!(@number 0u8; $($(#[doc = $doc])* $bug,)*);
@@ -44,7 +24,6 @@ macro_rules! variants {
     (@number $n:expr;) => {};
 }
 
-/// A variant's honesty or dropped-flip check: how many bits it flipped, or why it failed.
 type FlipCheck = fn() -> Result<usize, String>;
 
 variants! {
@@ -61,60 +40,29 @@ variants! {
     UNLISTED,
     VENDOR_WRITER_KEEPS_TEXT,
     SIZED_BY_LENGTH,
-    /// Tags the text slot's bytes as a measured value, which the document does not hold.
     TEXT_AS_MEASURED,
-    /// Writes the text slot's last two bytes and the first point's first two, so only a probe that spans the slot and the
-    /// point survives.
     LEAK_SPAN,
-    /// Decodes the text slot as GBK and writes it re-encoded as UTF-8.
     REENCODE,
-    /// Has a vendor writer that changes a point.
     VENDOR_WRITER_CHANGES_POINT,
-    /// Has a vendor writer that keeps the trailer, which reads back as a dropped region.
     VENDOR_WRITER_KEEPS_TRAILER,
-    /// Stores no bytes in the review store for its text slot.
     WRONG_REVIEW_BYTES,
-    /// Withholds its spectrum from the open writers by a name it lists.
     WITHHELD,
-    /// Withholds its spectrum from the open writers by a name it does not list.
     UNLISTED_WITHHELD,
-    /// Sizes its points by the file length, like [`SIZED_BY_LENGTH`], and balances its counts by withholding whatever the
-    /// header declares beyond them, under a listed name, from bytes it never read.
     WITHHELD_PLUG,
-    /// Lists its withheld name twice.
     REPEATED_WITHHELD,
-    /// Checks only `TOY` of the magic number, yet tags all four bytes a constant, so its fourth byte is not held.
     UNHELD_CONSTANT,
-    /// Tags the trailer, which the reader neither checks nor holds, as structure instead of a dropped region.
     UNHELD_STRUCTURE,
-    /// Has a fix-up that recomputes the point count from the file's length, as a real format's fix-up recomputes a length
-    /// or a checksum, so the honesty check must read a flipped count without the fix-up.
     COUNT_FIXED_UP,
-    /// Ends its text slot at a NUL and tags the terminator structure: a flipped terminator resizes the slot.
     STRUCTURE_TERMINATOR,
-    /// Ends its text slot at a NUL, as [`STRUCTURE_TERMINATOR`] does, but tags the terminator a number, which the
-    /// document does not hold: a flipped terminator only moves the slot.
     NUMBER_TERMINATOR,
-    /// Drops the trailer, yet folds its first byte into the first point: a hidden channel only the dropped-flip check
-    /// catches.
     DROPPED_READ,
-    /// Drops the trailer and refuses a file whose trailer is not zero.
     DROPPED_CHECKED,
-    /// Drops the trailer and ignores it, as [`GOOD`] does.
     DROPPED_IGNORED,
-    /// Tags the trailer's first two bytes a coder tail and folds all but the lowest bit of the first into the last
-    /// point, so that bit and the second byte are slack. It drops the trailer's other two bytes.
     CODER_TAIL,
-    /// Tags three bytes a coder tail, as [`CODER_TAIL`] tags two.
     CODER_TAIL_LONG,
-    /// Tags the trailer's last two bytes a coder tail, after the dropped first two rather than a measured field.
     CODER_TAIL_STRAY,
-    /// Drops the trailer, yet sizes its text slot by bit 0 of the trailer's first byte.
     DROPPED_SLOT,
-    /// Tags the trailer's first two bytes a coder tail, folds the first into the last point as [`CODER_TAIL`] does, and
-    /// sizes its text slot by bit 0 of the second.
     CODER_TAIL_SLOT,
-    /// Tags the last two bytes of `notes.txt` a coder tail, at the offset where the points end in the data file.
     CODER_TAIL_OTHER_FILE,
 }
 
@@ -124,19 +72,13 @@ struct ToyDoc<const BUG: u8> {
     points: Vec<f32>,
     points_end: usize,
     trailer: Option<Region>,
-    /// The coder-tail variants' tail, inside the 4 trailing bytes.
     coder_tail: Option<Region>,
-    /// [`CODER_TAIL_OTHER_FILE`]'s tail, the last two bytes of `notes.txt`.
     notes_tail: Option<Region>,
-    /// The terminated variants' NUL and the zero padding after it, up to byte 16.
     terminator: Option<Region>,
-    /// Bytes of the file the leaking variants keep and write: four, so only a four-byte probe catches them.
     leak: Vec<u8>,
-    /// The point count the header declares.
     declared: usize,
 }
 
-/// Compares the points by their bits, which is all a toy document holds.
 impl<const BUG: u8> PartialEq for ToyDoc<BUG> {
     fn eq(&self, other: &Self) -> bool {
         self.points.len() == other.points.len()
@@ -372,7 +314,6 @@ impl<const BUG: u8> Document for ToyDoc<BUG> {
         text.into_iter().chain(self.notes).collect()
     }
 
-    /// The trailer, and the last point when the variant does not read it.
     fn dropped(&self) -> Vec<Dropped> {
         if BUG == GAP {
             return Vec::new();
@@ -529,8 +470,6 @@ impl<const BUG: u8> Format for Toy<BUG> {
         }
     }
 
-    /// Writes the data file only. The notes file is one text slot, blanked to a zero length, which is no file at all,
-    /// so the lab's length never shows.
     fn vendor_write(doc: &ToyDoc<BUG>) -> Option<Files> {
         let mut points: Vec<f32> = doc.points.clone();
         if BUG == VENDOR_WRITER_CHANGES_POINT {
@@ -765,7 +704,6 @@ fn injection_catches_a_writer_that_decodes_and_re_encodes_text() {
     assert!(e.ends_with(&format!("as bytes {utf8}")), "{e}");
 }
 
-/// Runs the honesty check on every fixture of one variant.
 fn honesty<const BUG: u8>() -> Result<usize, String> {
     let mut flipped = 0;
     for files in Toy::<BUG>::fixtures() {
@@ -774,7 +712,6 @@ fn honesty<const BUG: u8>() -> Result<usize, String> {
     Ok(flipped)
 }
 
-/// Runs the dropped-flip check on every fixture of one variant.
 fn dropped_flips<const BUG: u8>() -> Result<usize, String> {
     let mut flipped = 0;
     for files in Toy::<BUG>::fixtures() {
@@ -783,8 +720,6 @@ fn dropped_flips<const BUG: u8>() -> Result<usize, String> {
     Ok(flipped)
 }
 
-/// The variants the honesty check fails, in the order [`variants!`] declares them, with the byte, kind and outcome it
-/// names.
 const HONESTY_FAILS: [(u8, &str); 7] = [
     (
         SIZED_BY_LENGTH,
@@ -837,8 +772,6 @@ fn the_honesty_check_fails_exactly_the_variants_that_tag_bytes_they_do_not_hold(
     );
 }
 
-/// The variants that tag an unheld byte a constant, structure or a number that only moves a text slot pass every
-/// check before honesty, so only the honesty check stands between them and a vendor writer that copies the byte.
 #[test]
 fn only_the_honesty_check_catches_an_unheld_constant_structure_or_number_byte() {
     fn first_failure<const BUG: u8>() -> Vec<&'static str> {
@@ -877,8 +810,6 @@ fn the_dropped_flip_check_fails_exactly_the_readers_that_read_a_byte_they_drop()
     }
 }
 
-/// A reader that folds a dropped byte into the document passes every check before this one: coverage sees the byte
-/// dropped, and honesty flips only fields.
 #[test]
 fn only_the_dropped_flip_check_catches_a_reader_that_reads_a_byte_it_drops() {
     let failures: Vec<&str> = Toy::<DROPPED_READ>::fixtures()
@@ -894,7 +825,6 @@ fn only_the_dropped_flip_check_catches_a_reader_that_reads_a_byte_it_drops() {
     harness::run_toy::<Toy<DROPPED_IGNORED>>();
 }
 
-/// [`CODER_TAIL`] has 9 slack bits per fixture: bit 0 of the first tail byte and all 8 bits of the second.
 #[test]
 fn the_coder_tail_check_passes_two_bytes_after_a_measured_field_and_counts_their_slack() {
     let tally = harness::run_toy::<Toy<CODER_TAIL>>();
@@ -925,8 +855,6 @@ fn the_coder_tail_check_passes_two_bytes_after_a_measured_field_and_counts_their
     }
 }
 
-/// A coder tail in `notes.txt` at offset 40, where the points end in `toy.dat`, follows no measured field in its own
-/// file.
 #[test]
 fn coverage_fails_a_coder_tail_after_a_measured_field_in_another_file() {
     let files = Toy::<CODER_TAIL_OTHER_FILE>::fixtures().remove(1);
@@ -948,8 +876,6 @@ fn the_review_store_check_fails_a_reader_that_stores_the_wrong_bytes() {
     assert!(e.contains("is not the file's bytes there"), "{e}");
 }
 
-/// The channel check fails an ANDI file written from a channel that differs from the one it is checked against, in
-/// any field it checks, with evenly spaced and listed times.
 #[test]
 fn channel_fidelity_fails_a_file_that_differs_from_its_channel() {
     use sequency_instruments::export::andi;
@@ -1050,9 +976,6 @@ fn channel_fidelity_fails_a_file_that_differs_from_its_channel() {
     }
 }
 
-/// The ANDI check reads the run length bit for bit, and refuses extremes: a file whose `actual_run_time_length` differs
-/// from the channel's in its last bit fails on the run length, and a file that carries `detector_minimum_value` fails
-/// on that, and on no earlier check.
 #[test]
 fn channel_fidelity_fails_a_file_whose_run_length_differs_or_that_carries_extremes() {
     use sequency_instruments::andi::document::read_document;
@@ -1093,7 +1016,6 @@ fn channel_fidelity_fails_a_file_whose_run_length_differs_or_that_carries_extrem
     );
 }
 
-/// A gap `OPEN_WRITER_GAPS` lists for a format is unhit until a fixture or probe of that format counts it.
 #[test]
 fn a_listed_writer_gap_nothing_hits_fails() {
     let mut tally = harness::Tally::default();
@@ -1123,7 +1045,6 @@ fn a_listed_writer_gap_nothing_hits_fails() {
     );
 }
 
-/// A writer refusal `OPEN_WRITER_GAPS` does not list for a format fails the harness, though it lists it for another.
 #[test]
 fn a_writer_gap_not_listed_for_its_format_fails() {
     let (doc, _) = fixture::<GOOD>();

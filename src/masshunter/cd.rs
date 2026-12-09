@@ -1,16 +1,3 @@
-//! Byte-complete parser for Agilent MassHunter chromatogram directory (`*.cd`) files.
-//!
-//! Each `*.cd` file sits beside a `*.cg` signal data file (for example `VWD1.cd` beside `VWD1.cg`)
-//! and declares the channel table for that device: a 68-byte Agilent header (`00 02` followed by 66
-//! zero bytes), a 12-byte directory header (`version`, `device_id`, `signal_count`), and
-//! `signal_count` channel entries. Each entry contains .NET `BinaryWriter` 7-bit length-prefixed
-//! UTF-8 strings (`signal_id`, `description`, `unit`) together with the channel's byte offset and
-//! sample count in the sibling `*.cg` file.
-//!
-//! Every byte from 0 to EOF is accounted for. Unknown constants, unknown string values, invalid
-//! UTF-8, or trailing bytes are refused. `*.cd` holds only vendor channel metadata (no person
-//! fields), so the cleaner ships it untouched.
-
 use std::ops::Range;
 
 use crate::binary::{read_f64_le, read_u32_le, read_u64_le};
@@ -52,7 +39,6 @@ impl CdSignal {
     }
 }
 
-/// Fully parsed `*.cd` document with byte-for-byte coverage accounting.
 #[derive(Debug, Clone)]
 pub struct ParsedCd {
     file_len: usize,
@@ -61,13 +47,11 @@ pub struct ParsedCd {
 }
 
 impl ParsedCd {
-    /// Number of chromatogram channels declared in this directory.
     #[must_use]
     pub fn signal_count(&self) -> usize {
         self.signals.len()
     }
 
-    /// Iterates over every parsed string text in file order (`signal_id`, `description`, `unit`).
     pub fn string_texts(&self) -> impl Iterator<Item = &str> {
         self.strings().map(|s| s.text.as_str())
     }
@@ -265,8 +249,6 @@ fn read_f64_span(data: &[u8], pos: &mut usize, spans: &mut Vec<(usize, usize)>) 
     Ok(val)
 }
 
-/// Parses a `*.cd` chromatogram directory byte for byte, failing closed on any unknown header byte,
-/// unknown constant, unknown string value, or trailing data.
 pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
     if data.len() < AGILENT_HEADER_LEN {
         return Err(invalid(format!(
@@ -412,8 +394,6 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
     Ok(parsed)
 }
 
-/// Validates a `*.cd` file byte for byte and returns its bytes for invariant measurement
-/// comparison (`written::measure::masshunter_cd`).
 pub(crate) fn measured_bytes(data: &[u8]) -> Result<Vec<u8>> {
     let _ = parse_cd(data)?;
     Ok(data.to_vec())

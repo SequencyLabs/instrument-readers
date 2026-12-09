@@ -1,5 +1,3 @@
-//! The rich text of a MestReNova note or table, and the GBK its 8-bit text is in.
-
 use encoding_rs::GBK;
 use regex::Regex;
 
@@ -26,7 +24,6 @@ const RICH_LAYOUT: [&str; 17] = [
     "http-equiv",
 ];
 
-/// Pairs that WHATWG's GBK decodes but Python's `gbk` codec does not: characters GB 18030 added.
 const GB18030_ONLY: [u16; 101] = [
     0xA2E3, 0xA3A0, 0xA6D9, 0xA6DA, 0xA6DB, 0xA6DC, 0xA6DD, 0xA6DE, 0xA6DF, 0xA6EC, 0xA6ED, 0xA6F3,
     0xA8BC, 0xA8BF, 0xA989, 0xA98A, 0xA98B, 0xA98C, 0xA98D, 0xA98E, 0xA98F, 0xA990, 0xA991, 0xA992,
@@ -39,8 +36,6 @@ const GB18030_ONLY: [u16; 101] = [
     0xFE9C, 0xFE9D, 0xFE9E, 0xFE9F, 0xFEA0,
 ];
 
-/// `bytes` as Python's `gbk` codec decodes them with `replace`: ASCII as itself, a pair GBK maps as its character,
-/// and any other byte as U+FFFD.
 pub(super) fn gbk(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     let mut at = 0;
@@ -77,8 +72,6 @@ pub(super) fn gbk(bytes: &[u8]) -> String {
     out
 }
 
-/// One string of rich text: where it sits in the text's characters, its kind, and for a cell the text of the cell
-/// before it in its row.
 pub(super) struct RichPart {
     pub(super) start: usize,
     pub(super) end: usize,
@@ -86,8 +79,6 @@ pub(super) struct RichPart {
     pub(super) label: Option<String>,
 }
 
-/// The text of rich text between its tags, but a style sheet's, each with its kind and, in a table's row, the text
-/// of the cell before it, and each attribute's value but a style's or a layout's.
 pub(super) fn rich(text: &[char]) -> Vec<RichPart> {
     let mut found = Vec::new();
     let (mut in_style, mut in_table) = (false, false);
@@ -147,7 +138,6 @@ pub(super) fn rich(text: &[char]) -> Vec<RichPart> {
     found
 }
 
-/// The tag at `at`, as `<(/?)([A-Za-z!][\w-]*)[^>]*>` matches it: whether it closes, its name, and where it ends.
 fn rich_tag(text: &[char], at: usize) -> Option<(bool, String, usize)> {
     let close = text.get(at + 1) == Some(&'/');
     let name_start = at + 1 + usize::from(close);
@@ -165,8 +155,6 @@ fn rich_tag(text: &[char], at: usize) -> Option<(bool, String, usize)> {
     Some((close, text[name_start..name_end].iter().collect(), end))
 }
 
-/// Each attribute in `text[from..to]`, as `([\w-]+)=(["'])(.*?)\2` finds them: its name, and where its value starts
-/// and ends.
 fn attributes(text: &[char], from: usize, to: usize) -> Vec<(String, usize, usize)> {
     let mut found = Vec::new();
     let mut at = from;
@@ -202,10 +190,8 @@ fn attributes(text: &[char], from: usize, to: usize) -> Vec<(String, usize, usiz
     found
 }
 
-/// The letters and numbers Unicode 17, as Python 3.15 has it, adds to the regex crate's Unicode 16.
 const UNICODE_17_WORDS: &str = r"\u{88f}\u{c5c}\u{cdc}\u{a7ce}-\u{a7cf}\u{a7d2}\u{a7d4}\u{a7f1}\u{10940}-\u{10959}\u{10ec5}-\u{10ec7}\u{11db0}-\u{11ddb}\u{11de0}-\u{11de9}\u{16ea0}-\u{16eb8}\u{16ebb}-\u{16ed3}\u{16ff2}-\u{16ff6}\u{187f8}-\u{187ff}\u{18d09}-\u{18d1e}\u{18d80}-\u{18df2}\u{1e6c0}-\u{1e6de}\u{1e6e0}-\u{1e6e2}\u{1e6e4}-\u{1e6e5}\u{1e6e7}-\u{1e6ed}\u{1e6f0}-\u{1e6f4}\u{1e6fe}-\u{1e6ff}\u{2b73a}-\u{2b73f}\u{2cea2}-\u{2cead}\u{323b0}-\u{33479}";
 
-/// Python's `\w`: `_`, or a character `str.isalnum` accepts, which is a letter or number of any script but no mark.
 fn is_word(c: char) -> bool {
     c == '_'
         || pattern!(Regex, &format!(r"\A[\p{{L}}\p{{N}}{UNICODE_17_WORDS}]\z"))
@@ -238,8 +224,6 @@ mod tests {
         );
     }
 
-    /// The SHA-256 of every pair from a lead byte up, decoded by Python 3.15 and joined by newlines:
-    /// `"\n".join(bytes([a, b]).decode("gbk", "replace") for a in range(0x81, 0xFF) for b in range(256))`.
     #[test]
     fn every_pair_decodes_as_python_s_codec() {
         let pairs: Vec<String> = (0x81..=0xFE_u8)

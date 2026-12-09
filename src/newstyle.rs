@@ -1,10 +1,3 @@
-//! Pure-Rust reader for Newstyle (Qingbohua) NU3000 prep-HPLC XML datasets.
-//!
-//! Each NU3000 run stores paired XML files under `Data/`:
-//! - `<uuid>.Data` and `<uuid>.FilterData`: whitespace-separated intensity samples (`<Data unit="mAu" count="...">`)
-//! - `<uuid>.icm`: integration peak table and `samplingRate` in samples per millisecond (typically `0.01` = 10 Hz)
-//! - `<uuid>.sys`: connected pump, UV-Vis detector, and fraction collector device metadata.
-
 use std::collections::BTreeMap;
 
 use crate::binary::{decode_text_auto, file_name, round_digits};
@@ -24,7 +17,6 @@ struct ParsedDataFile {
     values: Vec<f64>,
 }
 
-/// Parses a single Newstyle `.Data` or `.FilterData` XML file into an [`InstrumentReading`].
 pub fn read_data(data: &[u8]) -> Result<InstrumentReading> {
     let parsed = parse_data_xml(data)?;
     let trace = build_trace(
@@ -41,7 +33,6 @@ pub fn read_data(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses a single Newstyle `.icm` peak-table XML file into an [`InstrumentReading`].
 pub fn read_icm(data: &[u8]) -> Result<InstrumentReading> {
     let parsed = parse_icm_xml(data)?;
     Ok(InstrumentReading {
@@ -52,7 +43,6 @@ pub fn read_icm(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses a multi-file Newstyle NU3000 dataset bundle (`.Data`, `.FilterData`, `.icm`, `.sys`).
 pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     let mut raw_data: BTreeMap<String, &[u8]> = BTreeMap::new();
     let mut filter_data: BTreeMap<String, &[u8]> = BTreeMap::new();

@@ -1,6 +1,3 @@
-//! Byte-complete parsers for Bruker TopSpin binary processed files (`t1_disp`, `t1elim`,
-//! `t1peaks`, `t1ints`, `intgap`, `int`).
-
 use crate::bruker::types::{BrukerFileKind, ParsedBrukerFile, SpanBuilder};
 use crate::error::{InstrumentError, Result};
 
@@ -37,13 +34,6 @@ fn read_f32_le(data: &[u8], offset: usize) -> Result<f32> {
     Ok(f32::from_le_bytes(bytes))
 }
 
-/// Parses a Bruker `t1_disp` binary display curve file.
-///
-/// Layout (little-endian `f32`):
-/// - Bytes `0..4`: curve tag `1.0_f32` (`Fixed`)
-/// - Bytes `4..8`: point count `N` as an exact non-negative integer `f32` (`Number`)
-/// - Bytes `8..8 + 8*N`: `N` finite `(x, y)` `f32` pairs (`NumericArray`)
-/// - Bytes `8 + 8*N..16 + 8*N`: trailing zero sentinel `(0.0_f32, 0.0_f32)` (`Fixed`)
 pub fn parse_t1_disp(data: &[u8]) -> Result<ParsedBrukerFile> {
     if data.len() < 16 || !data.len().is_multiple_of(4) {
         return Err(InstrumentError::InvalidBruker(format!(
@@ -111,9 +101,6 @@ pub fn parse_t1_disp(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::BinaryT1Disp)
 }
 
-/// Parses a Bruker `t1elim` binary elimination-mask file.
-///
-/// Layout: non-empty contiguous array of little-endian `u16` flags, each `0` or `1`.
 pub fn parse_t1_elim(data: &[u8]) -> Result<ParsedBrukerFile> {
     if data.is_empty() || !data.len().is_multiple_of(2) || data.len() / 2 > MAX_T1_ELIM_ENTRIES {
         return Err(InstrumentError::InvalidBruker(format!(
@@ -134,15 +121,6 @@ pub fn parse_t1_elim(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::BinaryT1Elim)
 }
 
-/// Parses a Bruker `t1peaks` or `t1ints` binary relaxation-series table.
-///
-/// Layout: sequence of 16-byte little-endian `(i32, f32, f32, i32)` records:
-/// - Each slice starts with two header records:
-///   - `(0, x_value, 0.0, 0)` where `x_value` is a finite `f32`
-///   - `(0, 0.0, 0.0, count)` where `count >= 0`
-/// - Followed by `count` peak or integral records `(left_idx, position, value, right_idx)` with
-///   non-negative integer bounds and finite `f32` values.
-/// - Terminated by one 16-byte sentinel record `(0, -1.0_f32, 0.0_f32, 0)` at EOF.
 pub fn parse_t1_records(data: &[u8], kind: BrukerFileKind) -> Result<ParsedBrukerFile> {
     if data.len() < 16 || !data.len().is_multiple_of(16) {
         return Err(InstrumentError::InvalidBruker(format!(
@@ -237,10 +215,6 @@ pub fn parse_t1_records(data: &[u8], kind: BrukerFileKind) -> Result<ParsedBruke
     b.finish(kind)
 }
 
-/// Parses a Bruker `intgap` binary integral-region index file.
-///
-/// Layout: `count: i32` (`>= 0`, LE) followed by `count` pairs `(start_pt: i32, end_pt: i32)`
-/// with `0 <= start_pt <= end_pt`.
 pub fn parse_intgap(data: &[u8]) -> Result<ParsedBrukerFile> {
     if data.len() < 4 || !(data.len() - 4).is_multiple_of(8) {
         return Err(InstrumentError::InvalidBruker(format!(
@@ -283,9 +257,6 @@ pub fn parse_intgap(data: &[u8]) -> Result<ParsedBrukerFile> {
     b.finish(BrukerFileKind::BinaryIntGap)
 }
 
-/// Parses a Bruker `int` binary cumulative-integral curve file.
-///
-/// Layout: non-empty contiguous array of finite little-endian IEEE-754 `f32` values.
 pub fn parse_int(data: &[u8]) -> Result<ParsedBrukerFile> {
     if data.is_empty() || !data.len().is_multiple_of(4) || data.len() / 4 > MAX_INT_POINTS {
         return Err(InstrumentError::InvalidBruker(format!(

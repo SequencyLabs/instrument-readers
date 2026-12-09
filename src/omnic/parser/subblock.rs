@@ -1,5 +1,3 @@
-//! Peak labels (key 104) and the typed sub-blocks of key 130: the experiment, the system status and the report table.
-
 use super::{Builder, WordRule, err};
 use crate::binary::{read_f32_le, read_u16_le, read_u32_le};
 use crate::error::Result;

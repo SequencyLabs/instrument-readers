@@ -1,7 +1,3 @@
-//! Synthetic integration tests for the byte-complete Thermo Finnigan v66 `.raw` and `.sld`
-//! reader and person-field masking through the shared `written::clean` + `measure::changed`
-//! pipeline.
-
 #![allow(clippy::expect_used)]
 
 use std::cell::{Cell, RefCell};
@@ -134,9 +130,7 @@ fn build_sld(version: u32, rows: &[Vec<u8>]) -> Vec<u8> {
 }
 
 thread_local! {
-    /// When set, `build_synthetic_raw` lays the method streams out in a mini stream, as files under 4,096 bytes are.
     static MINI_STREAMS: Cell<bool> = const { Cell::new(false) };
-    /// When set, `build_synthetic_raw` writes these bytes as the TuneGDH and its records.
     static TUNE_GDH: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
 }
 
@@ -292,7 +286,6 @@ fn build_ole2_compound(streams: &[(&str, &[u8])], slack_garbage: &[u8]) -> Vec<u
     out
 }
 
-/// An OLE2 compound file whose streams (each under 4,096 bytes) sit in the Root Entry's mini stream, with a MiniFAT.
 fn build_ole2_mini(streams: &[(&str, &[u8])]) -> Vec<u8> {
     const SEC: usize = 512;
     const MINI: usize = 64;
@@ -781,7 +774,6 @@ fn clean_single(name: &str, data: &[u8]) -> Result<Vec<u8>, written::Error> {
     Ok(changed_bytes.unwrap_or_else(|| data.to_vec()))
 }
 
-/// Whether every person field the reader locates in `lab` ships as X or zero in `cleaned`.
 fn persons_masked(name: &str, lab: &[u8], cleaned: &[u8]) -> bool {
     written::read("thermo", name, lab)
         .expect("lab file reads")
@@ -1165,7 +1157,6 @@ fn re_review_xml_ole_sld_widths_and_bounds_probes() {
     assert!(parse_raw_document(&cleaned_raw).is_ok());
 }
 
-/// Raw files whose method streams sit in a mini stream (`MINI_STREAMS`).
 fn build_mini_stream_raw(tsq_xml: &str) -> Vec<u8> {
     MINI_STREAMS.with(|m| m.set(true));
     let raw = build_synthetic_raw(true, true, None, tsq_xml);

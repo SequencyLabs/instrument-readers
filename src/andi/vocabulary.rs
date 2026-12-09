@@ -1,13 +1,8 @@
-//! The ANDI vocabulary: every dimension, attribute and variable name the reader keeps, what each value may be, the
-//! closed tables of constants and unit spellings, and the public source of each entry.
-
 use super::decimal::FINITE;
 use crate::document::{Domain, Entry, Source, Unit};
 use crate::export::andi::Detector;
 use crate::netcdf::NcType;
 
-/// A section of the AIA Chromatography Data Standard template, version 1.0 (1992): its dimensions, then the
-/// information classes it declares names in, in order, under the template's own headings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Dimensions,
@@ -19,7 +14,6 @@ pub enum Section {
 }
 
 impl Section {
-    /// Every section, in the template's order.
     pub const ALL: [Self; 6] = [
         Self::Dimensions,
         Self::Administrative,
@@ -29,7 +23,6 @@ impl Section {
         Self::PeakProcessingResults,
     ];
 
-    /// The heading `TEMPLATE` gives the section, as written.
     #[must_use]
     pub const fn heading(self) -> &'static str {
         match self {
@@ -48,7 +41,6 @@ impl Section {
         }
     }
 
-    /// The source an entry of this section cites: `TEMPLATE`, under the section's heading.
     #[must_use]
     pub const fn source(self) -> Source {
         match self {
@@ -70,47 +62,29 @@ impl Section {
     }
 }
 
-/// The AIA Chromatography Data Standard template, version 1.0, that `Source::Specification` cites: its path in
-/// `AIA_DISTRIBUTION`, and its SHA-256, which `PUBLIC_FILES` also lists.
 pub const TEMPLATE: (&str, &str) = (
     "andichrom/distribution/CHROM12.CDL",
     "89e2e37e341d15a1ab98406f9f6dd5573cc3c2323915f47e20c49c97578e2f70",
 );
 
-/// The Unit Ontology release `Source::UnitOntology` cites: `uo.obo` at this commit, tagged `v2026-10-12`
-/// (data-version `releases/2026-10-12`), and its SHA-256, which `PUBLIC_FILES` also lists.
 pub const UNIT_ONTOLOGY: (&str, &str) = (
     "https://raw.githubusercontent.com/bio-ontology-research-group/unit-ontology/\
      311f3d222444fcf8adf032dfa58f3c1b55bd22af/uo.obo",
     "ade7be5a515551d3d653bda8ad256563df322e83c96b41da4f848e8a470c2846",
 );
 
-/// The public archive the AIA standard and its test files come from, and its SHA-256. Its `andichrom/distribution`
-/// is the AIA's version 1.0 distribution disk of the Chromatography Data Communications Standard. The disk's only
-/// statement of the standard is the template `CHROM12.CDL`, which declares each name under its information class,
-/// with an example value. No prose specification is public, and ASTM E1947, built on the template, is not public, so
-/// no entry cites either.
 pub const AIA_DISTRIBUTION: (&str, &str) = (
     "https://downloads.sourceforge.net/project/andi/andi/AIA%20MS10%20Distribution/AIA_MS10.zip",
     "06eaa8447551f8e462f8689d52a41273249ca596b28d473d8addd971573e734e",
 );
 
-/// The public test data of OpenChrom's netCDF chromatogram converter, pinned to a commit.
 pub const OPENCHROM_TEST_DATA: &str = "https://github.com/OpenChrom/openchrom/tree/fd4a9354259df3c7c7eab66c0d4d2d42c208d73c/\
      openchrom/tests/net.openchrom.csd.converter.supplier.cdf.fragment.test/testData";
 
-/// The manifest of every public file a `Source` names: its archive, path and SHA-256.
 pub const PUBLIC_FILES: &str = include_str!("public_files.tsv");
 
-/// The prefix of a shared `Source::Standard` that cites a section of `TEMPLATE`, followed by the section's heading.
 pub const SPECIFICATION: &str = "AIA Chromatography Data Standard 1.0, CHROM12.CDL, section ";
-/// The prefix of a shared `Source::VendorExample` that cites a test file the AIA distributed with the standard,
-/// followed by its name in `andichrom/testdata` of `AIA_DISTRIBUTION`. Only a file of `VENDOR_FILES` is cited.
 pub const AIA_TEST_FILE: &str = "AIA_MS10.zip andichrom/testdata/";
-/// The AIA test files a named vendor wrote: each file `andichrom/testdata/andichrom.doc` lists under Dionex,
-/// Hewlett-Packard, Perkin Elmer, Shimadzu, Thru-Put Systems, Varian or Waters. The eight it lists under "Unknown
-/// Source" (`AAA250PM`, `EXAMPLE`, `EXAMPLE1`, `ICI_21_2`, `PCB`, `PK-SUM01N01`, `SPA` and `STEROIDS`) are not here, and
-/// no entry cites them.
 pub const VENDOR_FILES: &[&str] = &[
     "DIONEX.CDF",
     "DNX-7AN.CDF",
@@ -134,19 +108,11 @@ pub const VENDOR_FILES: &[&str] = &[
     "WAT_490.CDF",
     "WATERS4.CDF",
 ];
-/// The netCDF Users Guide's attribute conventions
-/// (<https://docs.unidata.ucar.edu/netcdf-c/current/attribute_conventions.html>).
 pub const NETCDF_CONVENTIONS: Source =
     Source::Standard("netCDF Users Guide, attribute conventions");
-/// The netCDF Users Guide's best practices (<https://docs.unidata.ucar.edu/netcdf/NUG/best_practices.html>), which
-/// mark an unsigned integer variable with `_Unsigned = "true"`.
 pub const NETCDF_BEST_PRACTICES: Source = Source::Standard("netCDF Users Guide, best practices");
-/// UDUNITS-2, which the netCDF conventions name for `units`: a unit its XML database lists (`min`), or one its grammar
-/// forms from a listed unit, such as the plural `minutes` or the prefixed `mV` (milli and volt) and `pA` (pico and
-/// ampere).
 pub const UDUNITS: Source = Source::Standard("UDUNITS-2");
 
-/// A section of `TEMPLATE`, by its heading.
 macro_rules! spec {
     ($heading:literal) => {
         Source::Standard(concat!(
@@ -157,16 +123,12 @@ macro_rules! spec {
 }
 use spec;
 
-/// A test file a named vendor wrote, by its name in `andichrom/testdata`: a file `andichrom/testdata/andichrom.doc`
-/// lists under Dionex, Hewlett-Packard, Perkin Elmer, Shimadzu, Thru-Put Systems, Varian or Waters (`VENDOR_FILES`).
-/// A file it lists under "Unknown Source" is no source.
 macro_rules! aia {
     ($name:literal) => {
         Source::VendorExample(concat!("AIA_MS10.zip andichrom/testdata/", $name))
     };
 }
 
-/// A Unit Ontology term of `UNIT_ONTOLOGY`, by its accession and name, with a prefix term when the unit is prefixed.
 macro_rules! uo {
     ($term:literal) => {
         Source::Standard(concat!("Unit Ontology ", $term))
@@ -180,23 +142,16 @@ pub(super) const DETECTION: Source = Section::DetectionMethod.source();
 pub(super) const RAW: Source = Section::RawData.source();
 pub(super) const PEAKS: Source = Section::PeakProcessingResults.source();
 
-/// The names of a closed set, such as the dimensions, each with its source.
 pub(super) type Names = &'static [Entry<&'static str>];
 
-/// What a spelling of a closed table means.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Meaning {
-    /// A constant that means only itself, such as a language or a flag.
     Constant,
-    /// A unit.
     Unit(Unit),
-    /// What a detector measures.
     Detector(Detector),
 }
 
-/// One spelling of a closed table, with what it means and its source.
 pub type Closed = Entry<(&'static str, Meaning)>;
-/// A closed table.
 pub(super) type Table = &'static [Closed];
 
 const fn c(spelling: &'static str, source: Source) -> Closed {
@@ -211,56 +166,36 @@ const fn d(spelling: &'static str, detector: Detector, source: Source) -> Closed
     Entry::new((spelling, Meaning::Detector(detector)), source)
 }
 
-/// What a text that misses its closed table is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Miss {
-    /// The lab's text: a text slot.
     Lab,
-    /// It fails the read, since it changes how the numbers read.
     Refuse,
 }
 
-/// What a `CHAR` value may be.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Kind {
-    /// Text the lab wrote.
     Lab,
-    /// One of a closed table's spellings, or else what `on_miss` gives. Text of only spaces that the table does not
-    /// hold gives nothing (`CharValue::Blank`).
     Closed { table: Table, on_miss: Miss },
-    /// A decimal number within the domain.
     Number(Domain),
-    /// An ASTM E1947 timestamp.
     Stamp,
-    /// A netCDF library revision.
     Revision,
 }
 
-/// The netCDF types a numeric value may have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Types {
-    /// This one type.
     Only(NcType),
-    /// `FLOAT` or `DOUBLE`, as the netCDF conventions give `scale_factor` and `add_offset` for unpacked values.
     Real,
-    /// The type of the variable the attribute is on, as the netCDF conventions require of `_FillValue`,
-    /// `missing_value` and the `valid_` attributes.
     OfVariable,
 }
 
-/// How many values a numeric name holds: a variable's rank, or an attribute's count of values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shape {
-    /// A scalar variable, or an attribute of one value.
     One,
-    /// An attribute of two values.
     Two,
-    /// A variable of one dimension, or an attribute of any count of values.
     Many,
 }
 
 impl Shape {
-    /// The rank a variable of this shape has, or None for `Two`, which no variable has.
     pub(super) const fn rank(self) -> Option<usize> {
         match self {
             Self::One => Some(0),
@@ -269,7 +204,6 @@ impl Shape {
         }
     }
 
-    /// What a value of this shape holds, for a refusal.
     pub(super) const fn describe(self, variable: bool) -> &'static str {
         match (self, variable) {
             (Self::One, true) => "a scalar",
@@ -282,24 +216,16 @@ impl Shape {
     }
 }
 
-/// What a numeric value may be: its domain, whether it is a measured value, whether it is a time, the netCDF types
-/// its source writes, and its shape.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Number {
     pub(super) domain: Domain,
-    /// A measured value, such as a signal, a time or an amount. An array of measured values needs no domain; a
-    /// measured scalar must lie in `domain` unless it is a fill value. Every element of an array that is not measured
-    /// must lie in `domain`.
     pub(super) measured: bool,
-    /// A time, in the variable's `units`, else in the global `retention_unit`, else in seconds. Its `units` must be a
-    /// time unit of `TIME_UNITS`.
     pub(super) time: bool,
     pub(super) types: Types,
     pub(super) shape: Shape,
 }
 
 impl Number {
-    /// The same, as a scalar variable or an attribute of one value.
     pub(super) const fn one(self) -> Self {
         Self {
             shape: Shape::One,
@@ -307,7 +233,6 @@ impl Number {
         }
     }
 
-    /// The same, of netCDF type `nc_type` only.
     pub(super) const fn of(self, nc_type: NcType) -> Self {
         Self {
             types: Types::Only(nc_type),
@@ -316,21 +241,15 @@ impl Number {
     }
 }
 
-/// An entry of the vocabulary: a name, what it may be as numbers (None when it may not be numbers), what it may be
-/// as text (None when it may not be text), whether `Variable::values` applies it to the variable's values, and where
-/// the name comes from.
 #[derive(Clone, Copy)]
 pub(super) struct Term {
     pub(super) name: &'static str,
     pub(super) numbers: Option<Number>,
     pub(super) text: Option<Kind>,
-    /// An attribute that changes how the variable's values read, such as `scale_factor`. A variable may hold it at
-    /// most once.
     pub(super) applies: bool,
     pub(super) source: Source,
 }
 
-/// Numbers only.
 pub(super) const fn n(name: &'static str, numbers: Number, source: Source) -> Term {
     Term {
         name,
@@ -341,7 +260,6 @@ pub(super) const fn n(name: &'static str, numbers: Number, source: Source) -> Te
     }
 }
 
-/// Text only.
 pub(super) const fn t(name: &'static str, text: Kind, source: Source) -> Term {
     Term {
         name,
@@ -352,7 +270,6 @@ pub(super) const fn t(name: &'static str, text: Kind, source: Source) -> Term {
     }
 }
 
-/// Numbers, or text.
 pub(super) const fn nt(name: &'static str, numbers: Number, text: Kind, source: Source) -> Term {
     Term {
         name,
@@ -363,7 +280,6 @@ pub(super) const fn nt(name: &'static str, numbers: Number, text: Kind, source: 
     }
 }
 
-/// An attribute `Variable::values` applies.
 const fn applied(term: Term) -> Term {
     Term {
         applies: true,
@@ -371,7 +287,6 @@ const fn applied(term: Term) -> Term {
     }
 }
 
-/// A spelling of `table`, or else the lab's text.
 const fn closed(table: Table) -> Kind {
     Kind::Closed {
         table,
@@ -379,7 +294,6 @@ const fn closed(table: Table) -> Kind {
     }
 }
 
-/// A spelling of `table`, or else the read fails.
 const fn required(table: Table) -> Kind {
     Kind::Closed {
         table,
@@ -387,7 +301,6 @@ const fn required(table: Table) -> Kind {
     }
 }
 
-/// A measured array within `domain`, of `FLOAT` as the template declares every measured variable.
 pub(super) const fn measured(domain: Domain) -> Number {
     Number {
         domain,
@@ -398,7 +311,6 @@ pub(super) const fn measured(domain: Domain) -> Number {
     }
 }
 
-/// A setting or flag within `domain`, of the type `types` gives.
 pub(super) const fn setting(domain: Domain, types: Types, shape: Shape) -> Number {
     Number {
         domain,
@@ -409,9 +321,7 @@ pub(super) const fn setting(domain: Domain, types: Types, shape: Shape) -> Numbe
     }
 }
 
-/// A signal, a peak's area or height, or a coefficient: any finite number.
 pub(super) const SIGNAL: Number = measured(FINITE);
-/// A time, up to about 30 years either way.
 pub(super) const TIME: Number = Number {
     domain: Domain::Decimal {
         min: -1e9,
@@ -422,25 +332,20 @@ pub(super) const TIME: Number = Number {
     types: Types::Only(NcType::Float),
     shape: Shape::Many,
 };
-/// An amount of sample, in the file's unit.
 pub(super) const AMOUNT: Number = measured(Domain::Decimal {
     min: 0.0,
     max: 1e15,
 });
-/// A scale factor or an offset: one finite `FLOAT` or `DOUBLE`.
 pub(super) const COEFFICIENT: Number = setting(FINITE, Types::Real, Shape::One);
-/// A fill value or a bound of the valid range, of the variable's own type: one, two or any count of them.
 const fn bound(shape: Shape) -> Number {
     setting(FINITE, Types::OfVariable, shape)
 }
-/// The template's yes-or-no flag, a `SHORT` array: 0 is no, 1 is yes.
 pub(super) const YES_NO: Number = setting(
     Domain::Int { min: 0, max: 1 },
     Types::Only(NcType::Short),
     Shape::Many,
 );
 
-/// The dimension names ANDI declares.
 pub(super) const DIMENSIONS: Names = &[
     Entry::new("_2_byte_string", DIMS),
     Entry::new("_4_byte_string", DIMS),
@@ -481,9 +386,6 @@ pub(super) const SAMPLE_TYPE: Table = &[
     c("Unknown", aia!("CLASS10.CDF")),
     c("UNKNOWN", aia!("WAT_9962.CDF")),
 ];
-/// Units of a detector's signal. UO:0000269 "absorbance unit" lists `AU` as an exact synonym, and UO:0000297
-/// "milli" lists the prefix `m`. A signal unit only labels the values, so a spelling not here is the lab's text and
-/// names no unit.
 pub(super) const SIGNAL_UNITS: Table = &[
     u("Absorbance Unit", Unit::AbsorbanceUnit, DETECTION),
     u(
@@ -504,9 +406,6 @@ pub(super) const SIGNAL_UNITS: Table = &[
     u("mV", Unit::Millivolt, UDUNITS),
     u("pA", Unit::Picoampere, UDUNITS),
 ];
-/// Detector names the vendors' test files write, each with what it measures. A name the table does not hold is the
-/// lab's text, and its detector is unknown. A flame ionization or electron capture detector has no `Detector` kind, so
-/// the files' names for them are not here.
 pub(super) const DETECTORS: Table = &[
     d("UV-VIS", ABSORBANCE, aia!("CLASSVP.CDF")),
     d("9065 UV-DAD", ABSORBANCE, aia!("VARIAN1.CDF")),
@@ -520,7 +419,6 @@ pub(super) const DETECTORS: Table = &[
 const ABSORBANCE: Detector = Detector::Absorbance {
     wavelength_nm: None,
 };
-/// Units of time. Each is seconds or minutes. A time unit scales the numbers, so any other spelling fails the read.
 pub(super) const TIME_UNITS: Table = &[
     u("time in seconds", Unit::Second, RAW),
     u("Time-Sec", Unit::Second, aia!("DIONEX.CDF")),
@@ -530,18 +428,15 @@ pub(super) const TIME_UNITS: Table = &[
     u("min", Unit::Minute, UDUNITS),
     u("minutes", Unit::Minute, UDUNITS),
 ];
-/// Units of a peak's amount. An amount unit only labels the values, so a spelling not here is the lab's text.
 pub(super) const AMOUNT_UNITS: Table = &[
     u("grams", Unit::Gram, PEAKS),
     u("ng/mL", Unit::NanogramPerMilliliter, aia!("CLASSVP.CDF")),
     u("ppm", Unit::PartsPerMillion, aia!("DIONEX.CDF")),
     u("ml", Unit::Milliliter, aia!("SHIMADZU.CDF")),
 ];
-/// The units a variable's `units` may name: a signal unit or a time unit. A time variable's must be a time unit.
 pub(super) const UNITS: Table =
     &concat::<{ SIGNAL_UNITS.len() + TIME_UNITS.len() }>(SIGNAL_UNITS, TIME_UNITS);
 
-/// The spellings of `a`, then those of `b`.
 const fn concat<const N: usize>(a: Table, b: Table) -> [Closed; N] {
     let mut out = [a[0]; N];
     let mut i = 0;
@@ -552,8 +447,6 @@ const fn concat<const N: usize>(a: Table, b: Table) -> [Closed; N] {
     out
 }
 
-/// A peak's start or stop detection code ("baseline type" in the template), as the vendors' test files write them.
-/// Any other code is the lab's text.
 pub(super) const DETECTION_CODES: Table = &[
     c("B", aia!("CLASSVP.CDF")),
     c("V", aia!("CLASSVP.CDF")),
@@ -567,9 +460,7 @@ pub(super) const DETECTION_CODES: Table = &[
     c("T  ", aia!("CLASS10.CDF")),
     c("TV ", aia!("CLASS10.CDF")),
 ];
-/// The value that marks an integer variable unsigned.
 pub(super) const UNSIGNED: Table = &[c("true", NETCDF_BEST_PRACTICES)];
-/// The global attributes.
 pub(super) const GLOBALS: &[Term] = &[
     t("dataset_completeness", closed(COMPLETENESS), ADMIN),
     t("aia_template_revision", closed(TEMPLATE_REVISION), ADMIN),
@@ -632,7 +523,6 @@ pub(super) const GLOBALS: &[Term] = &[
     t("uniform_sampling_flag", closed(FLAG), aia!("tgnthpgc.cdf")),
 ];
 
-/// The variables, with what each `CHAR` variable's rows may be.
 pub(super) const VARIABLES: &[Term] = &[
     n("detector_maximum_value", SIGNAL.one(), DETECTION),
     n("detector_minimum_value", SIGNAL.one(), DETECTION),
@@ -680,7 +570,6 @@ pub(super) const VARIABLES: &[Term] = &[
     ),
 ];
 
-/// The attributes any variable may hold. A numeric variable's values read through those `Variable::values` applies.
 pub(super) const VARIABLE_ATTRIBUTES: &[Term] = &[
     t("uniform_sampling_flag", closed(FLAG), RAW),
     t("autosampler_position", Kind::Lab, RAW),
@@ -700,11 +589,8 @@ pub(super) const VARIABLE_ATTRIBUTES: &[Term] = &[
     applied(t("_Unsigned", required(UNSIGNED), NETCDF_BEST_PRACTICES)),
 ];
 
-/// Attributes a standard says change a variable's values, which this reader does not apply. A variable holding one
-/// fails the read.
 pub(super) const UNAPPLIED_ATTRIBUTES: &[(&str, Source)] = &[("signedness", NETCDF_CONVENTIONS)];
 
-/// Where each name of the vocabulary comes from, by scope: `dimension`, `global`, `variable` or `variable attribute`.
 #[must_use]
 pub fn vocabulary() -> Vec<(&'static str, &'static str, Source)> {
     let mut out: Vec<_> = DIMENSIONS
@@ -721,7 +607,6 @@ pub fn vocabulary() -> Vec<(&'static str, &'static str, Source)> {
     out
 }
 
-/// Each closed table's spellings, by the name that holds them, with the source of each.
 #[must_use]
 pub fn constants() -> Vec<(&'static str, &'static str, Source)> {
     let mut out = Vec::new();
@@ -735,9 +620,6 @@ pub fn constants() -> Vec<(&'static str, &'static str, Source)> {
     out
 }
 
-/// The first spelling of `TIME_UNITS` that means `unit`, which reads back as `unit`, or None when the table has none:
-/// `time in seconds`, the template's own, for seconds, and `Minutes`, as Shimadzu's `CLASSVP.CDF` writes it, for
-/// minutes. The ANDI writer writes `retention_unit` with it.
 pub(crate) fn time_unit_spelling(unit: Unit) -> Option<&'static str> {
     TIME_UNITS
         .iter()
@@ -745,8 +627,6 @@ pub(crate) fn time_unit_spelling(unit: Unit) -> Option<&'static str> {
         .map(|e| e.value.0)
 }
 
-/// The first spelling of `SIGNAL_UNITS` that means `unit`, which reads back as `unit`, or None when the table has none.
-/// The ANDI writer writes `detector_unit` with it.
 pub(crate) fn signal_unit_spelling(unit: Unit) -> Option<&'static str> {
     SIGNAL_UNITS
         .iter()
@@ -754,8 +634,6 @@ pub(crate) fn signal_unit_spelling(unit: Unit) -> Option<&'static str> {
         .map(|e| e.value.0)
 }
 
-/// The first spelling of `DETECTORS` that means `detector`, which reads back as `detector`, or None when the table has
-/// none. The ANDI writer writes `detector_name` with it.
 pub(crate) fn detector_spelling(detector: Detector) -> Option<&'static str> {
     DETECTORS
         .iter()
@@ -763,8 +641,6 @@ pub(crate) fn detector_spelling(detector: Detector) -> Option<&'static str> {
         .map(|e| e.value.0)
 }
 
-/// Whether `text` is the spelling the ANDI writer gives some value of `table`: the table's first spelling of what
-/// `text` means, so a file the writer wrote reads back to that value.
 fn writes(table: Table, text: &[u8]) -> bool {
     lookup(table, text).is_some_and(|e| {
         table
@@ -774,28 +650,22 @@ fn writes(table: Table, text: &[u8]) -> bool {
     })
 }
 
-/// Whether the ANDI writer spells some detector `text`, by [`detector_spelling`].
 pub(crate) fn writes_detector(text: &[u8]) -> bool {
     writes(DETECTORS, text)
 }
 
-/// Whether the ANDI writer spells some signal unit `text`, by [`signal_unit_spelling`].
 pub(crate) fn writes_signal_unit(text: &[u8]) -> bool {
     writes(SIGNAL_UNITS, text)
 }
 
-/// Whether the ANDI writer spells some time unit `text`, by [`time_unit_spelling`].
 pub(crate) fn writes_time_unit(text: &[u8]) -> bool {
     writes(TIME_UNITS, text)
 }
 
-/// The sample injection volume as a file stores it, a decimal [`AMOUNT`] admits, when `text` is the canonical text of
-/// one: what the ANDI writer writes as `sample_injection_volume`.
 pub(crate) fn injection_volume(text: &[u8]) -> Option<super::decimal::Decimal> {
     super::decimal::Decimal::parse(text, AMOUNT.domain)
 }
 
-/// The entry of `table` spelled `text`.
 pub(super) fn lookup(table: Table, text: &[u8]) -> Option<&'static Closed> {
     table.iter().find(|e| e.value.0.as_bytes() == text)
 }

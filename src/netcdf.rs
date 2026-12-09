@@ -1,9 +1,3 @@
-//! Pure-Rust netCDF-3 (`CDF\x01` and `CDF\x02`) binary container parser.
-//!
-//! Walks classic 32-bit offset and 64-bit offset netCDF-3 files with zero unsafe code and zero C
-//! dependencies: every header field, every variable's elements, and the bytes neither places (`Walk`).
-//! [`crate::andi::document`] types what a walk reads.
-
 use serde::{Deserialize, Serialize};
 
 use crate::binary::{read_u32_be, read_u64_be};
@@ -19,29 +13,19 @@ const TAG_ATTRIBUTE: u32 = 12;
 
 const STREAMING_NUMRECS: u32 = 0xFFFF_FFFF;
 
-/// NetCDF-3 binary format version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NetCdfVersion {
-    /// Classic 32-bit offset format (`CDF\x01`).
     Classic,
-    /// 64-bit offset format (`CDF\x02`).
     Offset64,
 }
 
-/// NetCDF-3 primitive data type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NcType {
-    /// Signed 8-bit integer (`NC_BYTE = 1`).
     Byte,
-    /// 8-bit character (`NC_CHAR = 2`).
     Char,
-    /// Signed 16-bit big-endian integer (`NC_SHORT = 3`).
     Short,
-    /// Signed 32-bit big-endian integer (`NC_INT = 4`).
     Int,
-    /// 32-bit big-endian IEEE 754 float (`NC_FLOAT = 5`).
     Float,
-    /// 64-bit big-endian IEEE 754 double (`NC_DOUBLE = 6`).
     Double,
 }
 
@@ -58,7 +42,6 @@ impl NcType {
         }
     }
 
-    /// The type's code in a netCDF header.
     pub(crate) const fn code(self) -> u32 {
         match self {
             Self::Byte => 1,
@@ -159,31 +142,16 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Why a walk of a netCDF file does not keep a run of its bytes. Each kind is bounded: a walk refuses a non-zero byte
-/// between the header and a variable or between two variables, since no field and no kind accounts for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DropKind {
-    /// The bytes netCDF alignment reserves to pad a name, a value or a variable to a 4-byte boundary, at most 3 per
-    /// slot, whatever their values.
     Padding,
-    /// Zero bytes between the header and the first variable, or between two variables, where a netCDF library aligns
-    /// the next variable or reserves room for the header to grow. A non-zero byte there is something the header does
-    /// not account for, so it fails the walk.
     Gap,
-    /// Bytes after the last variable, all `0x1A`, that end at or before the next 128-byte boundary: the end-of-file
-    /// filler DOS tools wrote to fill a file to whole 128-byte records.
     DosEofFiller,
-    /// Any other bytes after the last variable the header declares.
     TrailingBytes,
-    /// An attribute or a `CHAR` variable whose name is not in the format's vocabulary: the attribute's header entry, or
-    /// the variable's header entry and data.
     Unlisted,
-    /// A dimension no variable uses: its header entry. A writer does not write it.
     UnusedDimension,
 }
 
-/// A run of a file's bytes a walk does not keep, and what kind of run it is. It holds no byte of the file, so no name
-/// the file gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DroppedRun {
     pub start: usize,
@@ -191,29 +159,22 @@ pub struct DroppedRun {
     pub kind: DropKind,
 }
 
-/// What a header field a walk reads is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeaderPart {
-    /// The magic number, `CDF\x01` or `CDF\x02`.
     Magic,
-    /// The bytes of a dimension, attribute or variable name.
     Name,
-    /// A count, length, tag, type code, dimension id, size or offset.
     Structure,
 }
 
-/// An attribute as a walk reads it: its name, type, element count, and the exact bytes its elements fill.
 #[derive(Debug, Clone)]
 pub(crate) struct WalkedAttr<'a> {
     pub name: &'a [u8],
     pub nc_type: NcType,
     pub value: &'a [u8],
     pub at: usize,
-    /// The attribute's whole header entry: its name, type, count, value and padding.
     pub span: (usize, usize),
 }
 
-/// A variable's header entry, as the walk reads it before it places the variable's data.
 struct VarHead<'a> {
     name: &'a [u8],
     dim_ids: Vec<usize>,
@@ -221,13 +182,10 @@ struct VarHead<'a> {
     nc_type: NcType,
     vsize: u32,
     begin: u64,
-    /// Whether its first dimension is the record dimension.
     is_record: bool,
-    /// Where the header entry lies.
     span: (usize, usize),
 }
 
-/// A variable as a walk reads it, with each record's bytes (one slice for a variable with no record dimension).
 #[derive(Debug, Clone)]
 pub(crate) struct WalkedVar<'a> {
     pub name: &'a [u8],
@@ -236,37 +194,24 @@ pub(crate) struct WalkedVar<'a> {
     pub nc_type: NcType,
     pub vsize: u32,
     pub begin: u64,
-    /// The variable's shape, its record count first when it has a record dimension.
     pub shape: Vec<usize>,
-    /// The bytes of its elements, in order: one slice, or one per record.
     pub slices: Vec<&'a [u8]>,
-    /// Where each slice starts in the file.
     pub at: Vec<usize>,
-    /// The variable's whole header entry, its attributes included.
     pub head: (usize, usize),
-    /// Each slice's bytes in the file, its padding included.
     pub extents: Vec<(usize, usize)>,
 }
 
-/// A netCDF-3 file walked from byte 0 to its end: every header field, every variable's elements, and the runs of
-/// bytes neither places (`dropped`). The walk refuses a variable whose data starts inside the header, overlaps
-/// another's, or whose declared size disagrees with its shape.
 #[derive(Debug, Clone)]
 pub(crate) struct Walk<'a> {
     pub version: NetCdfVersion,
-    /// The record count as written, `None` when streaming (`0xFFFFFFFF`).
     pub declared_numrecs: Option<u32>,
     pub numrecs: usize,
     pub dims: Vec<(&'a [u8], Option<u32>)>,
-    /// Each dimension's header entry: its name, padding and length.
     pub dim_spans: Vec<(usize, usize)>,
     pub globals: Vec<WalkedAttr<'a>>,
     pub vars: Vec<WalkedVar<'a>>,
     pub dropped: Vec<DroppedRun>,
-    /// Every header field read, each `(start, end, part)`: all of the header but the attribute values, which
-    /// `globals` and each variable's `attrs` place, and the padding, which `dropped` places.
     pub header: Vec<(usize, usize, HeaderPart)>,
-    /// Where the header ends: the byte after the last variable's header entry.
     pub header_end: usize,
 }
 
@@ -277,7 +222,6 @@ struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
-    /// A big-endian `u32` of the header, a structure field.
     fn u32(&mut self) -> Result<u32> {
         let at = self.cursor.pos;
         let v = self.cursor.read_u32()?;
@@ -285,7 +229,6 @@ impl<'a> Walker<'a> {
         Ok(v)
     }
 
-    /// A big-endian `u64` of the header, a structure field.
     fn u64(&mut self) -> Result<u64> {
         let at = self.cursor.pos;
         let v = self.cursor.read_u64()?;
@@ -293,7 +236,6 @@ impl<'a> Walker<'a> {
         Ok(v)
     }
 
-    /// Drops `start..end`, alignment padding of at most 3 bytes, whatever its bytes.
     fn drop_padding(&mut self, start: usize, end: usize) {
         debug_assert!(end - start < 4, "alignment pads at most 3 bytes");
         if start < end {
@@ -305,7 +247,6 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Drops `start..end` as `kind`, which must be zero bytes.
     fn drop_zeros(&mut self, start: usize, end: usize, kind: DropKind) -> Result<()> {
         if start < end {
             if let Some(at) = self.cursor.data[start..end].iter().position(|&b| b != 0) {
@@ -319,7 +260,6 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
-    /// `len` bytes, then the padding to a 4-byte boundary, which it drops.
     fn padded(&mut self, len: usize) -> Result<(&'a [u8], usize)> {
         let at = self.cursor.pos;
         let full = self.cursor.read_bytes(round_up_4(len)?)?;
@@ -377,7 +317,6 @@ impl<'a> Walker<'a> {
 }
 
 impl<'a> Walk<'a> {
-    /// Walks `data`, a classic or 64-bit offset netCDF-3 file.
     pub(crate) fn new(data: &'a [u8]) -> Result<Self> {
         let mut w = Walker {
             cursor: Cursor::new(data),
@@ -672,16 +611,6 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// The header that encodes what the walk read, by the grammar of the netCDF classic and 64-bit offset format
-    /// specification (<https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html>): the magic,
-    /// `numrecs` as written, then the dimension, global attribute and variable lists, each a tag and a count, or two
-    /// zero words when empty. A name is its byte length and its bytes; an attribute is its name, type code, count and
-    /// values; a variable is its name, rank, dimension IDs, attributes, type code, `vsize` and `begin`, 4 bytes in a
-    /// classic file and 8 in a 64-bit offset one. Each name and value is padded to 4 bytes with zeros.
-    ///
-    /// A file's bytes up to [`Walk::header_end`] equal this exactly when its header holds nothing the walk does not
-    /// read: every padding byte zero, and every list tag the one its count calls for. The walk keeps every entry in
-    /// order, a name written twice included.
     pub(crate) fn encode_header(&self) -> Vec<u8> {
         fn word(out: &mut Vec<u8>, v: u32) {
             out.extend_from_slice(&v.to_be_bytes());

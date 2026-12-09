@@ -1,6 +1,3 @@
-//! A MestReNova document cleaned the way the Python cleaner cleans one: each value its reader places masked in
-//! place, and each embedded file masked and deflated back into its stream.
-
 #![allow(clippy::unwrap_used)]
 
 use crate::common;
@@ -12,7 +9,6 @@ fn file(name: &str, text: &[u8]) -> Vec<u8> {
     mnova_file_entry(name, text, &format!("//nmr-pc/zhangsan/1/{name}"))
 }
 
-/// The parameter table MestReNova's import writes, each row's label after it.
 fn table(version: u32) -> Vec<u8> {
     [
         row(
@@ -53,7 +49,6 @@ fn table(version: u32) -> Vec<u8> {
     .concat()
 }
 
-/// A document of one experiment after `head`, its acqus in a file table, then an FID of four float32 points.
 fn document(head: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let acqus = b"##TITLE= Parameter file, TopSpin 4.5.0\n##$NUC1= <1H>\n##OWNER= zhangsan\n\
         $$ D:/nmr_data/zhangsan/20250905/1/acqus\n";
@@ -82,7 +77,6 @@ fn document(head: &[u8]) -> (Vec<u8>, Vec<u8>) {
     (doc, fid)
 }
 
-/// An embedded file's name, and where its entry, stream, path and the bytes after it sit.
 type Entry = (
     String,
     (usize, usize),

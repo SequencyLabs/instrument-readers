@@ -1,9 +1,3 @@
-//! Byte-complete parser for Thermo Nicolet OMNIC (`.spa`) infrared spectra.
-//!
-//! Walks every byte from `0` to `EOF` and assigns it to a typed [`ByteSpan`]. Unknown block keys,
-//! unexpected subtypes, non-zero padding, truncated blocks, gaps, overlaps, or trailing bytes fail
-//! closed with the exact byte offset.
-
 use crate::binary::{read_f32_le, read_i32_le, read_u16_le, read_u32_le};
 use crate::document::Encoding;
 use crate::error::{InstrumentError, Result};
@@ -37,8 +31,6 @@ fn err(offset: usize, msg: impl std::fmt::Display) -> InstrumentError {
     InstrumentError::InvalidOmnic(format!("byte {offset}: {msg}"))
 }
 
-/// A NUL-terminated string `Builder::push_terminated` placed: its text, where it ends, past its terminator or at the
-/// end of its range when it has none, and whether it has a terminator.
 struct Terminated {
     text: String,
     end: usize,
@@ -164,8 +156,6 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Records `start..end` as a text slot of `role` and returns its text, decoded in the encoding the shared
-    /// `Encoding::detect` gives it.
     fn push_text(
         &mut self,
         start: usize,
@@ -185,10 +175,6 @@ impl<'a> Builder<'a> {
         Ok(text)
     }
 
-    /// The NUL-terminated string at `start`, within `start..end`, as a text slot of `role`. With a `declared` length,
-    /// terminator included, the string fills that length, and a string with no terminator at its end, or a NUL before
-    /// it, fails. Without one, the text runs to the first NUL, or to `end` when there is none. The terminator is
-    /// structure, outside the text slot, so changing it cannot resize the slot.
     fn push_terminated(
         &mut self,
         start: usize,
@@ -230,8 +216,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// The NUL-terminated string in the fixed slot `start..end`, by `push_terminated`, followed by zeros to the slot's
-    /// end.
     fn push_padded(
         &mut self,
         start: usize,
@@ -245,8 +229,6 @@ impl<'a> Builder<'a> {
         Ok(string.text)
     }
 
-    /// Checks and pushes `rules.len()` words from `start`, word `i` as a number of role `role(i)` unless its rule is
-    /// [`WordRule::Zero`].
     fn push_word_rules(
         &mut self,
         start: usize,
@@ -315,7 +297,6 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// Parses an OMNIC `.spa` file completely from byte 0 to EOF, verifying 100% typed byte coverage.
 pub fn parse_document(data: &[u8]) -> Result<ParsedSpa> {
     if data.len() < HEADER_LEN || !data.starts_with(MAGIC) {
         return Err(err(0, "not an OMNIC Spectral Data File"));

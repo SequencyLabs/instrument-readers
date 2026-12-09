@@ -1,5 +1,3 @@
-//! The Bruker TopSpin private JCAMP `##$` parameter names `jcamp.rs` knows.
-
 mod in_manuals;
 mod rest;
 mod shape_prefixed;
@@ -8,12 +6,8 @@ pub use in_manuals::KEYS_IN_MANUALS;
 pub use rest::REST_KEYS;
 pub use shape_prefixed::SHAPE_PREFIXED_KEYS;
 
-/// Every verified Bruker TopSpin private JCAMP `##$` parameter name, in three lists split by how they were sorted, not
-/// by meaning: the names found in the TopSpin manuals, then of the rest those starting with `SHAPE_` or `SHL_`, then
-/// the remaining names. No name is in two lists.
 pub const KNOWN_JCAMP_KEYS: [&[&str]; 3] = [KEYS_IN_MANUALS, SHAPE_PREFIXED_KEYS, REST_KEYS];
 
-/// Returns whether `key` is a known Bruker TopSpin private JCAMP `##$` parameter name.
 #[must_use]
 pub fn is_known_jcamp_key(key: &str) -> bool {
     KNOWN_JCAMP_KEYS

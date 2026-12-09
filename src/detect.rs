@@ -1,5 +1,3 @@
-//! Automatic instrument format detection from filenames and magic bytes, plus top-level dispatch.
-
 use crate::binary::{decode_text_auto, file_name};
 use crate::error::{InstrumentError, Result};
 use crate::ole::{OLE_MAGIC, OleFile};
@@ -13,7 +11,6 @@ use crate::{
 const MNOVA_MAGIC: &[u8] = b"Mestrelab Research S.L.\xf1\xe2\xd3\xc4";
 const FINNIGAN_UTF16: &[u8] = b"F\0i\0n\0n\0i\0g\0a\0n\0";
 
-/// Detects the [`VendorFormat`] of an instrument file using magic bytes and optional `filename`.
 #[must_use]
 pub fn detect(filename: Option<&str>, data: &[u8]) -> VendorFormat {
     let base = filename.map(file_name).unwrap_or("");
@@ -209,7 +206,6 @@ fn looks_like_jcamp(trimmed: &str) -> bool {
     trimmed.starts_with("$$ ") && trimmed.contains("\n##")
 }
 
-/// Automatically detects and parses a single instrument file into an [`InstrumentReading`].
 pub fn read(filename: Option<&str>, data: &[u8]) -> Result<InstrumentReading> {
     let format = detect(filename, data);
     match format {
@@ -262,7 +258,6 @@ pub fn read(filename: Option<&str>, data: &[u8]) -> Result<InstrumentReading> {
     }
 }
 
-/// Automatically detects and parses a multi-file instrument artifact bundle in memory.
 pub fn read_files(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     if files.is_empty() {
         return Err(InstrumentError::UnsupportedFormat(

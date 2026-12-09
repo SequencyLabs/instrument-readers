@@ -1,7 +1,3 @@
-//! Synthetic integration tests for the byte-complete Bruker TopSpin non-signal reader and
-//! person-field masking through the single production `written::clean` and `measure::changed` path.
-//! Every fixture is synthetic and holds zero lab bytes.
-
 #![allow(clippy::unwrap_used)]
 
 use sequency_instruments::bruker::{BrukerFileKind, FieldKind, parse_file};
@@ -541,8 +537,6 @@ fn unicode_whitespace_in_a_kept_line_is_refused() {
     }
 }
 
-/// A parameter file that is not UTF-8 parses, each string with a byte past ASCII lab text, and a MestReNova member
-/// reads its one person field, the `OWNER`.
 #[test]
 fn a_parameter_file_in_an_8bit_encoding_parses() {
     for text in [b"\xd6\xd0\xce\xc4".as_slice(), b"\x93a\x94", b"caf\xe9"] {
@@ -564,8 +558,6 @@ fn a_parameter_file_in_an_8bit_encoding_parses() {
     }
 }
 
-/// A `title` that is not UTF-8 parses, each line past ASCII a `SampleTitle` in the encoding found for it, and the
-/// cleaner ships it as written, since a title holds no person field.
 #[test]
 fn a_title_in_an_8bit_encoding_ships_as_written() {
     for text in [

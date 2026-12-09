@@ -1,18 +1,9 @@
-//! The PSI-MS and Unit Ontology terms the mzML writer may write, and nothing else.
-//!
-//! Every accession and name here is copied from `psi-ms.obo` (data-version 4.2.21), which carries the Unit Ontology
-//! terms mzML uses. `tests/python/test_mzml.py` checks every pair here against the OBO.
-
-/// Whether a term takes a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Value {
-    /// The term is a flag; its `value` is empty.
     None,
-    /// The term's `value` is a number.
     Number,
 }
 
-/// One controlled vocabulary term: its accession, its name, and whether it takes a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Term {
     pub(crate) accession: &'static str,
@@ -21,7 +12,6 @@ pub(crate) struct Term {
 }
 
 impl Term {
-    /// The `cvRef` of the vocabulary this term belongs to: `MS` or `UO`.
     pub(crate) fn cv_ref(self) -> &'static str {
         if self.accession.starts_with("UO:") {
             "UO"
@@ -84,7 +74,6 @@ pub(crate) const MINUTE: Term = flag("UO:0000031", "minute");
 pub(crate) const ABSORBANCE_UNIT: Term = flag("UO:0000269", "absorbance unit");
 pub(crate) const NANOMETER: Term = flag("UO:0000018", "nanometer");
 
-/// Every term a `cvParam` may name.
 pub(crate) const TERMS: &[Term] = &[
     EMR_SPECTRUM,
     LOWEST_OBSERVED_WAVELENGTH,
@@ -112,7 +101,6 @@ pub(crate) const TERMS: &[Term] = &[
     AGILENT_MODEL,
 ];
 
-/// Every term a `cvParam` may give as its unit.
 pub(crate) const UNITS: &[Term] = &[MINUTE, ABSORBANCE_UNIT, NANOMETER];
 
 pub(crate) fn term(accession: &str) -> Option<Term> {

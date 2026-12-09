@@ -1,5 +1,3 @@
-//! ANDI chromatography `.cdf` on the contract. Every fixture is synthetic: made-up points and made-up text.
-
 use sequency_instruments::andi::document::{AndiDocument, read_document};
 use sequency_instruments::document::{Counts, Decoded};
 use sequency_instruments::types::VendorFormat;
@@ -10,7 +8,6 @@ const CHAR: u32 = 2;
 const FLOAT: u32 = 5;
 const DOUBLE: u32 = 6;
 
-/// A netCDF attribute: its name, type code, element count and bytes, unpadded.
 type Attr = (&'static str, u32, u32, Vec<u8>);
 
 fn text(name: &'static str, value: &[u8]) -> Attr {
@@ -26,7 +23,6 @@ fn number(name: &'static str, nc_type: u32, value: Vec<u8>) -> Attr {
     (name, nc_type, 1, value)
 }
 
-/// A fixed variable: its name, dimension ids, attributes, type code and data, unpadded.
 #[derive(Clone)]
 struct Var {
     name: &'static str,
@@ -64,7 +60,6 @@ fn attrs(out: &mut Vec<u8>, list: &[Attr]) {
     }
 }
 
-/// A classic netCDF file of `dims`, `globals` and fixed `vars`, each variable's data right after the last, then `tail`.
 fn cdf(dims: &[(&str, u32)], globals: &[Attr], vars: &[Var], tail: &[u8]) -> Vec<u8> {
     let header = |begins: &[u32]| {
         let mut out = b"CDF\x01".to_vec();
@@ -107,7 +102,6 @@ fn cdf(dims: &[(&str, u32)], globals: &[Attr], vars: &[Var], tail: &[u8]) -> Vec
     out
 }
 
-/// `detector_minimum_value` and `detector_maximum_value`, as a file stores them, which the template requires (M1).
 fn extremes(minimum: f32, maximum: f32) -> [Var; 2] {
     [
         Var {
@@ -135,7 +129,6 @@ fn doubles(values: &[f64]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_be_bytes()).collect()
 }
 
-/// Fixed-width rows, each NUL-padded to `width`.
 fn rows(values: &[&[u8]], width: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for v in values {
@@ -146,22 +139,18 @@ fn rows(values: &[&[u8]], width: usize) -> Vec<u8> {
     out
 }
 
-/// A float signal with uniform times, and the template's administrative text, numbers and timestamps.
 fn minimal() -> Vec<u8> {
     named(b"mAU\0", b"UV-VIS\0")
 }
 
-/// `minimal` with this `detector_unit` and `detector_name`.
 fn named(unit: &[u8], detector: &[u8]) -> Vec<u8> {
     stamped(unit, detector, None)
 }
 
-/// `minimal` with an `injection_date_time_stamp` of the 30th of February, which is no stamp.
 fn malformed_stamp() -> Vec<u8> {
     stamped(b"mAU\0", b"UV-VIS\0", Some(b"20240230120000+0000\0"))
 }
 
-/// `named`, with this `injection_date_time_stamp` when given.
 fn stamped(unit: &[u8], detector: &[u8], injected: Option<&[u8]>) -> Vec<u8> {
     let stamp: Vec<Attr> = injected
         .map(|t| text("injection_date_time_stamp", t))
@@ -222,8 +211,6 @@ fn stamped(unit: &[u8], detector: &[u8], injected: Option<&[u8]>) -> Vec<u8> {
     )
 }
 
-/// A scaled signal with a fill value and listed times, its run length past the last time, a peak table, an unlisted
-/// attribute, an unused dimension, text left after a terminator, and the DOS end-of-file filler.
 fn annotated() -> Vec<u8> {
     let mut file = cdf(
         &[
@@ -320,7 +307,6 @@ fn annotated() -> Vec<u8> {
     file
 }
 
-/// Bytes after the last variable that are not the DOS filler.
 fn trailing() -> Vec<u8> {
     cdf(
         &[("point_number", 3)],
@@ -366,7 +352,6 @@ fn trailing() -> Vec<u8> {
     )
 }
 
-/// A scalar `FLOAT` time variable `name` of `value`, with `attrs`.
 fn time(name: &'static str, value: f32, attrs: Vec<Attr>) -> Var {
     Var {
         name,
@@ -377,28 +362,17 @@ fn time(name: &'static str, value: f32, attrs: Vec<Attr>) -> Var {
     }
 }
 
-/// What a gap fixture leaves out or changes from a complete file of four points in seconds.
 #[derive(Clone, Copy)]
 enum Gap {
-    /// No `actual_sampling_interval` and no listed times, so the stored times do not place the points: `TimeAbsent`.
     NoInterval,
-    /// A signal scaled by 0.1, so its points are not floats: `NotF32Exact`.
     ScaledSignal,
-    /// `actual_delay_time` in minutes, the rest in seconds: `NoTemplateSlot`, as the template has one
-    /// `retention_unit`.
     MixedUnits,
-    /// A time scaled by `scale_factor`, which the template has no slot for: `NoTemplateSlot`.
     ScaledTime,
-    /// No `retention_unit`, and `actual_delay_time` alone in minutes, so the other times name no unit: `NoTemplateSlot`,
-    /// as a unit beside none is not one unit, and the writer assumes none.
     PartlyNamed,
-    /// A signal of 2e36 scaled by 5, so a point reads as 1e37, past the fill limit: `PointAtFill`.
     PointPastFill,
-    /// A sampling interval of 0, so the points have no time axis: `TimesNotIncreasing`.
     ZeroInterval,
 }
 
-/// A file of four made-up points that the open writer withholds for `gap`, a gap `OPEN_WRITER_GAPS` lists.
 fn gapped(gap: Gap) -> Vec<u8> {
     let mut globals = vec![text("detector_unit", b"mV")];
     if !matches!(gap, Gap::PartlyNamed) {
@@ -442,23 +416,17 @@ fn gapped(gap: Gap) -> Vec<u8> {
     cdf(&[("point_number", 4)], &globals, &vars, &[])
 }
 
-/// A file whose stored times place every point but leave out a time variable the template marks M12, which the open
-/// writer writes with only the stored ones.
 #[derive(Clone, Copy, Debug)]
 enum Partial {
-    /// A delay and an interval in seconds, and no `actual_run_time_length`.
     NoRunLength,
-    /// `raw_data_retention` in seconds with `uniform_sampling_flag` `N`, and no delay, interval or run length.
     ListedOnly,
 }
 
-/// Every partial-times fixture, each with its file name.
 const PARTIALS: [(Partial, &str); 2] = [
     (Partial::NoRunLength, "no-run-length.cdf"),
     (Partial::ListedOnly, "listed-only.cdf"),
 ];
 
-/// A file of four made-up points in mV, its times in seconds, with the time variables `partial` names.
 fn partial(partial: Partial) -> Vec<u8> {
     let globals = vec![
         text("detector_unit", b"mV"),
@@ -492,7 +460,6 @@ fn partial(partial: Partial) -> Vec<u8> {
     cdf(&[("point_number", 4)], &globals, &vars, &[])
 }
 
-/// Every gap fixture, each with its file name.
 const GAPS: [(Gap, &str); 7] = [
     (Gap::NoInterval, "no-interval.cdf"),
     (Gap::ScaledSignal, "scaled-signal.cdf"),
@@ -537,11 +504,8 @@ impl Format for Andi {
         }
     }
 
-    /// A netCDF file has no checksum, and its lengths are the header's, which a probe may break.
     fn fix_up(_files: &mut Files) {}
 
-    /// One channel of as many points as the signal variable's dimensions hold, read from the header here: the
-    /// `ordinate_values` variable, in a file with no record variables.
     fn declared(files: &Files) -> Counts {
         let header = Header::read(&files[0].1);
         let signal = header.vars.iter().find(|(n, _)| n == b"ordinate_values");
@@ -556,13 +520,11 @@ impl Format for Andi {
     }
 }
 
-/// The dimension lengths and each variable's name and dimension ids, read from a classic netCDF header.
 struct Header {
     dims: Vec<u32>,
     vars: Vec<(Vec<u8>, Vec<u32>)>,
 }
 
-/// A cursor over a netCDF header.
 struct Words<'a> {
     data: &'a [u8],
     at: usize,
@@ -623,15 +585,12 @@ impl Header {
     }
 }
 
-/// Runs every check, and prints the injection and honesty tally, which the pull request reports.
 #[test]
 fn andi_cdf_passes_the_contract() {
     let tally = crate::harness::run::<Andi>();
     assert!(tally.flipped > 0);
 }
 
-/// The channel holds every point through the scaling and fill attributes, its unit and detector from the closed tables,
-/// and each of its times as the file stores it, in that unit, with none derived.
 #[test]
 fn andi_cdf_measurement_is_one_channel() {
     use sequency_instruments::document::{Document, Measurement, Unit};
@@ -681,8 +640,6 @@ fn andi_cdf_measurement_is_one_channel() {
     assert_eq!(c.values[3..], [20.0, 11.0, 4.0]);
 }
 
-/// A signal unit or a detector name outside its table is the lab's text, so the channel has neither a unit nor a
-/// detector. Neither refuses the read: a signal unit only labels the values.
 #[test]
 fn andi_cdf_channel_has_no_unit_or_detector_that_nothing_sources() {
     use sequency_instruments::document::{Document, Measurement, Unit};
@@ -709,7 +666,6 @@ fn andi_cdf_channel_has_no_unit_or_detector_that_nothing_sources() {
     );
 }
 
-/// No type the document holds can hold text from the file: it does not compile otherwise.
 #[test]
 fn andi_and_omnic_documents_hold_no_text_from_the_file() {
     fn file_free<T: sequency_instruments::document::FileFree>() {}
@@ -717,8 +673,6 @@ fn andi_and_omnic_documents_hold_no_text_from_the_file() {
     file_free::<sequency_instruments::omnic::document::SpaDocument>();
 }
 
-/// The lab's text is in the review store the reader returns beside the document, and nowhere in the document. Nor is
-/// the name of an attribute the document drops as unlisted.
 #[test]
 fn andi_cdf_keeps_its_text_in_the_review_store_alone() {
     use sequency_instruments::document::Document;
@@ -745,9 +699,6 @@ fn andi_cdf_keeps_its_text_in_the_review_store_alone() {
     assert!(doc.dropped().iter().any(|d| d.name == "trailing bytes"));
 }
 
-/// No ANDI file the writer makes carries an injection stamp, as no text beyond the trainable allowlist travels. A stamp
-/// that is not one, such as the 30th of February, is the lab's text: a slot in the review store, as any other text.
-/// The signal is read and written all the same.
 #[test]
 fn andi_cdf_injection_stamp_is_read_and_never_written() {
     use sequency_instruments::andi::document::{CharValue, Chars, Values};
@@ -780,7 +731,6 @@ fn andi_cdf_injection_stamp_is_read_and_never_written() {
     );
 }
 
-/// Each gap fixture reads as one channel, which the open writer withholds for its gap, and the contract counts it.
 #[test]
 fn each_gap_fixture_is_withheld_for_its_gap() {
     use sequency_instruments::document::{Document, Measurement};
@@ -819,7 +769,6 @@ fn each_gap_fixture_is_withheld_for_its_gap() {
     }
 }
 
-/// Each partial-times fixture is written, with the time variables it stores and no other: none is derived.
 #[test]
 fn each_partial_times_fixture_is_written_with_what_it_stores() {
     use sequency_instruments::document::{Document, Measurement};
@@ -853,8 +802,6 @@ fn each_partial_times_fixture_is_written_with_what_it_stores() {
     }
 }
 
-/// An empty `units` on a time variable is no unit, so it falls back to the global `retention_unit`, as the plot path
-/// reads it too: with a global `Minutes`, every time is in minutes, and the file is written with `Minutes`.
 #[test]
 fn an_empty_time_unit_falls_back_to_retention_unit() {
     use sequency_instruments::document::{Document, Measurement, Unit};
@@ -891,8 +838,6 @@ fn an_empty_time_unit_falls_back_to_retention_unit() {
     assert_eq!(back.stored_times().unit, StoredUnit::Named(Unit::Minute));
 }
 
-/// The injection volume travels as the file stores it: a decimal written as text, or one stored number that is
-/// exactly a short decimal. Empty text, or a number such as the `float` nearest 0.1, which is no short decimal, is none.
 #[test]
 fn the_injection_volume_is_carried_as_stored_or_not_at_all() {
     use sequency_instruments::document::{Document, Measurement};

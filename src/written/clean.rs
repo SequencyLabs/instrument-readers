@@ -1,9 +1,3 @@
-//! Mask the person fields of one artifact's files in place, borrowing unchanged input buffers.
-//!
-//! Each file's reader locates its person fields (`read`), such as an operator, a user or a login. The cleaner writes
-//! an X over each, in the field's own encoding, so the file keeps its length and stays readable, then reads the files
-//! it changed again and refuses them when a person field is left (`UNMASKED`). Nothing else in a file is looked at or
-//! masked: a name or Chinese anywhere else ships as the lab wrote it.
 use super::{
     Error, Files, Format, MaskEncoding, PARSED, Value, archive::unpack_as, format_of, kinds, pack,
     place, read,
@@ -20,7 +14,6 @@ pub const UNMASKED: &str = "its reader found values it could not mask";
 pub const DAMAGED: &str = "a compressed file it holds is damaged, so no reader can decompress it";
 pub const UNREADABLE: &str = "its reader cannot read it";
 
-/// A person field masking took out of a file: at byte `at`, the bytes `value`.
 pub struct Found {
     pub at: usize,
     pub value: Vec<u8>,
@@ -28,7 +21,6 @@ pub struct Found {
 
 pub struct CleanFile {
     pub index: usize,
-    /// None reuses the original immutable Python bytes.
     pub changed: Option<Vec<u8>>,
     pub taken: Vec<Found>,
 }
@@ -46,7 +38,6 @@ fn reader_error(error: Error) -> Error {
     }
 }
 
-/// As with a Python dict union, a member replaces a colliding input path in place.
 fn view<'a>(files: &[(&'a str, &'a [u8])], members: &'a [(String, Vec<u8>)]) -> Files<'a> {
     let mut all = files.to_vec();
     if !members.is_empty() {
@@ -68,8 +59,6 @@ fn view<'a>(files: &[(&'a str, &'a [u8])], members: &'a [(String, Vec<u8>)]) -> 
     all
 }
 
-/// Each parsed file of an artifact with every person field its reader locates masked in place, in the file's own
-/// encoding, with the offsets of what it took out.
 pub fn clean(files: &[(&str, &[u8])]) -> Result<Vec<CleanFile>, Error> {
     let reader = format(files)?;
     let paths = files.iter().map(|&(p, _)| p).collect::<Vec<_>>();
@@ -163,14 +152,11 @@ pub fn clean(files: &[(&str, &[u8])]) -> Result<Vec<CleanFile>, Error> {
     Ok(out)
 }
 
-/// Whether `path` is a TopSpin audit trail, whose hash of itself the cleaner writes again once it masks a person
-/// field in it (`bruker::rehash_audit`).
 pub(super) fn is_audit(path: &str) -> bool {
     let lower = path.to_lowercase();
     lower.ends_with("audita.txt") || lower.ends_with("auditp.txt")
 }
 
-/// `data` with each of `fields` masked, each where it sits, and what it took out of a person's.
 fn mask_fields<'a>(
     data: &'a [u8],
     fields: Vec<Value<'a>>,
@@ -204,7 +190,6 @@ fn mask_fields<'a>(
     Ok(out)
 }
 
-/// Verify the packed bytes, including rewritten checksums and compressed slots.
 fn verify_changed(
     reader: &Format,
     final_bytes: &[(&str, &[u8])],
@@ -230,9 +215,6 @@ fn verify_changed(
     Ok(())
 }
 
-/// Overwrites `bytes` with `'X'` placeholders in `encoding`, so UTF-16 code units become ASCII
-/// `'X'` (`58 00` in UTF-16LE, `00 58` in UTF-16BE) and never `58 58` (U+5858), and opaque streams
-/// or slack areas (`MaskEncoding::Zero`) are zeroed.
 pub(super) fn mask(bytes: &mut [u8], encoding: MaskEncoding) {
     if encoding == MaskEncoding::Zero {
         bytes.fill(0);
@@ -252,8 +234,6 @@ pub(super) fn mask(bytes: &mut [u8], encoding: MaskEncoding) {
     rest.iter_mut().filter(|b| **b != 0).for_each(|b| *b = b'X');
 }
 
-/// Whether `value` holds only mask placeholders in `encoding` (`X` or NUL, and a space when `space`), as the cleaner
-/// writes them (`mask`).
 fn is_masked(value: &[u8], encoding: MaskEncoding, space: bool) -> bool {
     if encoding == MaskEncoding::Zero {
         return value.iter().all(|&c| c == 0);

@@ -1,5 +1,3 @@
-//! Top-level byte-complete dispatcher and by-field selector for Bruker TopSpin non-signal files.
-
 use crate::bruker::binary;
 use crate::bruker::constants;
 use crate::bruker::jcamp::{self, is_filesystem_path, is_masked_placeholder, is_number_token};
@@ -9,7 +7,6 @@ use crate::bruker::types::{
 };
 use crate::error::{InstrumentError, Result};
 
-/// One byte span selected for in-place by-field masking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaskedField {
     pub start: usize,
@@ -18,8 +15,6 @@ pub struct MaskedField {
     pub role: StringRole,
 }
 
-/// Parses any Bruker TopSpin non-signal file byte for byte, refusing unknown formats,
-/// or trailing bytes. A JCAMP-DX parameter file reads in any 8-bit encoding; other text files must be UTF-8.
 pub fn parse_file(path: &str, data: &[u8]) -> Result<ParsedBrukerFile> {
     let parsed = parse_file_inner(path, data)?;
     verify_byte_coverage(data.len(), &parsed.spans)?;
@@ -217,7 +212,6 @@ fn parse_file_inner(path: &str, data: &[u8]) -> Result<ParsedBrukerFile> {
     )))
 }
 
-/// Selects every person field (`StringRole::is_personal`).
 #[must_use]
 pub fn select_fields_to_mask(parsed: &ParsedBrukerFile) -> Vec<MaskedField> {
     parsed

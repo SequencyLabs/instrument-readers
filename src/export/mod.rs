@@ -1,9 +1,3 @@
-//! Writers that turn a neutral measurement into an open file format.
-//!
-//! A writer takes only a neutral struct of numbers and closed enums, never a vendor file, so no text from a lab
-//! file can reach its output. See [`mzml`], [`andi`], [`jcamp_nmr`], [`jcamp_nmr_2d`] and [`jcamp_spectrum`]. Every
-//! writer names its output with an [`id::ExportId`], the one ID scheme.
-
 pub mod andi;
 pub mod id;
 pub mod jcamp;
@@ -15,14 +9,12 @@ pub mod mzml;
 use crate::document::Measurement;
 use id::{ExportId, NamePart};
 
-/// One open file a writer made: its name, which the writer makes from constants and counts, and its bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenFile {
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
-/// Why a measurement's open files are withheld: the writer's own closed reason, or no writer yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NotWritten {
     #[error("mzML: {0}")]
@@ -33,30 +25,18 @@ pub enum NotWritten {
     Nmr(jcamp_nmr::Withheld),
     #[error("JCAMP-DX spectrum: {0}")]
     Spectrum(jcamp_spectrum::Withheld),
-    /// Another measurement of the run already wrote a file of a name this one would write, such as a second mzML
-    /// run, so writing it would overwrite that file.
     #[error("another measurement of the run already wrote a file of this name")]
     NameTaken,
-    /// The measurement's open writer is not built yet. Every measurement has one now: the variant stays so the
-    /// `contract` harness's `NO_OPEN_WRITER_YET` keeps working for the next one.
     #[error("no open writer for this measurement yet")]
     NoWriterYet,
 }
 
-/// Where a UV/Vis absorbance trace is written, as [`absorbance_route`] decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbsorbanceRoute {
-    /// ANDI chromatography netCDF: a [`Measurement::Channel`].
     Andi,
-    /// mzML: an absorption chromatogram in a [`Measurement::AbsorbanceRun`].
     Mzml,
 }
 
-/// The one rule for where a UV/Vis absorbance trace goes, so a reader that emits one never loses it to a writer's gap.
-/// A trace with a detection wavelength goes to mzML, since the ANDI template has no place for one
-/// ([`andi::Withheld::NoTemplateSlot`]). A trace without one goes to ANDI when each of its `values` and `times` (every
-/// time variable the source stores) is a NaN or exactly a 32-bit float, the template's type. Otherwise it goes to
-/// mzML, whose arrays are 64-bit floats, rather than being withheld as [`andi::Withheld::NotF32Exact`].
 #[must_use]
 pub fn absorbance_route(
     wavelength_nm: Option<f64>,
@@ -72,12 +52,8 @@ pub fn absorbance_route(
     }
 }
 
-/// File name of the mzML file [`write()`] makes for a run.
 pub const MZML_NAME: &str = "run.mzML";
 
-/// The ID each of `measurements`' open files takes, in order: a detector channel's is `id` with
-/// [`NamePart::Channel`], numbering the channels from 1, so each channel's file has its own name; every other
-/// measurement's is `id`.
 #[must_use]
 pub fn ids(measurements: &[Measurement], id: &ExportId) -> Vec<ExportId> {
     let mut channel = 0;
@@ -93,15 +69,12 @@ pub fn ids(measurements: &[Measurement], id: &ExportId) -> Vec<ExportId> {
         .collect()
 }
 
-/// What [`write_all`] made of a run: every open file it wrote, and every measurement it could not write, with why.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Written {
     pub files: Vec<OpenFile>,
     pub refused: Vec<Refused>,
 }
 
-/// A measurement [`write_all`] did not write: its position in the measurements it was given, the ID its files would
-/// have taken, and the writer's reason, for the caller to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
     pub index: usize,
@@ -109,10 +82,6 @@ pub struct Refused {
     pub reason: NotWritten,
 }
 
-/// Writes every one of `measurements` in its open format, each named by [`ids`]. A measurement its writer refuses does
-/// not stop the others: each is written if it can be, and each refusal is returned in [`Written::refused`], none
-/// dropped. A measurement any of whose files has the name of a file already written, or of another of its own, is
-/// refused whole as [`NotWritten::NameTaken`], so no file overwrites another.
 #[must_use]
 pub fn write_all(measurements: &[Measurement], id: &ExportId) -> Written {
     let mut out = Written::default();
@@ -142,8 +111,6 @@ pub fn write_all(measurements: &[Measurement], id: &ExportId) -> Written {
     out
 }
 
-/// Writes `measurement` in its open format, named `id`. mzML arrays are uncompressed. A detector channel's file is
-/// named by `id`, so a caller that writes several channels of one run gives each its own ID, as [`write_all`] does.
 pub fn write(measurement: &Measurement, id: &ExportId) -> Result<Vec<OpenFile>, NotWritten> {
     match measurement {
         Measurement::AbsorbanceRun(run) => Ok(vec![OpenFile {

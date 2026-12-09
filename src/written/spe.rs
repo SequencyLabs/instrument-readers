@@ -1,5 +1,3 @@
-//! The person fields of UV quantitation files (`.spe`, `.sp2`, `.sp3`, `.sp4`), read through the
-//! [`crate::uvspe`] parser.
 use super::Error;
 use crate::uvspe;
 use std::ops::Range;
@@ -7,10 +5,6 @@ use std::ops::Range;
 pub const HEADER: usize = uvspe::HEADER_LEN;
 pub const RECORD: usize = uvspe::RECORD_LEN;
 
-/// Where each operator, a person field, sits in `data`, read through the [`crate::uvspe`] parser,
-/// which refuses a truncated file, an overrun Pascal slot, a non-zero unused slot, or a malformed
-/// numeric or date field. Sample names and descriptions are not person fields, so the cleaner
-/// leaves them as the lab wrote them.
 pub fn operators(data: &[u8]) -> Result<Vec<Range<usize>>, Error> {
     let doc = uvspe::parse_document(data)?;
     Ok(uvspe::select_fields_to_mask(data, &doc)
@@ -20,8 +14,6 @@ pub fn operators(data: &[u8]) -> Result<Vec<Range<usize>>, Error> {
         .collect())
 }
 
-/// What the file measures: every byte except its operators (`operators`), so a mask written
-/// anywhere else, or a slot it moved, changes it.
 pub fn measured(data: &[u8]) -> Result<Vec<u8>, Error> {
     let mut out = data.to_vec();
     for r in operators(data)? {

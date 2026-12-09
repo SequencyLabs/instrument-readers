@@ -13,14 +13,11 @@ pub struct Format {
     magic: &'static [u8],
     zips: Option<&'static Regex>,
 }
-/// The files of a format its reader parses, by their lowercase path, with how a clean copy of each is checked: a file
-/// is parsed only through one of these, so none ships with no check named (`Measure`).
 struct Parsed {
     path: &'static Regex,
     measure: Measure,
 }
 
-/// Files at `path` whose reader measures them (`Measure::Reads`).
 fn reads(path: &'static Regex, read: measure::Read) -> Parsed {
     Parsed {
         path,
@@ -28,7 +25,6 @@ fn reads(path: &'static Regex, read: measure::Read) -> Parsed {
     }
 }
 
-/// Files at `path` that hold no measurement a reader gives (`Measure::Unread`).
 fn unread(path: &'static Regex) -> Parsed {
     Parsed {
         path,
@@ -36,7 +32,6 @@ fn unread(path: &'static Regex) -> Parsed {
     }
 }
 
-/// A format whose files are parsed as `parsed` says, with no signal files, no binary files and no magic.
 fn format(name: &'static str, ends: &'static [&'static str], parsed: Vec<Parsed>) -> Format {
     Format {
         name,
@@ -55,8 +50,6 @@ impl Format {
             ..self
         }
     }
-    /// The files of this format that are binary (`BINARY`). Each other file it ships is text (`TEXT`). A release
-    /// ships both as the lab wrote them; this only says what kind of file each is.
     fn binary(self, binary: &'static Regex) -> Self {
         Self {
             binary: Some(binary),
@@ -66,7 +59,6 @@ impl Format {
     fn magic(self, magic: &'static [u8]) -> Self {
         Self { magic, ..self }
     }
-    /// The files of this format that are zip archives whose members its reader reads (`zipped`).
     fn zips(self, zips: &'static Regex) -> Self {
         Self {
             zips: Some(zips),
@@ -216,10 +208,6 @@ pub fn format_named(name: &str) -> Result<&'static Format, Error> {
         .ok_or_else(|| Error::Invalid(format!("unknown instrument format {name}")))
 }
 impl Format {
-    /// What the format's file at `path`, lowercase, is to a release: a report, a signal file or a file its reader
-    /// parses, or None for one it does not ship. A MestReNova document is a file of its own format alone, so one in
-    /// another format's artifact, such as a Bruker experiment's folder, ships nowhere, rather than as a file Bruker's
-    /// reader leaves unread.
     #[must_use]
     pub fn kind(&self, path: &str) -> Option<&'static str> {
         if pattern!(Regex, REPORTS).is_match(path) {
@@ -235,8 +223,6 @@ impl Format {
         }
     }
 
-    /// Whether a file this format ships (`PARSED` or `SIGNAL`) is `BINARY`, as the format declares, or `TEXT`. None
-    /// for any other file.
     #[must_use]
     pub fn content(&self, path: &str) -> Option<&'static str> {
         match self.kind(path) {
@@ -246,7 +232,6 @@ impl Format {
         }
     }
 
-    /// Whether a reader of the format measures any file it parses (`Measure::Reads`).
     #[must_use]
     pub fn measures(&self) -> bool {
         self.parsed
@@ -254,8 +239,6 @@ impl Format {
             .any(|p| matches!(p.measure, Measure::Reads(_)))
     }
 
-    /// How a clean copy of the parsed file at `path`, lowercase, is checked, or None for a file the format does not
-    /// parse.
     #[must_use]
     pub fn measure(&self, path: &str) -> Option<Measure> {
         self.parsed
@@ -264,7 +247,6 @@ impl Format {
             .map(|p| p.measure)
     }
 
-    /// The pattern of the zip archives whose members this format's reader reads, as the format declares (`zips`).
     pub(super) fn zipped(&self) -> Option<&'static Regex> {
         self.zips
     }
@@ -288,8 +270,6 @@ pub fn kinds(paths: &[&str]) -> Vec<Option<&'static str>> {
     };
     paths.iter().map(|p| f.kind(&p.to_lowercase())).collect()
 }
-/// What each of one artifact's `paths` is (`Format::content`), by the format they share, or None for a file it does
-/// not ship and for every file when they share no format.
 pub fn contents(paths: &[&str]) -> Vec<Option<&'static str>> {
     let marker: Vec<_> = paths.iter().map(|&p| (p, None)).collect();
     let Some(f) = format_of(&marker) else {

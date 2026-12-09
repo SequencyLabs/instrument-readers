@@ -1,50 +1,32 @@
-//! Typed byte-accounting structures shared by the Agilent MassHunter XML and `QualResult.bin` readers.
-
 use crate::document::contains_han;
 use crate::error::{InstrumentError, Result};
 
-/// Encoding of a string or raw payload span inside a MassHunter file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StringEncoding {
-    /// UTF-8 (including ASCII) text.
     Utf8,
-    /// Unparsed raw bytes (for example, trailing overwrite slack after the last MS-NRBF stream).
     RawBytes,
 }
 
-/// Semantic role of a string field within a MassHunter XML document or `QualResult.bin` stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StringRole {
-    /// Fixed vendor vocabulary, identifier, enum name, model number, firmware, or checksum hex.
     VendorCode,
-    /// Formatted numeric measurement label (for example `"192.9861"` or `"* 12.400"`).
     NumericLabel,
-    /// .NET assembly name in an MS-NRBF `BinaryLibrary` or serialization holder.
     AssemblyName,
-    /// .NET class name in an MS-NRBF class metadata record.
     ClassName,
-    /// .NET member name in an MS-NRBF class metadata record.
     MemberName,
-    /// Vendor UI label that Agilent localizes (kept when ASCII, masked when containing Han/CJK).
     LocalizedVendor,
-    /// Sample name, method name, solvent label, annotation, or other lab-typed free text (always masked).
     LabTyped,
-    /// File system path (always masked).
     Path,
-    /// Trailing stale bytes left after the last MS-NRBF `MessageEnd` by a shorter overwrite (always masked).
     TrailingSlack,
-    /// Person / operator / login name (always masked with `personal = true`).
     Person,
 }
 
 impl StringRole {
-    /// Whether this role is a person/login field.
     #[must_use]
     pub const fn is_personal(self) -> bool {
         matches!(self, Self::Person)
     }
 
-    /// Whether a value with this role and decoded text should be masked.
     #[must_use]
     pub fn should_mask(self, text: &str) -> bool {
         match self {
@@ -59,20 +41,14 @@ impl StringRole {
     }
 }
 
-/// High-level byte classification assigned to every byte range of a MassHunter file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
-    /// Framing, headers, XML markup, whitespace, vendor comments, record tags, IDs, or length prefixes.
     Fixed,
-    /// Scalar numeric, boolean, or timestamp value.
     Number,
-    /// Contiguous numeric array (for example, MS-NRBF `ArraySinglePrimitive` spectrum points).
     NumericArray,
-    /// Decoded string payload or trailing slack bytes.
     String(StringEncoding, StringRole),
 }
 
-/// One typed, non-empty byte span within a MassHunter file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ByteSpan {
     pub start: usize,
@@ -80,7 +56,6 @@ pub struct ByteSpan {
     pub kind: FieldKind,
 }
 
-/// One byte range selected for in-place `'X'` masking by field role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaskSpan {
     pub start: usize,
@@ -88,7 +63,6 @@ pub struct MaskSpan {
     pub personal: bool,
 }
 
-/// Byte-complete parse result for a MassHunter XML file or `QualResult.bin`.
 #[derive(Debug, Clone)]
 pub struct ParsedFile {
     pub len: usize,
@@ -97,7 +71,6 @@ pub struct ParsedFile {
 }
 
 impl ParsedFile {
-    /// Verifies that `self.spans` partitions `[0..self.len)` with no gaps and no overlaps.
     pub fn verify_full_coverage(&self) -> Result<()> {
         let mut sorted = self.spans.clone();
         sorted.sort_unstable_by_key(|s| (s.start, s.end));

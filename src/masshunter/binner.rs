@@ -1,20 +1,14 @@
-//! A run's profile scans binned onto one m/z axis, polarity by polarity, read a chunk of `MSProfile.bin` at a time.
-
 use super::{MassHunterScan, decode_profile_spectrum, invalid};
 use crate::error::Result;
 
-/// One polarity's binned scans ([`MassHunterBinner::finish`]): the mean minute of each row that read a scan, the
-/// m/z of each bin some scan measured, and the summed intensities, row by row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MassHunterTraces {
     pub polarity: String,
     pub rt: Vec<f64>,
     pub mz: Vec<f64>,
-    /// `rt.len()` rows of `mz.len()` intensities.
     pub intensity: Vec<f32>,
 }
 
-/// A polarity's grid: consecutive scans summed into each row.
 struct Grid {
     polarity: String,
     per_row: usize,
@@ -22,16 +16,9 @@ struct Grid {
     minutes: Vec<f64>,
     counted: Vec<f64>,
     intensity: Vec<f32>,
-    /// The columns some scan added to: the only ones that can hold anything.
     touched: Vec<bool>,
 }
 
-/// Each polarity's profile scans on one m/z axis of `bin_width` bins up to `max_mz`, with consecutive scans summed
-/// into at most `max_rows` rows, read from `MSProfile.bin` a chunk at a time, since one can hold gigabytes: the
-/// caller reads each range [`wanted`](Self::wanted) names and gives it to [`feed`](Self::feed).
-///
-/// Each scan's intensities add up in `f64` in its bins, then join its row in `f32`, as NumPy's `bincount` into a
-/// `float32` grid does.
 pub struct MassHunterBinner {
     scans: Vec<MassHunterScan>,
     grid_of: Vec<usize>,
@@ -49,9 +36,6 @@ const MAX_COLUMNS: usize = 1_000_000;
 const MAX_GRID_CELLS: usize = 256 * 1024 * 1024;
 
 impl MassHunterBinner {
-    /// A binner for `scans`, in the order `MSScan.bin` lists them, each segment after the one before. Each read asks
-    /// for at most `chunk` bytes, unless one scan's segment is longer. Fails on non-finite or non-positive
-    /// `bin_width`, negative or non-finite `max_mz`, grid dimensions exceeding internal limits, or scans out of order.
     pub fn new(
         scans: Vec<MassHunterScan>,
         max_rows: usize,
@@ -128,16 +112,11 @@ impl MassHunterBinner {
         })
     }
 
-    /// The range of `MSProfile.bin` the next scans need, as (start, length), or `None` once every scan is read or a
-    /// chunk came back short.
     #[must_use]
     pub fn wanted(&self) -> Option<(u64, u64)> {
         self.plan().map(|(start, length, _)| (start, length))
     }
 
-    /// Bins the scans whose segments `chunk`, the bytes of the range [`wanted`](Self::wanted) named, holds. A chunk
-    /// that ends before a scan's segment does, as an interrupted acquisition leaves, ends the reading there. Fails
-    /// on a segment that does not decode.
     pub fn feed(&mut self, chunk: &[u8]) -> Result<()> {
         let Some((start, _, end)) = self.plan() else {
             return Ok(());
@@ -183,8 +162,6 @@ impl MassHunterBinner {
         Ok(())
     }
 
-    /// Each polarity's traces, in the order its first scan comes. Rows that read no scan, and m/z no scan measured,
-    /// are left out.
     #[must_use]
     pub fn finish(self) -> Vec<MassHunterTraces> {
         let columns = self.columns;
@@ -217,7 +194,6 @@ impl MassHunterBinner {
             .collect()
     }
 
-    /// Where the next chunk starts, its length, and the scan after the last one it holds.
     fn plan(&self) -> Option<(u64, u64, usize)> {
         let start = self.scans.get(self.next)?.offset;
         let ends = |s: &MassHunterScan| s.offset + s.length - start;
@@ -234,7 +210,6 @@ mod tests {
     use super::super::RUN_LENGTH_MARKER;
     use super::*;
 
-    /// A profile of one point, at flight time `point`, run-length encoded after the zeros before it.
     fn segment(point: i32, value: i32) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend(10_000f64.to_le_bytes());
@@ -265,7 +240,6 @@ mod tests {
         (found, data)
     }
 
-    /// Reads every range the binner asks for from `data`, as a caller does.
     fn bin(binner: &mut MassHunterBinner, data: &[u8]) -> Vec<(u64, u64)> {
         let mut asked = Vec::new();
         while let Some((start, length)) = binner.wanted() {

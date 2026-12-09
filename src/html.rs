@@ -1,11 +1,7 @@
-//! Python's `html.unescape`: the rules of CPython's `_replace_charref` on htmlize's table of HTML named references,
-//! which is the WHATWG list Python's `html.entities.html5` holds.
-
 use std::borrow::Cow;
 
 use encoding_rs::WINDOWS_1252;
 
-/// `text` with its character references replaced exactly as Python's `html.unescape` replaces them.
 pub(crate) fn unescape(text: &str) -> Cow<'_, str> {
     if !text.contains('&') {
         return Cow::Borrowed(text);
@@ -25,8 +21,6 @@ pub(crate) fn unescape(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// A `#123;` or `#x7b;` reference at the start of `after`, its `;` optional: pushes what it stands for and returns
-/// how many bytes it takes.
 fn numeric(after: &str, out: &mut String) -> Option<usize> {
     let (radix, digits_at) = match after.as_bytes() {
         [b'#', b'x' | b'X', ..] => (16, 2),
@@ -58,10 +52,6 @@ fn numeric(after: &str, out: &mut String) -> Option<usize> {
     Some(digits_at + len + usize::from(digits[len..].starts_with(';')))
 }
 
-/// A named reference at the start of `after`: up to 32 characters but tab, line feed, form feed, space, `<`, `&`,
-/// `#` and `;`, then `;` if one follows. Pushes the reference's text, or the text of its longest prefix of two
-/// characters or more that names one and the rest as written, or the whole as written. Returns how many bytes it
-/// takes, `None` when no character can start a name.
 fn named(after: &str, out: &mut String) -> Option<usize> {
     let mut ends: Vec<usize> = after
         .char_indices()
@@ -97,7 +87,6 @@ fn named(after: &str, out: &mut String) -> Option<usize> {
 mod tests {
     use super::*;
 
-    /// Each case as Python's `html.unescape` gives it.
     #[test]
     fn references_unescape_as_python_unescapes_them() {
         for (text, python) in [

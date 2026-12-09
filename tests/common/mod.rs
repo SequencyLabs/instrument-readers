@@ -1,5 +1,3 @@
-//! Shared synthetic fixture builders and cleaning helpers for integration tests.
-
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::Write as _;
@@ -13,7 +11,6 @@ const END_OF_CHAIN: u32 = 0xFFFF_FFFE;
 const FREE_SECT: u32 = 0xFFFF_FFFF;
 const FAT_SECT: u32 = 0xFFFF_FFFD;
 
-/// Builds an in-memory ZIP archive from `(name, data, deflate)` entries.
 pub fn build_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
@@ -79,7 +76,6 @@ pub fn build_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
     out
 }
 
-/// Builds a valid OLE2 compound file with interleaved 512-byte regular sectors and 64-byte mini-sectors.
 pub fn build_compound_file(streams: &[(&str, &[u8])]) -> Vec<u8> {
     let sector = 512usize;
     let mini = 64usize;
@@ -350,8 +346,6 @@ pub fn be32(values: &[u32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_be_bytes()).collect()
 }
 
-/// An entry of a MestReNova file table: its name, flags and dates, its text in qCompress's frame,
-/// the path it came from, and a null string.
 pub fn mnova_file_entry(name: &str, text: &[u8], origin_path: &str) -> Vec<u8> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(text).unwrap();
@@ -369,8 +363,6 @@ pub fn mnova_file_entry(name: &str, text: &[u8], origin_path: &str) -> Vec<u8> {
     .concat()
 }
 
-/// A MestReNova parameter row: its header and id, the acqus key it shows or else its formula,
-/// a tag, its value, the id's last byte, and its label.
 pub fn mnova_row(
     label: &str,
     value: &str,

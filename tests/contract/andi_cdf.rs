@@ -1,5 +1,3 @@
-//! Integration tests for the pure-Rust ANDI Chromatography netCDF-3 (`.cdf`) reader.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use sequency_instruments::andi::document::{self, AndiDocument, Data, Numbers, Values};
@@ -13,7 +11,6 @@ use crate::harness;
 mod netcdf_builder;
 use netcdf_builder::*;
 
-/// The document `data` decodes to, without its review store.
 fn read_document(data: &[u8]) -> Result<AndiDocument, InstrumentError> {
     document::read_document(data).map(|d| d.document)
 }
@@ -427,10 +424,8 @@ fn rejects_malformed_truncated_and_adversarial_cdf_inputs() {
     ));
 }
 
-/// The netCDF default fill of a float, which marks an element never written.
 const DEFAULT_FLOAT_FILL: f32 = 9.969_21e36;
 
-/// A file with one `ordinate_values` signal of `values`, holding `attrs`.
 fn signal_cdf(values: &[f32], attrs: Vec<(&'static str, AttrSpec<'static>)>) -> Vec<u8> {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
     let points = b.dim("point_number", u32::try_from(values.len()).unwrap());
@@ -459,7 +454,6 @@ fn signal_cdf(values: &[f32], attrs: Vec<(&'static str, AttrSpec<'static>)>) -> 
     b.build()
 }
 
-/// A file with one `varian_noise`, the int scalar Varian's `CAL_3.CDF` writes, of `value`, holding `attrs`.
 fn noise_cdf(value: i32, attrs: Vec<(&'static str, AttrSpec<'static>)>) -> Vec<u8> {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
     b.add_var(
@@ -515,8 +509,6 @@ fn applies_fill_range_and_scaling_to_a_signal() {
     assert_eq!(signal_values(&bounded), [2.0]);
 }
 
-/// `_Unsigned` reads an int as unsigned, and its fill and range with it. The default fill marks no value as written,
-/// before the unsigned reading.
 #[test]
 fn reads_an_unsigned_int_with_its_fill_and_range() {
     let values = |data: Vec<u8>| {
@@ -630,9 +622,6 @@ fn refuses_a_value_attribute_it_cannot_apply() {
     assert!(!format!("{doc:?}").contains("long_name"), "{run:?}");
 }
 
-/// A file laid out as OpenChrom's `Hewlett-Packard/hp2d.cdf` (see `src/andi/public_files.tsv`): the AIA's draft
-/// template 0.8, with the signal in `raw_data`, scaled by `ordinate_scale_factor`, and dimensions the template does not
-/// declare. No named vendor's test file and no line of the template gives these names.
 fn hp2d_layout(extra_dimension: bool, signal: &'static str) -> Vec<u8> {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
     let points = b.dim("point_number", 4);
@@ -771,10 +760,6 @@ fn every_file_a_source_names_is_in_the_public_manifest() {
     assert!(files > 0);
 }
 
-/// Reads the public files the manifest lists from `SEQUENCY_ANDI_PUBLIC`, a directory laid out as `<archive>/<path>`,
-/// when it is set, and checks each against its hash. Shimadzu's `CLASSVP.CDF` reads its times in its `retention_unit`,
-/// minutes. The files whose names or units no named vendor's file gives fail the read. Every other file's document
-/// covers each of its bytes exactly once, by a field, a text slot or a dropped region the contract allows.
 #[test]
 fn reads_the_public_files_when_present() {
     use sha2::Digest;
@@ -833,8 +818,6 @@ fn reads_the_public_files_when_present() {
     assert_eq!(covered, 58);
 }
 
-/// An unlisted attribute on a numeric variable whose name is a scaling, fill or range attribute in another case fails
-/// the read, since dropping it would read the values unscaled. Another unlisted name is dropped.
 #[test]
 fn refuses_a_scaling_attribute_spelled_in_another_case() {
     for name in [
@@ -862,7 +845,6 @@ fn refuses_a_scaling_attribute_spelled_in_another_case() {
     assert!(read_document(&signal_cdf(&[1.0, 2.0], other)).is_ok());
 }
 
-/// A signal of `-0.0`, `0.0` and `1.0` with these attributes.
 fn signed_zeros(attrs: Vec<(&'static str, AttrSpec<'static>)>) -> Vec<u8> {
     let mut b = NetCdfBuilder::new(NetCdfVersion::Classic);
     let points = b.dim("point_number", 3);
@@ -876,9 +858,6 @@ fn signed_zeros(attrs: Vec<(&'static str, AttrSpec<'static>)>) -> Vec<u8> {
     b.build()
 }
 
-/// A value keeps its sign when the variable has no `scale_factor` and no `add_offset`, so `-0.0` reads as `-0.0`.
-/// Each is applied only when the variable has it: `-0.0` scaled stays `-0.0`, and `-0.0` plus an offset of `0.0` is
-/// `0.0`, as IEEE 754 adds.
 #[test]
 fn negative_zero_reads_back_unless_an_offset_is_added() {
     let bits = |attrs| -> Vec<u64> {

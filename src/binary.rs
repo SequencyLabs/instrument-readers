@@ -1,5 +1,3 @@
-//! Shared bounds-checked binary and text decoding helpers.
-
 use std::borrow::Cow;
 
 use encoding_rs::{UTF_16BE, UTF_16LE};
@@ -79,7 +77,6 @@ pub(crate) fn read_f64_be(data: &[u8], offset: usize) -> Option<f64> {
     Some(f64::from_be_bytes(bytes))
 }
 
-/// Extracts the final component of a Windows or POSIX file path.
 pub(crate) fn file_name(path: &str) -> &str {
     let trimmed = path.trim_end_matches(['\\', '/']);
     if trimmed.is_empty() {
@@ -88,19 +85,15 @@ pub(crate) fn file_name(path: &str) -> &str {
     trimmed.rsplit(['\\', '/']).next().unwrap_or("")
 }
 
-/// Rounds a floating-point value to `decimals` decimal places.
 pub(crate) fn round_digits(val: f64, decimals: i32) -> f64 {
     let factor = 10.0_f64.powi(decimals);
     (val * factor).round() / factor
 }
 
-/// `bytes` as 8-bit text, each byte the code point it numbers.
 pub(crate) fn latin_1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-/// Each UTF-16 code unit of `bytes`, read by `unit` (`u16::from_le_bytes` or `u16::from_be_bytes`), without a trailing
-/// odd byte.
 pub(crate) fn utf16_units(
     bytes: &[u8],
     unit: fn([u8; 2]) -> u16,
@@ -108,7 +101,6 @@ pub(crate) fn utf16_units(
     bytes.as_chunks::<2>().0.iter().map(move |&p| unit(p))
 }
 
-/// `bytes` as UTF-16 read by `unit`, or `None` for an odd length or an unpaired surrogate.
 pub(crate) fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
     if !bytes.len().is_multiple_of(2) {
         return None;
@@ -118,7 +110,6 @@ pub(crate) fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
         .ok()
 }
 
-/// Decodes UTF-16LE bytes, stripping an optional BOM and trailing NUL characters.
 pub(crate) fn decode_utf16le(data: &[u8]) -> String {
     let body = data.strip_prefix(&[0xFF, 0xFE]).unwrap_or(data);
     let even_len = body.len() & !1;
@@ -126,7 +117,6 @@ pub(crate) fn decode_utf16le(data: &[u8]) -> String {
     cow.trim_end_matches('\0').to_owned()
 }
 
-/// Decodes XML bytes encoded as UTF-8, UTF-16LE, or UTF-16BE into UTF-8 text.
 pub(crate) fn decode_text_auto(data: &[u8]) -> Cow<'_, str> {
     if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
         let even = rest.len() & !1;
@@ -147,17 +137,14 @@ pub(crate) fn decode_text_auto(data: &[u8]) -> Cow<'_, str> {
     String::from_utf8_lossy(body)
 }
 
-/// Whether Python's `str.isspace()` holds for `c`: Unicode's whitespace, and the four ASCII separators.
 pub(crate) fn is_py_space(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
-/// `text` without the whitespace Python's `str.strip()` removes.
 pub(crate) fn py_strip(text: &str) -> &str {
     text.trim_matches(is_py_space)
 }
 
-/// Decodes an even-length ASCII hex slice into bytes.
 pub(crate) fn decode_hex(hex: &[u8]) -> Option<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
         return None;
@@ -181,7 +168,6 @@ pub(crate) fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-/// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
 pub(crate) const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
@@ -192,7 +178,6 @@ pub(crate) const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Converts days since `1970-01-01` into `(year, month, day)` in the proleptic Gregorian calendar.
 pub(crate) const fn civil_from_days(days_since_unix_epoch: i64) -> (i64, u32, u32) {
     let z = days_since_unix_epoch + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -207,7 +192,6 @@ pub(crate) const fn civil_from_days(days_since_unix_epoch: i64) -> (i64, u32, u3
     (year, m as u32, d as u32)
 }
 
-/// Formats a Unix timestamp in seconds with a fixed timezone offset, date/time separator, and suffix.
 pub(crate) fn format_unix_timestamp(
     unix_secs: i64,
     tz_offset_secs: i64,
@@ -224,13 +208,10 @@ pub(crate) fn format_unix_timestamp(
     format!("{year:04}-{month:02}-{day:02}{sep}{hour:02}:{minute:02}:{second:02}{tz_suffix}")
 }
 
-/// Formats a Unix timestamp in seconds at UTC+08:00 as `YYYY-MM-DD HH:MM:SS +0800`.
 pub(crate) fn format_unix_plus_0800(unix_secs: i64) -> String {
     format_unix_timestamp(unix_secs, 8 * 3600, ' ', " +0800")
 }
 
-/// Why `spans`, each a `(start, end)` byte range, do not partition `0..len` exactly: the first gap, overlap,
-/// inverted range, or unaccounted tail, by byte offset.
 pub(crate) fn coverage_gap(
     spans: impl IntoIterator<Item = (usize, usize)>,
     len: usize,

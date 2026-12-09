@@ -1,24 +1,3 @@
-"""scipy's netCDF reader reads every ANDI chromatography golden the writer writes, and finds every value bit for bit.
-
-The goldens are `tests/andi`, with `expected.json`, which `cargo test` writes and keeps current. Every value is
-synthetic. scipy's `netcdf_file` is an independent netCDF classic reader: it shares no code with the `netcdf3` crate
-that writes the files or with this crate's own reader.
-
-Every variable is `float`, as the AIA template `CHROM12.CDL` declares (lines 95 to 102), and every value is written
-as the exact `float` it is: the writer never rounds. A missing point, NaN in the channel, is written as netCDF's
-default fill for `float`, `FILL` here, `NC_FILL_FLOAT` in `netcdf.h`, which `ordinate_values:_FillValue` declares, so
-scipy masks it.
-
-A file carries only trainable data: no `detector_minimum_value` or `detector_maximum_value`, and no
-`injection_date_time_stamp`. `actual_run_time_length`, `actual_sampling_interval` and `actual_delay_time` hold the
-source's own values, in the source's own unit, which `retention_unit` names, and a file whose source names no unit
-has no `retention_unit`: the writer converts none, derives none from another and assumes no unit. A time variable the
-source does not store is left out, `null` in `expected.json`; evenly spaced points always have a delay and an interval,
-and listed points always have `raw_data_retention`. A channel with no
-detector has no `detector_name`, and one with no unit an empty `detector_unit`. No file has a wavelength attribute:
-the template has no slot for one.
-"""
-
 import json
 from pathlib import Path
 
@@ -49,26 +28,22 @@ def read(name: str) -> netcdf_file:
 
 
 def u32(value: float) -> int:
-    """The bits of `value`, which must be exactly a float."""
     single = np.float32(value)
     assert float(single) == float(value) or (np.isnan(single) and np.isnan(value))
     return int(single.view(np.uint32))
 
 
 def bits(value: np.floating) -> int:
-    """A float's bits."""
     array = np.asarray(value)
     assert array.dtype.itemsize == 4
     return int(array.view(np.uint32))
 
 
 def scalar_bits(variable) -> int:
-    """A scalar float variable's bits, as stored: `getValue` would widen it to a Python float."""
     return bits(variable.data.astype(variable.data.dtype.newbyteorder("="))[()])
 
 
 def stored(want: dict) -> tuple[np.ndarray, np.ndarray]:
-    """A golden's points as written, and which of them are missing."""
     values = want["values"]
     return np.array(values["f32_bits"], dtype=np.uint32).view(np.float32), np.array(values["missing"])
 
@@ -79,7 +54,6 @@ def test_every_golden_is_listed() -> None:
 
 
 def test_a_missing_point_reads_back_masked() -> None:
-    """scipy masks the points that equal `_FillValue`, which are exactly the channel's NaN points."""
     with_missing = 0
     for name, want in EXPECTED.items():
         written, missing = stored(want)
@@ -144,7 +118,6 @@ SCALARS = ["actual_run_time_length", "actual_sampling_interval", "actual_delay_t
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_the_expected_times_are_the_source_times_unconverted(name: str) -> None:
-    """Each expected time is the source's own value, as the float it must be exactly: nothing converts it."""
     times = EXPECTED[name]["times"]
     assert times["retention_unit"] in ("time in seconds", "Minutes", None)
     for var in SCALARS:
@@ -157,7 +130,6 @@ def test_the_expected_times_are_the_source_times_unconverted(name: str) -> None:
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_the_time_axis_is_as_stored_bit_for_bit(name: str) -> None:
-    """Each time variable holds the source's own value in its own unit: none is converted or derived."""
     times = EXPECTED[name]["times"]
     with read(name) as f:
         unit = times["retention_unit"]
@@ -187,7 +159,6 @@ def test_the_time_axis_is_as_stored_bit_for_bit(name: str) -> None:
 
 
 def test_a_run_length_past_the_last_point_is_kept() -> None:
-    """At least one golden stores a run length that is not its last point's time, and it is written as stored."""
     differs = 0
     for name, want in EXPECTED.items():
         times = want["times"]
@@ -219,7 +190,6 @@ def test_only_the_template_variables_and_no_text(name: str) -> None:
 
 
 def test_a_time_the_source_does_not_store_is_left_out() -> None:
-    """At least one evenly spaced golden and one listed golden leave out a time variable their source does not store."""
     uniform = listed = 0
     for name, want in EXPECTED.items():
         times = want["times"]
@@ -236,7 +206,6 @@ def test_a_time_the_source_does_not_store_is_left_out() -> None:
 
 
 def test_a_unit_the_source_does_not_name_is_left_out() -> None:
-    """At least one golden's source names no time unit, and its file has no `retention_unit`."""
     names = [n for n, w in EXPECTED.items() if w["times"]["retention_unit"] is None]
     assert names
     for name in names:
@@ -245,7 +214,6 @@ def test_a_unit_the_source_does_not_name_is_left_out() -> None:
 
 
 def test_no_detector_and_no_unit() -> None:
-    """A golden with no detector has no `detector_name`, and its `detector_unit` is empty."""
     names = [n for n, w in EXPECTED.items() if w["detector_name"] is None and w["detector_unit"] == ""]
     assert names
     for name in names:
@@ -255,7 +223,6 @@ def test_no_detector_and_no_unit() -> None:
 
 
 def test_an_injection_volume_is_written_as_stored_text() -> None:
-    """At least one golden carries an injection volume, written as the decimal text the source stores, with no unit."""
     names = [n for n, w in EXPECTED.items() if w["sample_injection_volume"] is not None]
     assert names
     for name in names:

@@ -1,6 +1,3 @@
-//! The ANDI document on the shared contract: its dropped regions' names, the signal and its times, and its
-//! `Document` implementation, which builds one channel for the open writer.
-
 use super::decimal::Decimal;
 use super::document::{AndiDocument, CharValue, Chars, Meaning, Values, Variable};
 use super::vocabulary::{SIGNAL_UNITS, VARIABLES, entry, injection_volume, lookup};
@@ -8,7 +5,6 @@ use crate::document::{AllowedDrop, Document, Dropped, Field, Measurement, Region
 use crate::export::andi::{Channel, Detector, StoredUnit, Times};
 use crate::netcdf::DropKind;
 
-/// The name a dropped run of `kind` carries in the shared [`Dropped`], as [`AndiDocument::ALLOWED_DROPPED`] lists it.
 #[must_use]
 pub const fn drop_name(kind: DropKind) -> &'static str {
     match kind {
@@ -22,13 +18,11 @@ pub const fn drop_name(kind: DropKind) -> &'static str {
 }
 
 impl AndiDocument {
-    /// The first variable named `name`.
     #[must_use]
     pub fn variable(&self, name: &str) -> Option<&Variable> {
         self.variables.iter().find(|v| v.name == name)
     }
 
-    /// The global attribute named `name`. A name written twice fails the read.
     #[must_use]
     pub fn global(&self, name: &str) -> Option<&Values> {
         self.globals
@@ -37,13 +31,11 @@ impl AndiDocument {
             .map(|a| &a.values)
     }
 
-    /// The detector's signal, `ordinate_values`.
     #[must_use]
     pub fn signal(&self) -> Option<&Variable> {
         self.variable("ordinate_values")
     }
 
-    /// What the detector measures, when the global `detector_name` is a name the vocabulary's detector table holds.
     #[must_use]
     pub fn detector(&self) -> Option<Detector> {
         match meaning(self.global("detector_name"))? {
@@ -52,9 +44,6 @@ impl AndiDocument {
         }
     }
 
-    /// The signal's unit: the global `detector_unit` when it gives one, else the signal's `units`. None when the one
-    /// given is the lab's text, which names no unit, a spelling outside `SIGNAL_UNITS`, such as a time unit, or when
-    /// none is given.
     #[must_use]
     pub fn signal_unit(&self) -> Option<Unit> {
         let given = self
@@ -82,11 +71,6 @@ impl AndiDocument {
         }
     }
 
-    /// The unit time variable `var` is stored in, as the file names it, the one rule both the plot path and
-    /// [`Self::stored_times`] read by: its own `units` when that is given, else the global `retention_unit`, as the
-    /// template gives for the time variables ("in retention_unit", lines 95 to 97) and the peak times. Empty or blank
-    /// text is not given, so an empty `units` falls back to `retention_unit`. `Some(None)` when the one that applies
-    /// names no unit the vocabulary reads, and `None` when neither is given: the template states no default.
     fn named_unit(&self, var: &Variable) -> Option<Option<Unit>> {
         fn given(v: Option<&Values>) -> Option<&Values> {
             v.filter(|v| {
@@ -107,15 +91,11 @@ impl AndiDocument {
         })
     }
 
-    /// The unit of time variable `var` for a plot, by [`Self::named_unit`]: seconds when the file names none the
-    /// vocabulary reads, the template's example. The writer never takes this default: it reads [`Self::stored_times`].
     #[must_use]
     pub fn time_unit(&self, var: &Variable) -> Unit {
         self.named_unit(var).flatten().unwrap_or(Unit::Second)
     }
 
-    /// Each value of time variable `name` in `unit`, seconds or minutes, through `Variable::values` and `time_unit`:
-    /// None where it holds no value. None when there is no such numeric variable, or its entry is not a time.
     fn times_in(&self, name: &str, unit: Unit) -> Option<Vec<Option<f64>>> {
         entry(VARIABLES, name.as_bytes())?
             .numbers
@@ -129,14 +109,11 @@ impl AndiDocument {
         Some(var.values()?.into_iter().map(|v| v.map(convert)).collect())
     }
 
-    /// Each value of time variable `name`, in minutes: None where it holds no value. None when there is no such
-    /// numeric variable, or its entry is not a time.
     #[must_use]
     pub fn minutes(&self, name: &str) -> Option<Vec<Option<f64>>> {
         self.times_in(name, Unit::Minute)
     }
 
-    /// The first value of the scalar time variable `name`, in seconds.
     #[must_use]
     pub fn seconds(&self, name: &str) -> Option<f64> {
         self.times_in(name, Unit::Second)?
@@ -145,13 +122,6 @@ impl AndiDocument {
             .flatten()
     }
 
-    /// The signal's time variables, each as the file stores it, so no value is rounded, converted or derived:
-    /// `actual_delay_time`, `actual_sampling_interval` and `actual_run_time_length`, each `None` when the file has no
-    /// such variable or it holds no value, and `raw_data_retention` when the file lists the times, NaN where a time
-    /// holds no value. The unit, by [`Self::named_unit`] for each time variable present: [`StoredUnit::Scaled`] when
-    /// one has `scale_factor` or `add_offset`, [`StoredUnit::Named`] when every one names the same unit the vocabulary
-    /// reads, [`StoredUnit::Unnamed`] when none names a unit, and [`StoredUnit::Disagreeing`] otherwise: units that
-    /// differ, a unit beside none, or a unit the vocabulary does not read.
     #[must_use]
     pub fn stored_times(&self) -> Times {
         const NAMES: [&str; 4] = [
@@ -199,10 +169,6 @@ impl AndiDocument {
         }
     }
 
-    /// `sample_injection_volume` (line 75) as the file stores it: the decimal its text writes, or the one number it
-    /// stores when that number is exactly a decimal of at most 15 digits, as the template writes text (`"2.0"`). None
-    /// when the file has none, its text is empty or not a decimal, or its number is not exactly such a decimal. The
-    /// template has no unit for it, so the channel carries none.
     #[must_use]
     pub fn injection_volume(&self) -> Option<Decimal> {
         match self.global("sample_injection_volume")? {
@@ -221,8 +187,6 @@ impl AndiDocument {
         }
     }
 
-    /// The first point's time and the interval between points, in minutes, for a signal with no listed times: the
-    /// stored delay and sampling interval. None when the file lacks either: nothing is derived in their place.
     #[must_use]
     pub fn uniform_minutes(&self) -> Option<(f64, f64)> {
         let first = |name: &str| self.minutes(name)?.into_iter().next().flatten();
@@ -233,7 +197,6 @@ impl AndiDocument {
     }
 }
 
-/// What the closed-table spelling `values` holds means, or None when it holds no such spelling.
 fn meaning(values: Option<&Values>) -> Option<Meaning> {
     match values? {
         Values::Chars(Chars {
@@ -289,9 +252,6 @@ impl Document for AndiDocument {
             .collect()
     }
 
-    /// One channel for the detector's signal, when the file has one: every point through `Variable::values`, with
-    /// NaN where a point holds no value; its unit from `signal_unit`; its detector from `detector`; its times from
-    /// `stored_times`, in the unit the file stores them in; and its injection volume from `injection_volume`.
     fn measurements(&self) -> Vec<Measurement> {
         let Some(values) = self.signal().and_then(Variable::values) else {
             return Vec::new();

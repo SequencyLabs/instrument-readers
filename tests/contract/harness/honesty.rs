@@ -1,35 +1,15 @@
-//! The flip checks. Honesty: flipping any bit of any field byte must make the read refuse or change what the
-//! document holds, except in a coder tail, where it may also leave the document and its text slots equal. Dropped
-//! flips: flipping any bit of any dropped byte must make the read refuse or leave the document as it was.
-
 use std::marker::PhantomData;
 
 use sequency_instruments::document::{Decoded, Document, FieldKind, Region, Text};
 
 use super::{Files, Format, Tally, slice};
 
-/// What a flipped read did, compared with the unflipped read.
 enum Outcome {
-    /// The read refused, or the document changed.
     Changed,
-    /// The document is equal, but its text slots differ.
     SlotsOnly,
-    /// The document and its text slots are equal.
     Equal,
 }
 
-/// Flips each bit of every field byte in turn, whatever its kind, recomputes checksums and lengths, and reads the
-/// result. The read must refuse, or the flip must do what [`FieldKind`] says for the byte's kind, judged by the
-/// document's `PartialEq`, which read-back uses too, and by the document's text slots. A flip that changes only the
-/// slots passes for structure alone. A [`FieldKind::CoderTail`] flip may also leave the document and its slots equal,
-/// which counts as coder slack, but fails when it changes only the slots. Any other flip that leaves the document
-/// equal fails: the reader does not hold the byte.
-///
-/// When the fix-up undoes the flip, because it recomputes the flipped byte itself, such as a checksum or a length, the
-/// flipped files are read without the fix-up: the reader must check that byte.
-///
-/// Every bit of every byte is flipped. The registered fixtures are small enough that this takes about a second, so the
-/// check does not sample. Returns how many bits it flipped and how many of those were coder slack.
 pub fn honesty<F: Format>(files: &Files) -> Result<Tally, String> {
     let doc = unflipped_read::<F>(files)?;
     let slots = sorted_slots(&doc);
@@ -68,10 +48,6 @@ pub fn honesty<F: Format>(files: &Files) -> Result<Tally, String> {
     })
 }
 
-/// Flips each bit of every byte of every dropped region in turn, recomputes checksums and lengths as [`honesty`] does,
-/// and reads the result. The read must refuse, or give a document and text slots equal to the unflipped read's. A
-/// dropped byte is never read into the document, though the reader may check it and refuse: a flip that changes the
-/// document fails, since the byte is then a channel no writer is told to carry. Returns how many bits it flipped.
 pub fn dropped_flips<F: Format>(files: &Files) -> Result<Tally, String> {
     let doc = unflipped_read::<F>(files)?;
     let slots = sorted_slots(&doc);
@@ -107,9 +83,7 @@ fn unflipped_read<F: Format>(files: &Files) -> Result<F::Doc, String> {
         .document)
 }
 
-/// The flip step the flip checks share: flip one bit, recompute checksums and lengths, read.
 struct Flips<F: Format> {
-    /// The fixture as the fix-up leaves it, to tell when the fix-up undoes a flip.
     unflipped: Files,
     changed: Files,
     flipped: usize,
@@ -128,9 +102,6 @@ impl<F: Format> Flips<F> {
         }
     }
 
-    /// Flips each bit of each byte of `region` in turn and passes the read to `judge`. When the fix-up undoes the
-    /// flip, the flipped files are read without it. Fails on the first flip `judge` fails, naming its bit, byte and
-    /// file.
     fn each(
         &mut self,
         region: Region,
@@ -158,7 +129,6 @@ impl<F: Format> Flips<F> {
     }
 }
 
-/// The document's text slots, sorted by region.
 fn sorted_slots<D: Document>(doc: &D) -> Vec<Text> {
     let mut slots = doc.text_slots();
     slots.sort_by_key(|t| t.region());

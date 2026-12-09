@@ -1,9 +1,3 @@
-//! Pure-Rust reader for Waters MassLynx `.raw` LC-MS directories.
-//!
-//! Decodes `_HEADER.TXT` metadata, `_extern.inf` MS polarities and parameters, `_FUNCTNS.INF`
-//! detector types and channel labels, `_FUNC*.IDX` scan indexes, and `_FUNC*.DAT` 2-, 4-, 6-,
-//! and 8-byte intensity records into lossless acquisitions, 1D TIC/UV traces, and 2D matrices.
-
 mod decode;
 mod mask;
 mod metadata;
@@ -36,7 +30,6 @@ pub(crate) const FUNC_TYPE_SIR: u8 = 1;
 pub(crate) const FUNC_TYPE_DIODE_ARRAY: u8 = 12;
 pub(crate) const MAX_MATRIX_CELLS: usize = 50_000_000;
 
-/// Detector/acquisition function type stored in `_FUNCTNS.INF` (`record[0] & 0x1F`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatersFunctionType {
     MsScan,
@@ -57,7 +50,6 @@ impl WatersFunctionType {
     }
 }
 
-/// Ion polarity parsed from `_extern.inf`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IonPolarity {
     Positive,
@@ -82,14 +74,12 @@ impl IonPolarity {
     }
 }
 
-/// All parameters parsed for one function section in `_extern.inf` (repeated keys preserved in order).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WatersExternFunction {
     pub polarity: Option<IonPolarity>,
     pub params: Vec<(String, String)>,
 }
 
-/// Lossless header metadata parsed from `_HEADER.TXT`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WatersHeader {
     pub sample_name: Option<String>,
@@ -97,11 +87,9 @@ pub struct WatersHeader {
     pub instrument: Option<String>,
     pub inlet_method: Option<String>,
     pub ms_method: Option<String>,
-    /// Polynomial calibration coefficients keyed by 1-based function number.
     pub calibrations: BTreeMap<u32, Vec<f64>>,
 }
 
-/// Readability status of a declared Waters function's `.DAT`/`.IDX` binary pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatersFunctionStatus {
     Complete {
@@ -111,7 +99,6 @@ pub enum WatersFunctionStatus {
     Incomplete,
 }
 
-/// Lossless metadata and scan status for one declared Waters function.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatersFunctionSummary {
     pub func_num: u32,
@@ -123,56 +110,37 @@ pub struct WatersFunctionSummary {
     pub status: WatersFunctionStatus,
 }
 
-/// Complete, lossless view of a Waters MassLynx `.raw` acquisition with zero dropped functions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatersAcquisition {
     pub header: WatersHeader,
     pub functions: BTreeMap<u32, WatersFunctionSummary>,
 }
 
-/// One UV channel extracted from a Waters MassLynx `.raw` run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatersUvChannel {
-    /// Wavelength or channel label from `_FUNCTNS.INF`.
     pub wavelength: f64,
-    /// Absorbance values aligned to `uv_rt`.
     pub values: Vec<f64>,
 }
 
-/// Full 2D MS + UV polarity slice parsed from a Waters MassLynx `.raw` directory.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatersPolarityRun {
-    /// Ion polarity (`"+"` or `"-"`).
     pub polarity: String,
-    /// Acquisition date and time string from `_HEADER.TXT`.
     pub acquired: Option<String>,
-    /// Instrument model from `_HEADER.TXT`.
     pub instrument: Option<String>,
-    /// Inlet method filename from `_HEADER.TXT`.
     pub inlet_method: Option<String>,
-    /// MS method filename from `_HEADER.TXT`.
     pub ms_method: Option<String>,
-    /// Retention times in minutes for the MS scans.
     pub rt: Vec<f64>,
-    /// Binned m/z axis values.
     pub mz: Vec<f64>,
-    /// Row-major intensity matrix (`rt.len() * mz.len()`).
     pub intensity: Vec<f64>,
-    /// Retention times in minutes for the UV channels, if present.
     pub uv_rt: Option<Vec<f64>>,
-    /// UV channels aligned to `uv_rt`.
     pub uv: Vec<WatersUvChannel>,
 }
 
-/// Returns `true` when `idx_bytes` describes at least one complete, readable scan whose record
-/// width is consistent across all indexed scans and fits within `dat_len`.
 #[must_use]
 pub fn pair_has_complete_scan(idx_bytes: &[u8], dat_len: usize) -> bool {
     parse_idx(idx_bytes, dat_len).is_some()
 }
 
-/// Where each scan with points that `idx_bytes`, a `_FUNC*.IDX`, lists sits in its `.DAT` of `dat_len` bytes: its first
-/// byte and the byte after its last, in index order. None when the index does not read (`parse_idx`).
 #[must_use]
 pub fn scan_spans(idx_bytes: &[u8], dat_len: usize) -> Option<Vec<(usize, usize)>> {
     let (scans, fmt) = parse_idx(idx_bytes, dat_len)?;
@@ -185,9 +153,6 @@ pub fn scan_spans(idx_bytes: &[u8], dat_len: usize) -> Option<Vec<(usize, usize)
     )
 }
 
-/// Parses a Waters MassLynx `.raw` bundle into a lossless [`WatersAcquisition`] containing every
-/// declared function's detector type, polarity, calibration, repeated parameters, and scan status
-/// without silently dropping incomplete functions.
 pub fn parse_acquisition(files: &[(&str, &[u8])]) -> Result<WatersAcquisition> {
     let bundle = collect_bundle(files)?;
     let func_infos = bundle
@@ -249,7 +214,6 @@ pub fn parse_acquisition(files: &[(&str, &[u8])]) -> Result<WatersAcquisition> {
     })
 }
 
-/// Parses a Waters MassLynx `_HEADER.TXT` file into an [`InstrumentReading`] with metadata only.
 pub fn read_header(data: &[u8]) -> Result<InstrumentReading> {
     let meta = parse_header_txt(data)?;
     Ok(InstrumentReading {
@@ -262,7 +226,6 @@ pub fn read_header(data: &[u8]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses a Waters MassLynx `.raw` directory bundle into an [`InstrumentReading`].
 pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     let bundle = collect_bundle(files)?;
     let has_functns = bundle.functns_bytes.is_some();
@@ -331,7 +294,6 @@ pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     })
 }
 
-/// Parses every MS polarity (`"+"` and `"-"`) and UV channel from a Waters MassLynx `.raw` bundle.
 pub fn read_polarities(
     files: &[(&str, &[u8])],
     bin_width: f64,
@@ -341,8 +303,6 @@ pub fn read_polarities(
     })
 }
 
-/// Returns one row per polarity: the sum of the scans within four scans of the UV (or TIC) apex.
-/// The m/z axis covers the complete run, including bins observed only outside the window.
 pub fn read_plot_spectra(
     files: &[(&str, &[u8])],
     bin_width: f64,
@@ -350,8 +310,6 @@ pub fn read_plot_spectra(
     read_ms(files, bin_width, decode_plot_spectrum)
 }
 
-/// Reads the bundle's UV channels and decodes each MS function with `decode`, given the retention
-/// time of the first UV channel's apex. The first function of each polarity wins.
 fn read_ms(
     files: &[(&str, &[u8])],
     bin_width: f64,
@@ -472,7 +430,6 @@ fn read_ms(
     Ok(out)
 }
 
-/// The wavelength dict keeps the first key's position and the last channel at that wavelength.
 fn first_channel_peak(rt: &[f64], channels: &[WatersUvChannel]) -> Option<f64> {
     let wavelength = channels.first()?.wavelength;
     let channel = channels.iter().rfind(|c| c.wavelength == wavelength)?;

@@ -1,12 +1,9 @@
-//! Pure-Rust OLE2 Compound File Binary Format (MS-CFB) reader and sector-layout mapper.
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use crate::binary::{decode_utf16le, read_u16_le, read_u32_le, read_u64_le};
 use crate::error::{InstrumentError, Result};
 
-/// Eight-byte magic signature at byte 0 of every OLE2 Compound File (`D0 CF 11 E0 A1 B1 1A E1`).
 pub const OLE_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 const MAX_REG_SECTOR: u32 = 0xFFFF_FFFA;
@@ -21,14 +18,10 @@ const ENTRY_ROOT: u8 = 5;
 const HEADER_LEN: usize = 512;
 const DIR_ENTRY_LEN: usize = 128;
 
-/// Metadata and file byte extents for a single stream inside an [`OleFile`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OleStreamInfo {
-    /// Slash-joined storage path, such as `"PDA 3D Raw Data/Max Plot"`.
     pub name: String,
-    /// Logical byte length of the stream.
     pub size: usize,
-    /// Merged `(start, end)` byte ranges in the outer compound file holding this stream's bytes.
     pub extents: Vec<(usize, usize)>,
 }
 
@@ -43,7 +36,6 @@ struct DirEntry {
     size: usize,
 }
 
-/// Borrowed view over an OLE2 Compound File Binary Format buffer.
 #[derive(Debug)]
 pub struct OleFile<'a> {
     data: &'a [u8],
@@ -53,7 +45,6 @@ pub struct OleFile<'a> {
 }
 
 impl<'a> OleFile<'a> {
-    /// Parses an OLE2 compound file's header, DIFAT, FAT, MiniFAT, directory tree, and byte extents.
     pub fn parse(data: &'a [u8]) -> Result<Self> {
         let Layout {
             streams: ordered_streams,
@@ -72,42 +63,35 @@ impl<'a> OleFile<'a> {
         })
     }
 
-    /// Returns `true` if a stream with the given slash-separated path exists.
     #[must_use]
     pub fn exists(&self, path: &str) -> bool {
         self.streams.contains_key(path)
     }
 
-    /// Returns the logical byte size of `path` if present.
     #[must_use]
     pub fn stream_size(&self, path: &str) -> Option<usize> {
         self.streams.get(path).map(|s| s.size)
     }
 
-    /// Iterates over all stream paths in directory-tree order.
     pub fn stream_names(&self) -> impl Iterator<Item = &str> {
         self.ordered_streams.iter().map(|s| s.name.as_str())
     }
 
-    /// Returns metadata and file extents for every stream in directory-tree order.
     #[must_use]
     pub fn streams(&self) -> &[OleStreamInfo] {
         &self.ordered_streams
     }
 
-    /// Returns the file byte extents `(start, end)` of `path`.
     #[must_use]
     pub fn extents(&self, path: &str) -> Option<&[(usize, usize)]> {
         self.streams.get(path).map(|s| s.extents.as_slice())
     }
 
-    /// Returns byte ranges in the compound file not held by the header, tables, or any stream.
     #[must_use]
     pub fn unallocated(&self) -> &[(usize, usize)] {
         &self.unallocated
     }
 
-    /// Reads a stream's bytes, borrowing directly from the input slice when contiguous.
     #[must_use]
     pub fn stream(&self, path: &str) -> Option<Cow<'a, [u8]>> {
         let info = self.streams.get(path)?;
@@ -124,26 +108,19 @@ impl<'a> OleFile<'a> {
         }
     }
 
-    /// Reads a required stream or returns [`InstrumentError::MissingStream`].
     pub fn require_stream(&self, path: &str) -> Result<Cow<'a, [u8]>> {
         self.stream(path)
             .ok_or_else(|| InstrumentError::MissingStream(path.to_owned()))
     }
 }
 
-/// Random access to the bytes of a compound file, held in memory or read by range from storage.
 pub trait ReadAt {
-    /// Bytes returned by one read.
     type Bytes: AsRef<[u8]>;
 
-    /// Length of the whole file in bytes.
     fn file_len(&self) -> usize;
 
-    /// Reads exactly `len` bytes starting at byte `start`, or fails.
     fn read_at(&mut self, start: usize, len: usize) -> Result<Self::Bytes>;
 
-    /// Announces `(start, end)` extents the parser is about to read, so a remote reader can fetch
-    /// them in one batch. Does nothing by default.
     fn prefetch(&mut self, _extents: &[(usize, usize)]) -> Result<()> {
         Ok(())
     }
@@ -165,7 +142,6 @@ impl<'a> ReadAt for &'a [u8] {
     }
 }
 
-/// Reads a stream's bytes from its file extents.
 pub fn read_stream<R: ReadAt>(src: &mut R, info: &OleStreamInfo) -> Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(info.size);
     for &(start, end) in &info.extents {
@@ -174,13 +150,11 @@ pub fn read_stream<R: ReadAt>(src: &mut R, info: &OleStreamInfo) -> Result<Vec<u
     Ok(bytes)
 }
 
-/// Every stream of a compound file in directory-tree order, and the byte ranges nothing holds.
 pub(crate) struct Layout {
     pub(crate) streams: Vec<OleStreamInfo>,
     pub(crate) unallocated: Vec<(usize, usize)>,
 }
 
-/// Whole-sector reads from a [`ReadAt`] source.
 struct Sectors<'r, R> {
     src: &'r mut R,
     size: usize,
@@ -196,7 +170,6 @@ impl<R: ReadAt> Sectors<'_, R> {
         self.src.read_at(at, self.size)
     }
 
-    /// Prefetches the sectors that lie inside the file.
     fn prefetch(&mut self, sectors: impl IntoIterator<Item = u32>) -> Result<()> {
         let extents: Vec<_> = sectors
             .into_iter()
@@ -207,7 +180,6 @@ impl<R: ReadAt> Sectors<'_, R> {
     }
 }
 
-/// Reads the header and allocation tables, mapping each stream without reading its contents.
 pub(crate) fn read_layout<R: ReadAt>(src: &mut R) -> Result<Layout> {
     let file_len = src.file_len();
     if file_len < HEADER_LEN {
@@ -323,7 +295,6 @@ pub(crate) fn read_layout<R: ReadAt>(src: &mut R) -> Result<Layout> {
     })
 }
 
-/// Maps a `[start, end)` slice within a stream to its `(file_start, file_end)` byte runs.
 #[must_use]
 pub fn place(extents: &[(usize, usize)], start: usize, end: usize) -> Vec<(usize, usize)> {
     let mut out = Vec::new();

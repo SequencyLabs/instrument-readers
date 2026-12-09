@@ -1,8 +1,3 @@
-//! JCAMP-DX spectrum export goldens: what the writer writes for synthetic infrared and UV/Vis spectra, for
-//! `tests/python/test_jcamp_reader.py`, which reads them with the Python `jcamp` reader.
-//!
-//! Every value here is synthetic. Each golden holds a value near 1e-7, which an exponent form would print as `1e-7`.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -15,8 +10,6 @@ fn id() -> ExportId {
     ExportId::release_name(NameKind::Product, 0x5EC7, &[NamePart::Serial(1)])
 }
 
-/// The goldens: each file's name, the spectrum it is written from, and what the reader should find, with every point
-/// as its stored bits so the JSON holds it exactly.
 fn cases() -> Vec<(String, Spectrum1D)> {
     let mut f32_points = vec![
         1.0e-7_f32,
@@ -102,8 +95,6 @@ fn expected(s: &Spectrum1D) -> serde_json::Value {
     })
 }
 
-/// `tests/jcamp_spectrum` holds what the writer writes now, and what a reader should find in it. This writes them,
-/// then fails when that changed them: check the change and commit it.
 #[test]
 fn jcamp_spectrum_goldens_are_current() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jcamp_spectrum");
@@ -129,7 +120,6 @@ fn jcamp_spectrum_goldens_are_current() {
     );
 }
 
-/// The first golden prints `1e-7` stored as an `f32` as `0.0000001`, its shortest form as an `f32`.
 #[test]
 fn an_f32_near_1e_minus_7_prints_positionally_in_its_own_shortest_form() {
     let (_, spectrum) = cases().remove(0);

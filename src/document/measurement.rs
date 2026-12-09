@@ -1,41 +1,22 @@
-//! The neutral measurements a document builds, one kind per open format.
-
 use crate::document::{NmrExperiment, NmrNd};
 use crate::export::andi::Channel;
 use crate::export::jcamp_spectrum::Spectrum1D;
 use crate::export::mzml::AbsorbanceRun;
 
-/// One neutral measurement: numbers, closed enums and nothing a lab wrote.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Measurement {
-    /// A UV or diode-array run's absorbance data with its wavelengths: absorption chromatograms and the diode-array
-    /// cube. mzML.
     AbsorbanceRun(AbsorbanceRun),
-    /// One other detector channel, such as a UV trace that [`crate::export::absorbance_route`] sends to ANDI. netCDF in
-    /// the ANDI chromatography layout, when the template and the reader's closed tables have a place for all it holds.
     Channel(Channel),
-    /// An NMR experiment: its FID and every processed spectrum. JCAMP-DX.
     Nmr(Box<NmrExperiment>),
-    /// A multidimensional NMR experiment: its `ser` and every part of every processed spectrum. JCAMP-DX, which is
-    /// written for 2D only so far.
     NmrNd(Box<NmrNd>),
-    /// An infrared or ultraviolet spectrum. JCAMP-DX.
     Spectrum(Spectrum1D),
 }
 
-/// How much a measurement, or a file's own headers, hold. The fidelity check compares the counts the source file
-/// declares with the measurements' and the open files'.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
-    /// Spectra: absorption spectra, processed NMR spectra and 1D spectra. Each part of a multidimensional processed
-    /// spectrum, such as a `2ri`, counts as a spectrum, since each has a file of its own.
     pub spectra: usize,
-    /// Chromatograms and detector channels.
     pub chromatograms: usize,
-    /// NMR FIDs.
     pub fids: usize,
-    /// Points across all of them: one per x value, so a complex point counts once. A multidimensional array counts
-    /// every point of every row.
     pub points: usize,
 }
 
@@ -59,7 +40,6 @@ impl std::iter::Sum for Counts {
 }
 
 impl Measurement {
-    /// What the measurement holds.
     #[must_use]
     pub fn counts(&self) -> Counts {
         match self {

@@ -1,10 +1,7 @@
-//! Each reader decodes every value of a file into its typed document, and every array to the count its file's header
-//! declares. Fixtures are synthetic: no lab values.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use sequency_instruments::omnic::{self, XUnit};
 
-/// The bits of each float, so arrays compare exactly.
 fn bits(values: &[f32]) -> Vec<u32> {
     values.iter().map(|v| v.to_bits()).collect()
 }
@@ -13,7 +10,6 @@ fn le(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// An OMNIC file of a key 2 header and key 3 points, laid out after the directory.
 fn spa(header: Vec<u8>, points: &[f32]) -> Vec<u8> {
     let blocks = [(2u8, header), (3, le(points))];
     let mut out = vec![0u8; 304 + blocks.len() * 16];
@@ -38,7 +34,6 @@ fn spa(header: Vec<u8>, points: &[f32]) -> Vec<u8> {
 
 const SPECTRUM: [f32; 5] = [0.5, -1.25, 3.0e-3, 7.75, 100.0];
 
-/// A key 2 header of `points` points in absorbance, with x-axis unit `x_code`.
 fn key2(points: i32, x_code: u8) -> Vec<u8> {
     let mut key2 = vec![0u8; 140];
     key2[4..8].copy_from_slice(&points.to_le_bytes());
@@ -89,7 +84,6 @@ fn omnic_labels_the_x_axis_from_its_closed_table_and_refuses_any_other_code() {
     assert!(omnic::parse_document(&spa(wide, &SPECTRUM)).is_err());
 }
 
-/// Text that is neither UTF-8 nor GBK reads, labeled as the shared `Encoding::detect` gives it.
 #[test]
 fn omnic_labels_text_that_is_neither_utf8_nor_gbk_by_the_shared_detection() {
     use sequency_instruments::document::{Document, Encoding};
@@ -110,12 +104,10 @@ mod andi_cdf {
     use sequency_instruments::document::{Decoded, ReviewTexts, Source};
     use sequency_instruments::netcdf::DropKind;
 
-    /// The document `data` decodes to, without its review store.
     fn read(data: &[u8]) -> Result<AndiDocument, InstrumentError> {
         document::read_document(data).map(|d| d.document)
     }
 
-    /// A netCDF attribute: its name, type code, element count and bytes (unpadded).
     type Attr = (&'static str, u32, u32, Vec<u8>);
 
     fn chars(text: &[u8]) -> (u32, u32, Vec<u8>) {
@@ -132,9 +124,7 @@ mod andi_cdf {
         attrs: Vec<Attr>,
         nc_type: u32,
         vsize: u32,
-        /// One payload per record, or one for a fixed variable.
         data: Vec<Vec<u8>>,
-        /// Zero bytes written before the variable's data.
         gap: usize,
     }
 
@@ -166,8 +156,6 @@ mod andi_cdf {
         }
     }
 
-    /// A file of `dims`, `globals` and `vars`, with `reserve` zero bytes after the header, each variable's `gap` of
-    /// zero bytes before it, and `tail` bytes at the end. Record variables are interleaved by record.
     fn cdf(
         offset64: bool,
         numrecs: u32,
@@ -434,7 +422,6 @@ mod andi_cdf {
         value.split(|&b| b == 0).next().unwrap().to_vec()
     }
 
-    /// Decodes one global attribute of `value` in an otherwise empty ANDI file.
     fn try_global(name: &'static str, value: &[u8]) -> Result<CharValue, String> {
         let data = cdf(false, 0, &[], &[global(name, value)], &[], 0, &[]);
         let doc = read(&data).map_err(|e| e.to_string())?;
@@ -720,8 +707,6 @@ mod andi_cdf {
         assert!(doc.dropped.iter().all(|d| d.end <= at || d.start >= at + 3));
     }
 
-    /// Text after a terminator that is neither UTF-8 nor GBK is a text slot, labeled as the shared `Encoding::detect`
-    /// gives it, like any text after a terminator.
     #[test]
     fn andi_keeps_text_after_a_terminator_that_is_neither_utf8_nor_gbk_as_a_slot() {
         use sequency_instruments::document::{Document, Encoding};

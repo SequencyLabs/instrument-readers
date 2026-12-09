@@ -1,6 +1,3 @@
-//! The injection check: probes planted at every offset must not survive in either writer's output, outside held
-//! values.
-
 use std::fmt::Write as _;
 
 use sequency_instruments::document::{
@@ -9,7 +6,6 @@ use sequency_instruments::document::{
 
 use super::{Files, Format, Tally, count_gaps, wholly_in, withheld_counts, writer_gaps};
 
-/// A string a lab file could hold, and the encoding it is planted in.
 pub struct Probe {
     pub text: &'static str,
     pub planted: Vec<u8>,
@@ -25,8 +21,6 @@ fn utf16(text: &str, be: bool) -> Vec<u8> {
         .collect()
 }
 
-/// The probes: a name, a notebook code, Chinese in UTF-8, GBK and UTF-16, and full-width digits. Each is at least four
-/// bytes and holds no zero byte. The shortest, two characters in GBK, is four bytes, so a slot of four bytes is probed.
 pub fn probes() -> Vec<Probe> {
     let chinese = "张伟实验";
     vec![
@@ -61,8 +55,6 @@ pub fn probes() -> Vec<Probe> {
     ]
 }
 
-/// The byte strings that would show a probe survived: its planted bytes, and its text in UTF-8, UTF-16 and GBK, so a
-/// writer that decodes and re-encodes a value is caught too.
 fn witnesses(p: &Probe) -> Vec<Vec<u8>> {
     let mut out = vec![
         p.planted.clone(),
@@ -76,19 +68,10 @@ fn witnesses(p: &Probe) -> Vec<Vec<u8>> {
     out
 }
 
-/// Whether every byte of `r` lies in held values of `doc`, measured or number fields, possibly several adjacent ones.
-/// The read accepted them, so each lies inside its domain: the domain is the only guard on such a value.
 fn wholly_held<D: Document>(doc: &D, r: Region) -> bool {
     wholly_in(doc, r, &[FieldKind::Measured, FieldKind::Number])
 }
 
-/// Plants every probe at every offset of every file, recomputes checksums and lengths, reads the result, and checks
-/// that no probe appears in any output, unless it lay wholly in held values of the document read from the probed
-/// files: measured values, or numbers the instrument measured or set, each inside its domain. The writers carry those
-/// exactly, so a probe whose bytes read as an in-domain value survives as that value, and only the domain guards it.
-/// A probe that spans a held value and anything else must not survive. Each accepted read's measurements and withheld
-/// data must also hold the counts the probed files declare, so a reader that sizes an array by where it stops fails
-/// once a probe moves that.
 pub fn injection<F: Format>(files: &Files) -> Result<Tally, String> {
     let mut tally = Tally::default();
     for probe in probes() {

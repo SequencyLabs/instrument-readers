@@ -1,6 +1,3 @@
-//! The Bruker TopSpin document reader decodes every acquired and processed point, and its counts equal the counts the
-//! fixtures' own parameter files declare. Every fixture is synthetic.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use sequency_instruments::bruker::document::{
@@ -16,7 +13,6 @@ use sequency_instruments::document::{
 mod params;
 mod signal;
 
-/// 1D `acqus`: `TD` 200 (not a whole 1024-byte row of `i32`), little-endian `i32`, `NC` 2.
 const ACQUS_1D: &str = "##TITLE= Parameter file, TopSpin 4.5.0\n\
 ##$AQ_mod= 3\n##$BF1= 600.13\n##$BYTORDA= 0\n##$D= (0..3)\n0 1.5 0.002 0\n##$DATE= 1780000000\n\
 ##$DECIM= 1664\n##$DIGMOD= 1\n##$DS= 2\n##$DSPFVS= 20\n##$DTYPA= 0\n##$GRPDLY= 67.98\n##$INSTRUM= <spect>\n\
@@ -37,7 +33,6 @@ fn f64_be(values: impl IntoIterator<Item = f64>) -> Vec<u8> {
     values.into_iter().flat_map(f64::to_be_bytes).collect()
 }
 
-/// A 1D experiment: a padded `fid`, two procnos, one of them big-endian `f64`.
 fn one_d() -> Vec<(&'static str, Vec<u8>)> {
     let mut fid = i32_le(0..200);
     fid.resize(1024, 0);
@@ -64,12 +59,10 @@ fn read(files: &[(&str, Vec<u8>)]) -> sequency_instruments::Result<BrukerDocumen
     decoded(files).map(|d| d.document)
 }
 
-/// A slot's text, from the review store.
 fn slot(review: &ReviewTexts, t: Option<&TextSlot>) -> Option<String> {
     t.and_then(|t| t.value(review)).map(|v| v.into_owned())
 }
 
-/// Each value as `text:`, `const:`, `num:`, `flag:`, `stamp:` or `empty`, with lab text from the review store.
 fn show(review: &ReviewTexts, values: &[ParameterValue]) -> Vec<String> {
     values
         .iter()
@@ -87,7 +80,6 @@ fn show(review: &ReviewTexts, values: &[ParameterValue]) -> Vec<String> {
         .collect()
 }
 
-/// The encoding of the text slot that is the first of `values`.
 fn encoding_of(values: &[ParameterValue]) -> Encoding {
     match values.first() {
         Some(ParameterValue::Named(Named::Text(t))) => t.0.encoding(),
@@ -95,7 +87,6 @@ fn encoding_of(values: &[ParameterValue]) -> Encoding {
     }
 }
 
-/// The parameter of `file` keyed `key`, whether `jcamp.rs` knows the key or its name is a text slot.
 fn param<'a>(review: &ReviewTexts, file: &'a ParameterFile, key: &str) -> Option<&'a Parameter> {
     file.parameters.iter().find(|p| match &p.key {
         Key::Vendor(k) => k == key,
@@ -110,7 +101,6 @@ fn complex(fid: &Fid) -> &[Complex] {
     }
 }
 
-/// Why the reader refused a file of `files`, from the error when nothing reads, else from the file's dropped entry.
 fn refusal(files: &[(&str, Vec<u8>)]) -> String {
     match read(files) {
         Err(e) => e.to_string(),

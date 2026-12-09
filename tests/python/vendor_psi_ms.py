@@ -1,13 +1,3 @@
-"""Rewrites `tests/fixtures/mzml/psi-ms-subset.obo` from the pinned PSI-MS OBO.
-
-The subset holds the OBO's header and typedefs unchanged, and each term the mzML writer can write (`src/export/mzml/
-cv.rs`) with every term it refers to, transitively, copied unchanged. The PSI-MS OBO is CC BY 4.0, which the header
-states; the subset adds a remark naming its source and saying what was left out. Run this after adding a term to
-`cv.rs`, then commit the subset:
-
-    uv run python crates/sequency-instruments/tests/python/vendor_psi_ms.py
-"""
-
 import hashlib
 import re
 import urllib.request
@@ -24,7 +14,6 @@ REMARK = (
 
 
 def seeds() -> list[str]:
-    """The accessions in the writer's table."""
     return re.findall(r'(?:flag|number)\("((?:MS|UO):\d{7})"', (CRATE / "src/export/mzml/cv.rs").read_text())
 
 

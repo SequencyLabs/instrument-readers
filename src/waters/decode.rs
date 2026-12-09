@@ -1,5 +1,3 @@
-//! Binary `_FUNC*.IDX` and `_FUNC*.DAT` decoders for Waters MassLynx `.raw` acquisitions.
-
 use crate::binary::{read_f32_le, read_i16_le, read_u16_le, read_u32_le, read_u64_le};
 use crate::error::{InstrumentError, Result};
 use crate::numpy::{argmax, pairwise_sum};
@@ -46,7 +44,6 @@ impl DatFormat {
         }
     }
 
-    /// The uncalibrated m/z or wavelength of a record. DAT2 and DAT4 records hold no key.
     fn key(self, record: &[u8]) -> Option<f64> {
         match self {
             Self::Dat2 | Self::Dat4 => None,
@@ -178,8 +175,6 @@ pub(super) fn decode_function_trace(
         .collect()
 }
 
-/// One `_FUNC*.DAT` function and what decodes it: its scan index, record format, channel labels,
-/// key calibration, and the width of the bins its keys round into.
 pub(super) struct Function<'a> {
     pub(super) data: &'a [u8],
     pub(super) scans: Vec<IdxScan>,
@@ -189,30 +184,23 @@ pub(super) struct Function<'a> {
     pub(super) bin_width: f64,
 }
 
-/// Which bins of a DAT6 or DAT8 function become matrix columns.
 #[derive(Clone, Copy)]
 pub(super) enum Bins {
-    /// Every bin from the lowest to the highest the run observed.
     Span,
-    /// Only the bins some scan observed.
     Observed,
 }
 
-/// The labels of a function's columns, and the column each bin adds into.
 struct Columns {
     labels: Vec<f64>,
     place: Place,
 }
 
 enum Place {
-    /// Bin `lo` adds into the first column, and each later bin into the next, up to the last.
     From(i64),
-    /// Each of these ascending bins adds into its own column; other bins add nowhere.
     Among(Vec<i64>),
 }
 
 impl Columns {
-    /// Every bin from `lo` to `hi`, or none while `lo > hi`.
     fn span(lo: i64, hi: i64, bin_width: f64) -> Result<Self> {
         let len = if lo > hi {
             0
@@ -243,7 +231,6 @@ impl Columns {
         }
     }
 
-    /// Adds each `(bin, intensity)` peak into its column of `row`.
     fn add(&self, peaks: impl Iterator<Item = (i64, f64)>, row: &mut [f64]) {
         match &self.place {
             Place::From(lo) => {
@@ -265,9 +252,6 @@ impl Columns {
 }
 
 impl<'a> Function<'a> {
-    /// A scan's records with their bins: a DAT6 or DAT8 record's calibrated key in bin widths,
-    /// rounded, when an `i64` holds it, and a DAT2 or DAT4 record's channel, its position, for as
-    /// many records as there are channels.
     fn binned(&self, scan: &IdxScan) -> Result<impl Iterator<Item = (i64, &'a [u8])>> {
         let Self {
             fmt,
@@ -291,14 +275,12 @@ impl<'a> Function<'a> {
         }))
     }
 
-    /// A scan's records as `(bin, intensity)` peaks.
     fn peaks(&self, scan: &IdxScan) -> Result<impl Iterator<Item = (i64, f64)>> {
         Ok(self
             .binned(scan)?
             .map(|(bin, record)| (bin, self.fmt.intensity(record))))
     }
 
-    /// The `_FUNCTNS.INF` channels of a DAT2 or DAT4 function, whose bins are their positions.
     fn channels(&self) -> Option<Columns> {
         matches!(self.fmt, DatFormat::Dat2 | DatFormat::Dat4).then(|| Columns {
             labels: if self.labels.is_empty() {
@@ -311,8 +293,6 @@ impl<'a> Function<'a> {
     }
 }
 
-/// Below this absolute sum, a scan's DAT6 integers or DAT8 multiples of 2^-21 add exactly, in any
-/// order. DAT2 and DAT4 values have no such bound.
 const fn exact_sum_bound(fmt: DatFormat) -> Option<f64> {
     match fmt {
         DatFormat::Dat2 | DatFormat::Dat4 => None,
@@ -330,7 +310,6 @@ fn matrix_cells(nrows: usize, ncols: usize) -> Result<usize> {
         })
 }
 
-/// Decodes every scan of a function into one row of a scans-by-columns matrix.
 pub(super) fn decode_function_matrix(func: &Function<'_>, bins: Bins) -> Result<DecodedMatrix> {
     let (mut lo, mut hi) = (i64::MAX, i64::MIN);
     let mut scan_peaks = Vec::with_capacity(func.scans.len());
@@ -366,13 +345,6 @@ pub(super) fn decode_function_matrix(func: &Function<'_>, bins: Bins) -> Result<
     })
 }
 
-/// Sums the scans within four of the apex into one row, without decoding the full matrix.
-///
-/// The apex is the scan nearest `peak` or, without one, the scan with the largest TIC. One pass
-/// finds the run's bin range and, when ranking by TIC, each scan's exact sum; only scans without
-/// one are decoded into a row. The columns span the whole run, as in [`decode_function_matrix`],
-/// and every sum adds in NumPy's order: a single column pairwise, wider rows one row at a time.
-/// So the row matches summing the full matrix's window bit for bit.
 pub(super) fn decode_plot_spectrum(
     func: &Function<'_>,
     peak: Option<f64>,

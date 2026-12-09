@@ -1,66 +1,30 @@
-//! JCAMP-DX 5.01 writer for an infrared or ultraviolet spectrum, written as `XYDATA` from a neutral [`Spectrum1D`].
-//!
-//! The writer is clean by construction, as [`crate::export::jcamp_nmr`] is. Every label value it writes is a finite
-//! number from the spectrum or a count of its points, the acquisition time as a date, a constant of this module, or
-//! the [`ExportId`] as `##TITLE`. It writes no `$$` comment and no sample name, path or instrument name.
-//!
-//! Every point is written as stored, with `##YFACTOR` scaling it to the label's unit: 1, or 0.01 for a spectrum
-//! stored in percent, whose `##YUNITS` is a fraction. A point stored as `f32` prints in its shortest round-trip form as
-//! an `f32`, and one stored as `f64` in its form as an `f64`, each as a positional decimal ([`jcamp`]), so parsing the
-//! text as the stored type gives back the stored bits.
-//!
-//! `##FIRSTY` is the first data value as printed, parsed and scaled by `##YFACTOR`, as a reader computes it: for an
-//! `f32` point, its shortest decimal, not the longer decimal of the same value widened to `f64`.
-//!
-//! The acquisition time, when the spectrum has one, is `##LONGDATE`, the JCAMP-DX 5 label for a date and time, in
-//! UTC: `YYYY/MM/DD HH:MM:SS +0000`.
-//!
-//! [`self_check`] parses the file again before it is returned, with the check every JCAMP-DX writer shares. It accepts
-//! only this module's labels, in this module's order, each with a value of the kind its label allows, and data lines
-//! of numbers alone whose count matches `##NPOINTS`.
-
 use crate::document::Points;
 use crate::export::id::ExportId;
 use crate::export::jcamp::{self, Allowed, Labels, ORIGIN, OWNER, Writer, optional, required};
 
-/// File name of the spectrum this module writes.
 pub const FILE_NAME: &str = "spectrum.jdx";
 
-/// What the spectrum measures, which sets its x axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Technique {
-    /// Infrared: x in wavenumbers, cm⁻¹.
     Infrared,
-    /// Ultraviolet and visible: x in nanometers.
     UvVis,
 }
 
-/// What each y value is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ordinate {
     Absorbance,
-    /// Transmittance, stored in percent.
     TransmittancePercent,
-    /// Reflectance, stored in percent.
     ReflectancePercent,
-    /// A signal the format gives no unit for.
     Arbitrary,
 }
 
-/// An evenly spaced 1D spectrum: its points as stored, from `first_x` to `last_x`, and when it was acquired.
-///
-/// `PartialEq` compares bits, as [`Points`] does, `first_x` and `last_x` included.
 #[derive(Debug, Clone)]
 pub struct Spectrum1D {
     pub technique: Technique,
     pub ordinate: Ordinate,
-    /// The x value of the first point, in the technique's unit.
     pub first_x: f64,
-    /// The x value of the last point.
     pub last_x: f64,
-    /// Every point as stored.
     pub y: Points,
-    /// When the spectrum was acquired, in seconds since 1970-01-01T00:00:00Z, when the vendor file records it.
     pub acquired_unix: Option<i64>,
 }
 
@@ -75,19 +39,14 @@ impl PartialEq for Spectrum1D {
     }
 }
 
-/// Why a spectrum is withheld. Each reason is this module's own text and names no lab value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Withheld {
-    /// The spectrum has fewer than two points, so it has no x spacing.
     #[error("the spectrum has fewer than two points")]
     TooFewPoints,
-    /// A point or an axis value is not finite, or the axis has no extent.
     #[error("a point or an axis value is not finite, or the axis has no extent")]
     NotFinite,
-    /// The acquisition time falls outside the years 1000 to 9999, which `##LONGDATE` cannot write.
     #[error("the acquisition time falls outside the years 1000 to 9999")]
     DateOutOfRange,
-    /// The written file failed the self-check.
     #[error("the written file failed the self-check: {0}")]
     SelfCheck(&'static str),
 }
@@ -109,7 +68,6 @@ impl Technique {
 }
 
 impl Ordinate {
-    /// `##YUNITS` and the factor that scales a stored value to it.
     const fn y_units(self) -> (&'static str, f64) {
         match self {
             Self::Absorbance => ("ABSORBANCE", 1.0),
@@ -120,8 +78,6 @@ impl Ordinate {
     }
 }
 
-/// `unix` as `YYYY/MM/DD HH:MM:SS +0000`, or `None` outside the years 1000 to 9999. The date is the proleptic
-/// Gregorian calendar's, by Howard Hinnant's `civil_from_days`.
 #[must_use]
 pub fn longdate(unix: i64) -> Option<String> {
     let days = unix.div_euclid(86_400);
@@ -145,8 +101,6 @@ pub fn longdate(unix: i64) -> Option<String> {
     })
 }
 
-/// Whether `value` is a date as [`longdate`] writes it: `YYYY/MM/DD HH:MM:SS +0000`, digits where the pattern has
-/// letters.
 fn is_longdate(value: &str) -> bool {
     const PATTERN: &[u8] = b"dddd/dd/dd dd:dd:dd +0000";
     value.len() == PATTERN.len()
@@ -156,7 +110,6 @@ fn is_longdate(value: &str) -> bool {
         })
 }
 
-/// Writes the spectrum as JCAMP-DX `XYDATA` titled `id`, and checks it.
 pub fn write(spectrum: &Spectrum1D, id: &ExportId) -> Result<Vec<u8>, Withheld> {
     let n = spectrum.y.len();
     if n < 2 {
@@ -215,7 +168,6 @@ pub fn write(spectrum: &Spectrum1D, id: &ExportId) -> Result<Vec<u8>, Withheld> 
     Ok(bytes)
 }
 
-/// Every label this module writes, in order, and what its value may be.
 const LABELS: Labels = Labels {
     ordered: true,
     pages: jcamp::no_ntuples,
@@ -252,8 +204,6 @@ const LABELS: Labels = Labels {
     ],
 };
 
-/// Parses a written file again with the check every JCAMP-DX writer shares ([`jcamp`]), against this module's
-/// labels: each at most once, in this module's order, every one but `##LONGDATE` present.
 pub fn self_check(bytes: &[u8], id: &ExportId) -> Result<(), Withheld> {
     jcamp::self_check(bytes, id, &LABELS).map_err(Withheld::SelfCheck)
 }
@@ -330,8 +280,6 @@ mod first_y_tests {
     use super::*;
     use crate::export::id::{NameKind, NamePart};
 
-    /// `##FIRSTY` equals the first data value as printed, times `##YFACTOR`, for an `f32` and an `f64` first point, in
-    /// absorbance and in percent.
     #[test]
     fn first_y_is_the_first_printed_value_scaled() {
         let id = ExportId::release_name(NameKind::Product, 7, &[NamePart::Serial(1)]);

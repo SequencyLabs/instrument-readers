@@ -1,50 +1,29 @@
-//! Byte-complete parsers for Waters MassLynx non-signal files:
-//! `_HEADER.TXT`, `_extern.inf`, `_inlet.inf`, and `_HISTORY.INF`.
-//!
-//! Every parser assigns every byte from `0` to `data.len()` to a typed [`ByteSpan`] and runs
-//! [`ParsedWatersFile::verify_full_coverage`] before returning. Unknown keys, unknown versions,
-//! unrecognized lines, malformed numbers, invalid encodings, or trailing bytes fail closed with
-//! the exact byte offset.
-
 use crate::binary::{file_name, read_f32_le, read_u16_le, read_u32_le};
 use crate::error::{InstrumentError, Result};
 
 use super::types::{ByteSpan, FieldKind, ParsedWatersFile, StringField, StringRole};
 
-/// Fixed binary header size of `_HISTORY.INF`: `u16` capacity (`512`), `u16` record count,
-/// and two `[u16; 512]` function-to-record index tables.
 const HISTORY_HEADER_LEN: usize = 2052;
-/// Fixed size in bytes of each `_HISTORY.INF` slot (slot 0 heap slack and each processing record).
 const HISTORY_RECORD_LEN: usize = 123;
-/// Expected capacity value at bytes `0..2` of `_HISTORY.INF`.
 const HISTORY_MAX_FUNCTIONS: u16 = 512;
-/// Maximum accepted record count at bytes `2..4` of `_HISTORY.INF` (observed 1 to 6 across 629 files).
 const HISTORY_MAX_RECORDS: u16 = 64;
-/// Byte offset where slot 0 (uninitialized process heap slack) starts in `_HISTORY.INF`.
 const HISTORY_SLACK_START: usize = HISTORY_HEADER_LEN;
-/// Byte offset one past slot 0 (where processing record 1 starts) in `_HISTORY.INF`.
 const HISTORY_SLACK_END: usize = HISTORY_HEADER_LEN + HISTORY_RECORD_LEN;
 
-/// Closed allowlist of Waters MassLynx instrument model names in `_HEADER.TXT`.
 const HEADER_INSTRUMENTS: &[&str] = &["SQ Detector 2", "ZQ", "QDa", "ACQUITY QDa", "SQD2"];
 
-/// Closed allowlist of calibration reference compound names in `_HEADER.TXT` `Cal MS* Params`.
 const CAL_REF_COMPOUNDS: &[&str] = &["", "Naics2", "NaFormatePosES"];
 
-/// Closed allowlist of calibration modes in `_HEADER.TXT` `Cal MS* Params`.
 const CAL_MODES: &[&str] = &["", "STAT", "SCN", "FAST"];
 
-/// Closed allowlist of English three-letter month abbreviations in `_HEADER.TXT` dates.
 const MONTHS: &[&str] = &[
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// Closed allowlist of MassLynx ionization polarities in `_extern.inf`.
 const EXTERN_POLARITIES: &[&str] = &[
     "ES+", "ES-", "AP+", "AP-", "APCI+", "APCI-", "EI+", "EI-", "CI+", "CI-", "ESCI+", "ESCI-",
 ];
 
-/// Closed allowlist of Waters ACE Experimental Record fixed banner/heading lines in `_inlet.inf`.
 const INLET_FIXED_LINES: &[&[u8]] = &[
     b"ACE Experimental Record",
     b"---------------------   Run method parameters   ----------------",
@@ -70,7 +49,6 @@ const INLET_FIXED_LINES: &[&[u8]] = &[
     b"End of experimental record.------------------- Generic Instrument Postrun Report  ---------------",
 ];
 
-/// Value bounds for one numeric field inside a non-empty 123-byte `_HISTORY.INF` processing record.
 #[derive(Clone, Copy)]
 enum HistoryFieldBounds {
     U16 { min: u16, max: u16 },
@@ -78,9 +56,6 @@ enum HistoryFieldBounds {
     F32 { min: f32, max: f32 },
 }
 
-/// Known numeric field spans `(start, end, bounds)` within a non-empty 123-byte `_HISTORY.INF`
-/// record, bounded from all 629 unique files in the corpus. All remaining bytes in a record must
-/// be zero.
 const HISTORY_RECORD_FIELDS: &[(usize, usize, HistoryFieldBounds)] = &[
     (0, 2, HistoryFieldBounds::U16 { min: 1, max: 16 }),
     (10, 12, HistoryFieldBounds::U16 { min: 0, max: 31 }),
@@ -174,8 +149,6 @@ fn err(at: usize, msg: impl Into<String>) -> InstrumentError {
     InstrumentError::InvalidWaters(format!("byte {at}: {}", msg.into()))
 }
 
-/// Splits the next line starting at `pos`, rejecting bare `\r` without `\n`.
-/// Returns `(line_start, content_end, next_pos)`.
 fn next_line(data: &[u8], pos: usize) -> Result<(usize, usize, usize)> {
     let mut i = pos;
     while i < data.len() {
@@ -221,7 +194,6 @@ fn is_ascii_int(s: &str) -> bool {
     is_ascii_uint(rest)
 }
 
-/// Returns whether `s` is a decimal ASCII floating-point literal (rejecting `inf`/`nan` words).
 fn is_ascii_float(s: &str) -> bool {
     if s.is_empty() || !s.is_ascii() {
         return false;
@@ -259,8 +231,6 @@ fn is_ascii_float(s: &str) -> bool {
     i == bytes.len()
 }
 
-/// Recognizes Microsoft CRT `printf` NaN/Inf tokens emitted by MassLynx calibration routines
-/// (for example `-1.#IND00000000000e0` or `1.#INF00000000000e0`).
 fn is_msvc_special_float(s: &str) -> bool {
     let rest = s.strip_prefix(['+', '-']).unwrap_or(s);
     let Some(after_hash) = rest.strip_prefix("1.#") else {
@@ -313,7 +283,6 @@ fn is_hms_time(s: &str, allow_hm_only: bool) -> bool {
         && parts[1..].iter().all(|p| p.len() == 2 && is_ascii_uint(p))
 }
 
-/// Returns whether `s` is an unsigned vial number or Waters plate coordinate (`<plate>:<row>,<well>`).
 fn is_bottle_number(s: &str) -> bool {
     if is_ascii_uint(s) {
         return true;
@@ -329,8 +298,6 @@ fn is_bottle_number(s: &str) -> bool {
     false
 }
 
-/// Parses a Waters MassLynx non-signal file selected by its filename (`_HEADER.TXT`, `_extern.inf`,
-/// `_inlet.inf`, or `_HISTORY.INF`).
 pub(crate) fn parse_file(path: &str, data: &[u8]) -> Result<ParsedWatersFile> {
     match file_name(path).to_ascii_lowercase().as_str() {
         "_header.txt" => parse_header_file(data),
@@ -344,7 +311,6 @@ pub(crate) fn parse_file(path: &str, data: &[u8]) -> Result<ParsedWatersFile> {
     }
 }
 
-/// Parses a Waters MassLynx `_HEADER.TXT` file byte-for-byte against its closed key schema.
 fn parse_header_file(data: &[u8]) -> Result<ParsedWatersFile> {
     if data.is_empty() {
         return Err(err(0, "empty _HEADER.TXT"));
@@ -396,19 +362,14 @@ fn parse_header_file(data: &[u8]) -> Result<ParsedWatersFile> {
     b.finish()
 }
 
-/// What a `_HEADER.TXT` key's value is, by the key alone, so an unknown key fails closed whatever
-/// its value, an empty one included.
 #[derive(Clone, Copy)]
 enum HeaderValue {
-    /// A vendor token checked by its predicate and kept with its role.
     Token(fn(&str) -> bool, StringRole),
-    /// A number checked by its predicate.
     Number(fn(&str) -> bool),
     Ints,
     CalPoly,
     CalParams,
     CalFloats,
-    /// Lab-typed text, masked by its role.
     Masked(StringRole),
 }
 
@@ -638,8 +599,6 @@ fn parse_cal_params(b: &mut SpanBuilder, key: &str, base: usize, val: &str) -> R
     Ok(())
 }
 
-/// Parses a UTF-8 Waters MassLynx `_extern.inf` file byte-for-byte against its closed key and
-/// section schema. A lab's file is GBK, which a caller decodes first.
 fn parse_extern_file(data: &[u8]) -> Result<ParsedWatersFile> {
     if data.is_empty() {
         return Err(err(0, "empty _extern.inf"));
@@ -925,8 +884,6 @@ fn is_extern_calibration(val: &str) -> bool {
     matches!(mode, "Dynamic" | "Static" | "Fast") && is_positive_u32_token(num)
 }
 
-/// Parses a UTF-8 Waters MassLynx `_inlet.inf` (ACE Experimental Record) byte-for-byte against its
-/// closed vendor template schema. A lab's file is Windows-1252, which a caller decodes first.
 fn parse_inlet_file(data: &[u8]) -> Result<ParsedWatersFile> {
     if data.is_empty() {
         return Err(err(0, "empty _inlet.inf"));
@@ -1212,7 +1169,6 @@ fn try_parse_inlet_gradient_count(
     Ok(true)
 }
 
-/// Parses a seven-column tab-separated gradient row (`Time`, `A%`, `B%`, `C%`, `D%`, `Flow`, `Curve`).
 fn try_parse_inlet_gradient_row(
     b: &mut SpanBuilder,
     line_start: usize,
@@ -1327,16 +1283,6 @@ fn try_parse_inlet_injection_volume(
     Ok(true)
 }
 
-/// Parses a Waters MassLynx binary `_HISTORY.INF` file byte-for-byte.
-///
-/// Layout:
-/// - `0..2`: `u16` LE capacity (`512`)
-/// - `2..4`: `u16` LE record count (`1..=64`)
-/// - `4..1028`: `[u16; 512]` LE per-function first-record index (`0..=N`)
-/// - `1028..2052`: `[u16; 512]` LE per-function last-record index (`0..=N`)
-/// - `2052..2175`: 123-byte slot 0 uninitialized process heap slack (masked)
-/// - `2175..2175 + 123 * N`: `N` 123-byte numeric processing-history records (zero or bounded
-///   numeric fields with zero padding everywhere else)
 fn parse_history_file(data: &[u8]) -> Result<ParsedWatersFile> {
     if data.len() < HISTORY_SLACK_END {
         return Err(err(

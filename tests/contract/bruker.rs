@@ -1,5 +1,3 @@
-//! Bruker TopSpin on the contract. Every fixture is synthetic: made-up points and made-up text.
-
 use sequency_instruments::bruker::constants::{NUCLEI, PULSE_PROGRAMS, SOLVENTS};
 use sequency_instruments::bruker::document::{
     BrukerDocument, DropReason, NO_REAL_PART, THREE_D, UNPLACED_SPECTRUM, UNTIMED_FID,
@@ -26,9 +24,6 @@ fn f64_be(values: impl IntoIterator<Item = f64>) -> Vec<u8> {
     values.into_iter().flat_map(f64::to_be_bytes).collect()
 }
 
-/// A 1D experiment in UTF-8: a complex `fid` of 8 points, one processing with `1r`, `1i` and a title, numbers with
-/// leading zeros, exponents and 17 significant digits, a key `jcamp.rs` does not know, a string
-/// outside its table, an identifier, a `$$` stamp, login and path, and an audit trail it drops.
 fn one_d() -> Files {
     let acqus = "##TITLE= Parameter file, TopSpin 4.5.0\n##JCAMPDX= 5.0\n##ORIGIN= Bruker BioSpin GmbH\n\
 ##OWNER= 12\t$$ made-up comment\n$$ 2026-05-29 14:52:03.540 +0800  someone@host\n$$ /made/up/1/acqus\n\
@@ -53,8 +48,6 @@ fn one_d() -> Files {
     ]
 }
 
-/// A 1D experiment in Windows-1252: big-endian `f64` points, a `fid` row padded with zeros to 1024 bytes, and 8-bit
-/// text in a dedicated field, a parameter, a `$$` login and path, an unknown key's name and the title.
 fn one_d_8bit() -> Files {
     let acqus = b"##TITLE= Parameter file\n$$ 2026-05-29 14:52:03 +0800  caf\xe9@host\n$$ /made/up/caf\xe9/1/acqus\n\
 ##$AQ_mod= 3\n##$BYTORDA= 1\n##$DTYPA= 2\n##$INSTRUM= <caf\xe9>\n##$M\xdcKEY= 2.5\n##$NC= 0\n\
@@ -72,8 +65,6 @@ fn one_d_8bit() -> Files {
     ]
 }
 
-/// A 2D experiment: a `ser` of 2 rows of 4 points, and a `2rr` of 2 by 4 points tiled in 2 by 2 submatrices. It builds
-/// no measurement yet.
 fn two_d() -> Files {
     let acqus = "##$AQ_mod= 3\n##$BYTORDA= 0\n##$DTYPA= 0\n##$NC= 0\n##$NUC1= <13C>\n##$SW_h= 100\n\
 ##$TD= 4\n##END=\n";
@@ -92,8 +83,6 @@ fn two_d() -> Files {
     ]
 }
 
-/// A 1D experiment sampled one channel at a time (`AQ_mod` 0, `qf`): a `fid` of 6 real points, which the open writer
-/// takes as a FID of real points, timed by `1 / (2 SW_h)`.
 fn one_d_real() -> Files {
     let acqus =
         "##$AQ_mod= 0\n##$BYTORDA= 0\n##$DTYPA= 0\n##$NC= 0\n##$SW_h= 500\n##$TD= 6\n##END=\n";
@@ -103,14 +92,12 @@ fn one_d_real() -> Files {
     ]
 }
 
-/// [`one_d`] with its `1i` and no `1r`: the processing is withheld as a 1D spectrum with no real part.
 fn one_d_imaginary() -> Files {
     let mut files = one_d();
     files.retain(|(n, _)| n != "pdata/1/1r");
     files
 }
 
-/// The value of `##$key=` in `file`, read here apart from the reader.
 fn header(files: &Files, name: &str, key: &str) -> Option<f64> {
     let (_, bytes) = files.iter().find(|(n, _)| n == name)?;
     let prefix = format!("##${key}= ");
@@ -122,16 +109,6 @@ fn header(files: &Files, name: &str, key: &str) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
-/// What the files declare in their own headers, read here apart from the reader: every FID or `ser` and every
-/// processed spectrum, with its points; and, of those, what the reader's named gaps withhold.
-///
-/// - an FID holds `TD / 2` complex points when `AQ_mod` is 1 or 3, else `TD` real points, in each of the product of
-///   the indirect dimensions' `TD` rows for a `ser`;
-/// - a 1D processing with a `1r` or a `1i` counts as one spectrum of `SI` points; a 2D or 3D one counts each of its
-///   parts, such as `2rr` and `2ii`, as a spectrum holding the product of its axes' `SI`;
-/// - withheld: an FID with no `SW_h` above zero in `acqus`, a `ser` of real points, a 1D processing with no `1r`, a
-///   spectrum with an axis lacking `SF` and `SW_p` above zero and `OFFSET`, and every `ser` and multidimensional
-///   spectrum of an experiment whose `acqu2s` has no `SW_h` above zero, or that has an `acqu3s`.
 fn declared_and_withheld(files: &Files) -> (Counts, Counts) {
     let has = |name: &str| files.iter().any(|(n, _)| n == name);
     let count = |name: &str, key: &str| header(files, name, key).unwrap_or(0.0).max(0.0) as usize;
@@ -219,7 +196,6 @@ impl Format for Bruker {
         vec![one_d(), one_d_8bit(), two_d(), one_d_real()]
     }
 
-    /// The reader, refusing when it drops any file as refused: an accepted read then holds every file it decodes.
     fn read(files: &Files) -> Result<Decoded<BrukerDocument>, String> {
         let refs: Vec<(&str, &[u8])> = files
             .iter()
@@ -239,15 +215,11 @@ impl Format for Bruker {
 
     fn fix_up(_files: &mut Files) {}
 
-    /// What the files declare in their headers ([`declared_and_withheld`]). The harness counts the reader's named gaps
-    /// with the measurements.
     fn declared(files: &Files) -> Counts {
         declared_and_withheld(files).0
     }
 }
 
-/// Every fixture as read writes every measurement, so fidelity checks each: Bruker's `UnsourcedTiming` gap is reached
-/// only by injected probes.
 #[test]
 fn every_bruker_fixture_writes_every_measurement() {
     for files in Bruker::fixtures() {
@@ -319,8 +291,6 @@ fn bruker_topspin_1d_measurement_holds_its_fid_and_spectrum() {
     assert_eq!(e.params.relaxation_delay_s, Some(0.002));
 }
 
-/// Every constant the reader takes for a nucleus, solvent or pulse program is one the open writer's tables hold, so no
-/// sourced value is lost on the way to the open file.
 #[test]
 fn every_sourced_nucleus_solvent_and_pulse_program_reaches_the_open_writer() {
     for value in NUCLEI.iter().map(|e| e.value).filter(|&v| v != "off") {
@@ -337,8 +307,6 @@ fn every_sourced_nucleus_solvent_and_pulse_program_reaches_the_open_writer() {
     }
 }
 
-/// A 2D experiment maps onto the neutral multidimensional type: its `ser` as complex rows, each part of its processed
-/// spectrum on two frequency axes in file name order, and its indirect dimension with the `SW_h` of `acqu2s`.
 #[test]
 fn bruker_topspin_2d_measurement_holds_its_ser_and_parts() {
     let decoded = Bruker::read(&two_d()).unwrap();
@@ -378,8 +346,6 @@ fn bruker_topspin_2d_measurement_holds_its_ser_and_parts() {
     );
 }
 
-/// An indirect dimension with no `FnMODE` is undefined: the reader builds the measurement, with `SW_h` of `acqu2s` as
-/// its width, and the open writer withholds it, since no source gives its row timing.
 #[test]
 fn bruker_topspin_2d_with_no_fn_mode_is_built_and_the_writer_withholds_it() {
     let mut files = two_d();
@@ -397,8 +363,6 @@ fn bruker_topspin_2d_with_no_fn_mode_is_built_and_the_writer_withholds_it() {
     ));
 }
 
-/// With no `SW_h` in `acqu2s`, the `ser` and each 2D part are withheld, by name: TopSpin writes no `ND0` to derive the
-/// width from.
 #[test]
 fn bruker_topspin_2d_with_no_indirect_width_names_its_gap() {
     let mut files = two_d();
@@ -412,7 +376,6 @@ fn bruker_topspin_2d_with_no_indirect_width_names_its_gap() {
     );
 }
 
-/// A `fid` of real points (`AQ_mod` 0) builds a FID of real points, timed by the dwell `1 / (2 SW_h)`.
 #[test]
 fn bruker_topspin_real_fid_is_built() {
     let decoded = Bruker::read(&one_d_real()).unwrap();
@@ -426,8 +389,6 @@ fn bruker_topspin_real_fid_is_built() {
     assert_eq!(fid.dwell_s, 1.0 / 1000.0);
 }
 
-/// With no `SW_h`, the 1D FID's points stay in the document and only the measurement is withheld, by name; with no
-/// `SF`, so is the spectrum.
 #[test]
 fn bruker_topspin_1d_gaps_hold_the_points_and_name_what_is_withheld() {
     let mut files = one_d();
@@ -459,7 +420,6 @@ fn bruker_topspin_1d_gaps_hold_the_points_and_name_what_is_withheld() {
     );
 }
 
-/// A 3D experiment builds no measurement: its `ser` is withheld, by name.
 #[test]
 fn bruker_topspin_3d_names_its_gap() {
     let mut files = two_d();
@@ -476,8 +436,6 @@ fn bruker_topspin_3d_names_its_gap() {
     assert_eq!(names(&decoded.document), [THREE_D.name]);
 }
 
-/// A 1D processing with a `1i` and no `1r` keeps its FID and withholds its spectrum by name, counted once with the
-/// `1i`'s points.
 #[test]
 fn bruker_topspin_withholds_a_lone_1i_by_name() {
     let decoded = Bruker::read(&one_d_imaginary()).unwrap();
@@ -491,7 +449,6 @@ fn bruker_topspin_withholds_a_lone_1i_by_name() {
     assert_eq!(decoded.document.withheld()[0].counts.points, 8);
 }
 
-/// The open writer's 2D gap counts as a gap only for the format `OPEN_WRITER_GAPS` lists it for.
 #[test]
 fn the_open_writer_gap_is_listed_for_bruker_alone() {
     let mut files = two_d();
@@ -506,13 +463,10 @@ fn the_open_writer_gap_is_listed_for_bruker_alone() {
     assert!(e.contains("does not list for Unknown"), "{e}");
 }
 
-/// The name of each withheld FID or spectrum, in order.
 fn names(doc: &BrukerDocument) -> Vec<&'static str> {
     doc.withheld().iter().map(|w| w.name).collect()
 }
 
-/// What the document withholds, by its named gaps, is what the headers say it should, for each fixture and for each
-/// gap fixture: the reader's gaps count as `declared_and_withheld` counts them apart from the reader.
 #[test]
 fn bruker_topspin_withholds_what_its_headers_say() {
     let mut cases = Bruker::fixtures();

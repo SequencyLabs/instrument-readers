@@ -1,9 +1,3 @@
-//! Pure-Rust binary container reader for Mestrelab MestReNova (`.mnova`) documents.
-//!
-//! Parses Qt big-endian data streams, embedded zlib file tables (`flate2`), parameter table rows,
-//! 1D NMR axis records, Bruker `acqus` experiment metadata, measurement byte spans (JPEG 2000
-//! frames and FIDs), and framed 1D JPEG 2000 codestreams ready for image decoding.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use flate2::{Decompress, FlushDecompress, Status};
@@ -25,7 +19,6 @@ const AXIS_VALUES_LEN: usize = 7 * 8;
 const J2K_SOC_SIZ: [u8; 4] = [0xFF, 0x4F, 0xFF, 0x51];
 const ROW_PREFIX: [u8; 12] = [0, 0, 0, 0x0D, 0, 0, 0, 0x05, 0, 0, 0, 0];
 
-/// One file embedded in a MestReNova document's zlib file table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MnovaEmbedded {
     pub name: String,
@@ -37,7 +30,6 @@ pub struct MnovaEmbedded {
     pub text: Vec<u8>,
 }
 
-/// One parameter row from a MestReNova parameter table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MnovaRow {
     pub span: (usize, usize),
@@ -45,11 +37,9 @@ pub struct MnovaRow {
     pub key: Option<String>,
     pub formula: Option<String>,
     pub value: (usize, usize),
-    /// Where the row's other strings sit: its source, its key or formula, and its label.
     pub strings: Vec<(usize, usize)>,
 }
 
-/// One 1D NMR axis record in a MestReNova document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MnovaAxis {
     pub at: usize,
@@ -60,7 +50,6 @@ pub struct MnovaAxis {
 }
 
 impl MnovaAxis {
-    /// Returns `n` chemical shift values in ppm spread across the axis from high to low.
     #[must_use]
     pub fn ppm(&self, n: usize) -> Vec<f64> {
         if n == 0 || self.mhz == 0.0 {
@@ -73,7 +62,6 @@ impl MnovaAxis {
     }
 }
 
-/// One framed 1D JPEG 2000 processed spectrum record extracted from a MestReNova document.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MnovaJ2kFrame {
@@ -89,7 +77,6 @@ pub struct MnovaJ2kFrame {
     pub codestream: Vec<u8>,
 }
 
-/// One Bruker experiment embedded in a MestReNova document.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MnovaSpectrum {
@@ -111,7 +98,6 @@ enum InflateError {
     TooLarge,
 }
 
-/// Scans `content` for every complete zlib stream, returning `(start, end, decompressed)`.
 pub fn zlib_streams(content: &[u8]) -> Vec<(usize, usize, Vec<u8>)> {
     let mut out = Vec::new();
     for i in memchr_iter(0x78, content) {
@@ -127,7 +113,6 @@ pub fn zlib_streams(content: &[u8]) -> Vec<(usize, usize, Vec<u8>)> {
     out
 }
 
-/// Parses every embedded file table in a MestReNova document.
 pub fn parse_embedded(content: &[u8]) -> Result<Vec<MnovaEmbedded>> {
     let scanned = zlib_streams(content);
     let mut cache: BTreeMap<usize, (usize, Vec<u8>)> = scanned
@@ -173,7 +158,6 @@ pub fn parse_embedded(content: &[u8]) -> Result<Vec<MnovaEmbedded>> {
     Ok(found)
 }
 
-/// Parses every parameter table row in a MestReNova document.
 pub fn parse_rows(content: &[u8]) -> Result<Vec<MnovaRow>> {
     let mut found = Vec::new();
     let mut i = 0usize;
@@ -222,7 +206,6 @@ pub fn parse_rows(content: &[u8]) -> Result<Vec<MnovaRow>> {
     Ok(found)
 }
 
-/// Finds every measurement byte span (framed JPEG 2000 spectra and raw FID blocks).
 #[must_use]
 pub fn parse_measurements(content: &[u8]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
@@ -255,7 +238,6 @@ pub fn parse_measurements(content: &[u8]) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Extracts every valid 1D NMR axis record in `content`.
 #[must_use]
 pub fn parse_axes(content: &[u8]) -> Vec<MnovaAxis> {
     memmem::find_iter(content, &[1, 0, 0, 0])
@@ -281,7 +263,6 @@ pub fn parse_axes(content: &[u8]) -> Vec<MnovaAxis> {
         .collect()
 }
 
-/// Extracts every embedded Bruker `acqus` experiment in document order (deduplicated by `(dataset, expno)`).
 #[must_use]
 pub fn parse_spectra(content: &[u8]) -> Vec<MnovaSpectrum> {
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
@@ -301,7 +282,6 @@ pub fn parse_spectra(content: &[u8]) -> Vec<MnovaSpectrum> {
     out
 }
 
-/// Extracts every framed 1D JPEG 2000 spectrum codestream paired with its axis and experiment position.
 #[must_use]
 pub fn parse_j2k_frames(content: &[u8]) -> Vec<MnovaJ2kFrame> {
     let axes = parse_axes(content);
@@ -540,7 +520,6 @@ fn parse_nucleus_utf16be(bytes: &[u8]) -> Option<String> {
     valid_symbol.then_some(s)
 }
 
-/// UTF-16 big-endian, as a parameter row writes each string, each unpaired surrogate as U+FFFD.
 pub fn decode_utf16be(bytes: &[u8]) -> String {
     let (cow, _) = encoding_rs::UTF_16BE.decode_without_bom_handling(bytes);
     cow.into_owned()

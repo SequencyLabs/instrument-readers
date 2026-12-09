@@ -1,6 +1,3 @@
-//! Bruker TopSpin NMR reader: `acqus`/`procs` JCAMP-DX parameters and `1r` binary spectra, and the full measurement
-//! of an experiment directory as one typed document (`document`).
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -32,70 +29,45 @@ pub use types::{
     verify_byte_coverage,
 };
 
-/// Endianness of a Bruker binary `1r` processed spectrum (`BYTORDP`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ByteOrder {
-    /// Little-endian (`BYTORDP = 0`).
     #[default]
     LittleEndian,
-    /// Big-endian (`BYTORDP = 1`).
     BigEndian,
 }
 
-/// Numeric sample representation in a Bruker `1r` binary file (`DTYPP`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum PdataType {
-    /// Signed 32-bit integers (`DTYPP = 0`, four bytes per point).
     #[default]
     Int32,
-    /// IEEE-754 64-bit floats (`DTYPP = 2`, eight bytes per point).
     Float64,
 }
 
-/// Parsed JCAMP-DX parameter table from an `acqus` or `procs` text file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JcampParams {
-    /// Acquisition/processing stamp (`YYYY-MM-DD HH:MM:SS +ZZZZ`), if present in `$$` comments.
     pub timestamp: Option<String>,
-    /// Dataset path preceding `/acqus` in `$$` comments, if present.
     pub data_path: Option<String>,
-    /// Scalar `##KEY=` / `##$KEY=` entries with surrounding `<...>` stripped.
     pub scalars: BTreeMap<String, String>,
-    /// Indexed `##$KEY= (0..N)` array entries as whitespace-split tokens.
     pub arrays: BTreeMap<String, Vec<String>>,
 }
 
-/// Acquisition parameters parsed from a Bruker `acqus` JCAMP-DX file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct AcqusParams {
-    /// Acquisition timestamp (`YYYY-MM-DD HH:MM:SS +ZZZZ`).
     pub acquired_at: Option<String>,
-    /// Observed nucleus (`NUC1`), such as `"1H"` or `"13C"`.
     pub nucleus: String,
-    /// Pulse program name (`PULPROG`), such as `"zg30"`.
     pub pulse_program: String,
-    /// Spectrometer name (`INSTRUM`), such as `"Avance NEO 600"`.
     pub instrument: String,
-    /// Deuterated lock solvent (`SOLVENT`), such as `"CDCl3"` or `"DMSO"`.
     pub solvent: String,
-    /// Number of scans (`NS`).
     pub scans: u32,
-    /// Relaxation delay `D1` (`D[1]`) in seconds.
     pub relaxation_delay_s: f64,
-    /// Transmitter frequency `SFO1` in MHz.
     pub sfo1_mhz: Option<f64>,
-    /// Base spectrometer frequency `BF1` in MHz.
     pub bf1_mhz: Option<f64>,
-    /// Spectral width `SW_h` in Hz.
     pub sw_h_hz: Option<f64>,
-    /// Dataset path from the `$$ .../acqus` header comment.
     pub data_path: Option<String>,
 }
 
 impl AcqusParams {
-    /// The parameters of a document's acquisition, its text read from `review`, the store the reader returned
-    /// beside the document. `acquired_at` is `DATE`, else the stamp of `acqus`'s first `$$` line, each to the second.
     #[must_use]
     pub fn from_acquisition(a: &document::Acquisition, review: &ReviewTexts) -> Self {
         let text = |n: Option<&document::Named>| {
@@ -138,28 +110,18 @@ impl AcqusParams {
     }
 }
 
-/// Processing parameters parsed from a Bruker `procs` JCAMP-DX file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProcsParams {
-    /// Binary byte order (`BYTORDP`: 0 = little-endian, 1 = big-endian).
     pub byte_order: ByteOrder,
-    /// Binary element type (`DTYPP`: 0 = `i32`, 2 = `f64`).
     pub data_type: PdataType,
-    /// Intensity scaling exponent (`NC_proc`): true intensity equals `raw * 2^NC_proc`.
     pub nc_proc: i32,
-    /// Chemical shift at point 0 (high-ppm edge, `OFFSET`).
     pub offset_ppm: Option<f64>,
-    /// Spectrometer reference frequency (`SF`) in MHz.
     pub sf_mhz: Option<f64>,
-    /// Processed spectral width (`SW_p`) in Hz.
     pub sw_p_hz: Option<f64>,
-    /// Number of real points (`SI`).
     pub si: Option<usize>,
-    /// Processed axis nucleus (`AXNUC`), when recorded.
     pub axnuc: Option<String>,
 }
 
-/// Parses any Bruker JCAMP-DX parameter file (`acqus`, `procs`, `acqu2s`, `proc2s`).
 #[must_use]
 pub fn parse_jcamp(text: &str) -> JcampParams {
     let mut out = JcampParams::default();
@@ -222,15 +184,11 @@ pub fn parse_jcamp(text: &str) -> JcampParams {
     out
 }
 
-/// Parses Bruker `acqus` text leniently into [`AcqusParams`], returning empty defaults when fields are absent. It
-/// stays for the MestReNova reader (`mnova::parse_spectra`), whose API cannot refuse an embedded `acqus`.
 #[must_use]
 pub fn parse_acqus_fields(text: &str) -> AcqusParams {
     acqus_from_jcamp(parse_jcamp(text), false)
 }
 
-/// Parses Bruker `acqus` text through the measurement document ([`read_document`]): the byte-complete parser in
-/// `jcamp.rs` reads it, and the reader refuses what that parser refuses or a value outside its domain.
 pub fn parse_acqus(text: &str) -> Result<AcqusParams> {
     let read = read_parts(&[("acqus", text.as_bytes())])?;
     read.document
@@ -287,9 +245,6 @@ fn acqus_from_jcamp(jcamp: JcampParams, fallback_timestamp: bool) -> AcqusParams
     }
 }
 
-/// Parses Bruker `acqus` bytes leniently into [`AcqusParams`], refusing only a file with no JCAMP-DX parameters. It
-/// stays for the cleaner's measurement check (`written::measure`), which reads files the cleaner has masked; a reader
-/// of a dataset uses [`read_document`] or [`parse_acqus`].
 pub fn parse_acqus_bytes(data: &[u8]) -> Result<AcqusParams> {
     let jcamp = parse_jcamp(&decode_text_auto(data));
     if jcamp.scalars.is_empty() && jcamp.arrays.is_empty() && jcamp.timestamp.is_none() {
@@ -300,8 +255,6 @@ pub fn parse_acqus_bytes(data: &[u8]) -> Result<AcqusParams> {
     Ok(acqus_from_jcamp(jcamp, true))
 }
 
-/// Parses Bruker `procs` text leniently into [`ProcsParams`]. It stays for the cleaner's measurement check
-/// (`written::measure`), which reads files the cleaner has masked; a reader of a dataset uses [`read_document`].
 pub fn parse_procs(text: &str) -> Result<ProcsParams> {
     let jcamp = parse_jcamp(text);
     if jcamp.scalars.is_empty() {
@@ -368,16 +321,11 @@ pub fn parse_procs(text: &str) -> Result<ProcsParams> {
     })
 }
 
-/// Parses Bruker `procs` bytes into [`ProcsParams`].
 pub fn parse_procs_bytes(data: &[u8]) -> Result<ProcsParams> {
     let text = decode_text_auto(data);
     parse_procs(&text)
 }
 
-/// The spectrum of a 1D real processed spectrum in `processing`, on a ppm axis in descending order (high ppm first),
-/// as TopSpin stores it and nmrglue's `ppm_scale()` gives it. The axis takes the observe frequency from `SF`, else
-/// `SFO1`, else `BF1`; the width from `SW_h`, else `SW_p`; and the first shift from `SFO1` and `SF` when both are
-/// known, else `OFFSET`.
 fn trace_of(
     processing: &Processing,
     acqus: Option<&AcqusParams>,
@@ -438,8 +386,6 @@ fn trace_of(
     }))
 }
 
-/// Reads `files` (paths relative to an experiment) as one document, failing with the reader's reason when it refuses
-/// any of them.
 fn read_parts(files: &[(&str, &[u8])]) -> Result<Decoded<BrukerDocument>> {
     let read = read_document(files)?;
     for i in 0..files.len() {
@@ -451,7 +397,6 @@ fn read_parts(files: &[(&str, &[u8])]) -> Result<Decoded<BrukerDocument>> {
     Ok(read)
 }
 
-/// The [`InstrumentReading`] of a document: its acquisition, and the 1D real spectrum of `pdata/1` when it holds one.
 fn reading(read: &Decoded<BrukerDocument>) -> Result<InstrumentReading> {
     let (doc, review) = (&read.document, &read.review);
     let acqus = doc
@@ -518,13 +463,10 @@ fn reading(read: &Decoded<BrukerDocument>) -> Result<InstrumentReading> {
     })
 }
 
-/// Builds a metadata-only [`InstrumentReading`] from a Bruker `acqus` byte slice, read through the document.
 pub fn read_acqus(acqus_bytes: &[u8]) -> Result<InstrumentReading> {
     reading(&read_parts(&[("acqus", acqus_bytes)])?)
 }
 
-/// Builds a full [`InstrumentReading`] from optional `acqus`, `procs`, and `1r` byte slices, read through the document
-/// as one experiment's `acqus`, `pdata/1/procs` and `pdata/1/1r`.
 pub fn read_pdata(
     acqus_bytes: Option<&[u8]>,
     procs_bytes: &[u8],
@@ -541,8 +483,6 @@ pub fn read_pdata(
     Ok(out)
 }
 
-/// Reads a Bruker experiment directory (`<exp>/acqus` and optional `<exp>/pdata/1/{procs,1r,title}`), or a
-/// `pdata/<procno>` directory with the `acqus` two levels up, through the document.
 pub fn read_dir(exp_dir: &Path) -> Result<InstrumentReading> {
     let (acqus_path, pdata_dir) = if exp_dir.join("procs").is_file() {
         (
@@ -596,7 +536,6 @@ fn read_optional_file(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// One NMR peak chemical shift in ppm and normalized relative intensity (strictly numeric, no text attributes).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct BrukerPeak {
@@ -604,7 +543,6 @@ pub struct BrukerPeak {
     pub intensity: f64,
 }
 
-/// One NMR integration region (`from_ppm` >= `to_ppm`) and its normalized baseline-subtracted area.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct BrukerIntegral {
@@ -613,8 +551,6 @@ pub struct BrukerIntegral {
     pub area: f64,
 }
 
-/// Extracts top `max_peaks` prominent positive peaks from a 1D NMR `(ppm, signal)` trace, normalized to relative
-/// intensity and sorted descending by chemical shift.
 #[must_use]
 pub fn extract_peaks_from_xy(ppm: &[f64], signal: &[f64], max_peaks: usize) -> Vec<BrukerPeak> {
     if max_peaks == 0 || ppm.len() < 3 || ppm.len() != signal.len() {
@@ -662,8 +598,6 @@ fn normalize_and_cap_peaks(mut peaks: Vec<BrukerPeak>, max_peaks: usize) -> Vec<
     peaks
 }
 
-/// Parses numeric 1D peak positions (`F1` ppm) and normalized intensities from Bruker `pdata/1/peaklist.xml`,
-/// stripping all text, `creator`, `owner`, `source`, `annotation`, `comment`, and `label` attributes.
 pub fn parse_peaklist_xml(data: &[u8], max_peaks: usize) -> Result<Vec<BrukerPeak>> {
     if max_peaks == 0 {
         return Ok(Vec::new());
@@ -697,9 +631,6 @@ pub fn parse_peaklist_xml(data: &[u8], max_peaks: usize) -> Result<Vec<BrukerPea
     Ok(normalize_and_cap_peaks(peaks, max_peaks))
 }
 
-/// Extracts compact numeric 1D NMR peaks from a Bruker dataset, preferring `pdata/1/peaklist.xml` when present
-/// and falling back to prominent peaks over `read_pdata(acqus, procs, data_1r)` when `peaklist.xml` is absent
-/// or empty.
 pub fn extract_peaks(
     peaklist_xml: Option<&[u8]>,
     procs: Option<&[u8]>,
@@ -733,8 +664,6 @@ pub fn extract_peaks(
     Ok(Vec::new())
 }
 
-/// Parses integration regions `(from_ppm, to_ppm)` with `from_ppm > to_ppm` from a Bruker `pdata/1/intrng` file,
-/// ignoring the TopSpin scale header line and any non-numeric text.
 pub fn parse_intrng(data: &[u8]) -> Result<Vec<(f64, f64)>> {
     let text = decode_text_auto(data);
     let mut regions = Vec::new();
@@ -758,7 +687,6 @@ pub fn parse_intrng(data: &[u8]) -> Result<Vec<(f64, f64)>> {
     Ok(regions)
 }
 
-/// Extracts normalized baseline-subtracted integration regions from Bruker `pdata/1/intrng` over `read_pdata`.
 pub fn extract_integrals(
     intrng: &[u8],
     procs: &[u8],
@@ -791,9 +719,6 @@ pub fn extract_integrals(
     Ok(out)
 }
 
-/// Integrates signal intensity between `lo` and `hi` ppm after subtracting median flank baseline.
-///
-/// Mirrors `sequency_lab_data.instruments.bruker.integral`.
 #[must_use]
 pub fn integral(points: &[(f64, f64)], lo: f64, hi: f64, flank: f64) -> f64 {
     let mut flanks: Vec<f64> = points
@@ -811,9 +736,6 @@ pub fn integral(points: &[(f64, f64)], lo: f64, hi: f64, flank: f64) -> f64 {
         .sum()
 }
 
-/// Computes the intensity-weighted chemical shift center of the tallest signal in `[lo, hi]` ppm.
-///
-/// Mirrors `sequency_lab_data.instruments.bruker.multiplet_center`.
 #[must_use]
 pub fn multiplet_center(points: &[(f64, f64)], lo: f64, hi: f64, half_width: f64) -> Option<f64> {
     let mut top_ppm = None;
@@ -838,8 +760,6 @@ pub fn multiplet_center(points: &[(f64, f64)], lo: f64, hi: f64, half_width: f64
     (y_sum != 0.0).then_some(weighted_sum / y_sum)
 }
 
-/// Every stored point of a Bruker signal file, a `fid`, `ser` or processed spectrum, in file order, as
-/// `BYTORDA`/`BYTORDP` and `DTYPA`/`DTYPP` give them.
 fn decode_samples(data: &[u8], byte_order: ByteOrder, data_type: PdataType) -> Result<Vec<f64>> {
     match data_type {
         PdataType::Int32 => {

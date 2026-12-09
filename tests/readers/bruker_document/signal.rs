@@ -1,9 +1,5 @@
-//! The `fid`, `ser` and processed spectra decode at the sizes, storage and positions their headers declare, and a file that disagrees is refused.
-
 use super::*;
 
-/// `acqus` `TD` 200 declares one row of 100 complex points, padded to 1024 bytes, and `NC` 2 scales each by 4. Each
-/// `procs` `SI` declares its spectrum's points, and `NC_proc` -1 halves them; spectra come in name order.
 #[test]
 fn one_d_fid_and_every_procno_decode_at_the_counts_their_headers_declare() {
     let Decoded {
@@ -100,8 +96,6 @@ fn one_d_fid_and_every_procno_decode_at_the_counts_their_headers_declare() {
     );
 }
 
-/// 2D: a `ser` of big-endian `f64` rows padded to 1024 bytes, `TD` 6 in F2 and 3 rows from `acqu2s`, and a `2rr`,
-/// `2ri`, `2ir` and `2ii` of 4 by 8 points tiled in 2 by 4 submatrices.
 fn two_d() -> Vec<(&'static str, Vec<u8>)> {
     let acqus = "##$BYTORDA= 1\n##$DTYPA= 2\n##$NC= 0\n##$NUC1= <13C>\n##$PULPROG= <hsqcedetgp>\n\
 ##$SOLVENT= <a lab mix>\n##$AQ_mod= 3\n##$TD= 6\n##$SFO1= 150.9\n##$GRPDLY= 76\n##END=\n";
@@ -138,8 +132,6 @@ fn two_d() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// `acqu2s` `TD` 3 declares 3 rows and `acqus` `TD` 6 declares 3 complex points in each. `proc2s` `SI` 4 and `procs`
-/// `SI` 8 declare 4 rows of 8 points, stored in submatrices in row-major order of the grid, each row-major within.
 #[test]
 fn two_d_ser_rows_and_tiled_spectra_decode_in_position() {
     let Decoded {
@@ -202,8 +194,6 @@ fn two_d_ser_rows_and_tiled_spectra_decode_in_position() {
     );
 }
 
-/// A `fid` of `TD` 100 `i32` values padded to one 1,024-byte block, with 256 values other than zero: the 156 after
-/// the row's `TD` values are not points of it, so the reader refuses the file rather than drop or carry them.
 #[test]
 fn bytes_other_than_zero_after_a_rows_values_are_refused() {
     let mut files = one_d();
@@ -278,8 +268,6 @@ fn sizes_and_storage_other_than_the_headers_declare_are_refused() {
     refused(&hot, "a parameter outside its domain in acqus: TE");
 }
 
-/// `2^NC` must keep every point exactly: a product that overflows to infinity or rounds below the smallest `f64` is
-/// refused, as is a stored point that is not a finite number. Nothing is clamped or rounded.
 #[test]
 fn a_point_the_scaling_does_not_keep_exactly_is_refused() {
     let acqus = |nc: i32| {
@@ -311,10 +299,6 @@ fn a_point_the_scaling_does_not_keep_exactly_is_refused() {
     );
 }
 
-/// A `2rr` of 4 rows of 9 points (`proc2s` and `procs` `SI`) in submatrices of 2 by 3 holds `0..36` in file order. The
-/// expected array is nmrglue 0.12's `bruker.reorder_submatrix(arange(36), (4, 9), (2, 3))`: the 2 by 3 grid of
-/// submatrices in row-major order, F1 slowest. Its grid and blocks are not square, so reading the grid column-major, or
-/// swapping the axes of a block, gives a different array.
 #[test]
 fn submatrices_untile_as_nmrglue_reorders_them() {
     let files = vec![
@@ -372,8 +356,6 @@ fn a_directory_reads_the_same_as_its_files_and_paths_ignore_case() {
     assert_eq!(upper_doc, read(&one_d()).unwrap());
 }
 
-/// A 3D `3rrr` of 2 by 2 by 4 points (`proc3s`, `proc2s`, `procs` `SI`), tiled in submatrices of 1 by 2 by 2, untiles
-/// to the position of each point, and a `1r` beside it reads with `procs` alone.
 #[test]
 fn a_three_d_spectrum_untiles_every_axis() {
     let (n3, n2, n1, x3, x2, x1): (i32, i32, i32, i32, i32, i32) = (2, 2, 4, 1, 2, 2);
@@ -419,10 +401,6 @@ fn a_three_d_spectrum_untiles_every_axis() {
     );
 }
 
-/// `AQ_mod` 0 (`qf`) and 2 (`qseq`) store real points, one per stored value, as nmrglue's `guess_shape` reads them, so
-/// an odd `TD` is a whole row. `AQ_mod` 1 (`qsim`) pairs them as complex points, as 3 (`DQD`) does.
-/// `AQ_mod` reads through one table, which is its domain and its refusal: a code the table lacks refuses `acqus`, and
-/// with it the read when nothing else is left.
 #[test]
 fn an_aq_mod_outside_its_table_refuses_acqus() {
     for code in ["4", "-1", "7"] {
@@ -472,8 +450,6 @@ fn real_acquisition_modes_decode_one_point_per_value() {
     );
 }
 
-/// When `acqus` `TD` is 0, `acqu` `TD` gives the row only when it fits the file exactly, and the document records that
-/// it came from `acqu`. When it does not fit, the `fid` alone is refused and the rest of the experiment still reads.
 #[test]
 fn a_td_of_zero_takes_acqu_td_only_when_it_fits() {
     let acqus = ACQUS_1D.replace("TD= 200", "TD= 0");

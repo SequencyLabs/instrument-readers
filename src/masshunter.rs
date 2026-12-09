@@ -1,7 +1,3 @@
-//! Pure-Rust reader for Agilent MassHunter `.d` LC-MS runs (`MSScan.bin`, `MSScan.xsd`,
-//! `MSTS.xml`, `MSMassCal.bin`, `DefaultMassCal.xml`, and `MSProfile.bin` RLE segments), the XML files that
-//! describe a run, and worklists (`.wkl`).
-
 use std::collections::BTreeMap;
 
 use crate::binary::{
@@ -35,29 +31,19 @@ const MAX_SPECTRUM_BLOCKS: usize = 8;
 const MAX_RLE_POINTS: u32 = 0x00FF_FFFF;
 const PROFILE_FORMAT_ID: i64 = 1;
 const PEAK_FORMAT_ID: i64 = 2;
-/// Centroid peak bytes per point in `MSPeak.bin`: one `f64` X value and one `f32` Y intensity (SoA).
 pub const PEAK_BYTES_PER_POINT: usize = 12;
 const RUN_LENGTH_MARKER: u32 = 0x90;
 
-/// One MS1 profile scan parsed from `MSScan.bin` with its 10-double mass calibration row.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
 pub struct MassHunterScan {
-    /// Retention time in minutes.
     pub minutes: f64,
-    /// Ion polarity (`"+"` or `"-"`).
     pub polarity: String,
-    /// Total ion current recorded in `MSScan.bin`.
     pub tic: f64,
-    /// Byte offset of the profile segment in `MSProfile.bin`.
     pub offset: u64,
-    /// Byte length of the profile segment in `MSProfile.bin`.
     pub length: u64,
-    /// Number of flight-time grid points in the profile segment.
     pub points: u32,
-    /// Ten mass calibration doubles (`[coeff, base, left, right, c0..c5]`).
     pub calibration: [f64; 10],
-    /// Polynomial `ValueUseFlags` bitmask for this scan's calibration ID, if any.
     pub flags: Option<u64>,
 }
 
@@ -202,8 +188,6 @@ type SchemaMap = BTreeMap<String, Vec<(String, String)>>;
 type CalibrationSet = (Vec<[f64; 10]>, BTreeMap<i64, u64>);
 type DefaultMassCal = (BTreeMap<i64, [f64; 10]>, BTreeMap<i64, u64>);
 
-/// Reads an Agilent MassHunter `.d` file bundle into a unified [`InstrumentReading`] with
-/// per-polarity TIC traces.
 pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     let find = |want: &str| {
         files
@@ -265,20 +249,15 @@ pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
     })
 }
 
-/// The size of one scan record of `MSScan.bin` with one `SpectrumParamsType` block, as `MSScan.xsd` lays it out.
 pub fn scan_record_size(msscan_xsd: &[u8]) -> Result<usize> {
     Ok(resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?.full_rec)
 }
 
-/// The scalar prefix size and per-`SpectrumParamsType` block size of one scan record of `MSScan.bin`,
-/// as `MSScan.xsd` lays it out. A record with `n` spectrum blocks has byte size `scalar + n * block`.
 pub fn scan_record_sizes(msscan_xsd: &[u8]) -> Result<(usize, usize)> {
     let layout = resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?;
     Ok((layout.scalar_size, layout.block_size))
 }
 
-/// Where each profile scan `MSScan.bin` lists sits in `MSProfile.bin`, of every MS level, by its offset and byte count:
-/// the scan index, read with `MSScan.xsd` and, when there is one, `MSTS.xml`, with no calibration.
 pub fn profile_spans(
     msscan_bin: &[u8],
     msscan_xsd: &[u8],
@@ -311,10 +290,6 @@ pub fn profile_spans(
     Ok(spans)
 }
 
-/// Where each centroid peak scan `MSScan.bin` lists sits in `MSPeak.bin`, of every MS level, by its
-/// offset and byte count, verifying that every centroid scan stores `PointCount * 12` bytes
-/// (`PointCount` `f64` X values followed by `PointCount` `f32` Y intensities). Empty scans
-/// (`PointCount == 0 && ByteCount == 0 && SpectrumOffset == 0`) occupy no bytes in `MSPeak.bin`.
 pub fn peak_spans(
     msscan_bin: &[u8],
     msscan_xsd: &[u8],
@@ -363,8 +338,6 @@ pub fn peak_spans(
     Ok(spans)
 }
 
-/// Parses `MSScan.bin` (with `MSScan.xsd`, optional `MSTS.xml`, `MSMassCal.bin`, and
-/// `DefaultMassCal.xml`) into ordered MS1 profile scans with per-scan calibration.
 pub fn parse_profile_scans(
     msscan_bin: &[u8],
     msscan_xsd: &[u8],
@@ -473,14 +446,8 @@ pub fn parse_profile_scans(
     Ok(scans)
 }
 
-/// The bytes before `MSProfile.bin`'s first scan.
 pub const PROFILE_HEADER: usize = 68;
 
-/// Where each scan of `MSProfile.bin` sits, walking the file from its header (`PROFILE_HEADER`): each scan is its
-/// flight-time axis, its point count, then a run-length stream, which ends where the next scan starts, at the same
-/// flight-time step and run-length marker, or where the file does. A stream leaves its last zeros out, so it can end
-/// before it has given every point. Where the first scan starts that is not run-length encoded, or whose stream is
-/// malformed, when one is.
 pub fn profile_blocks(data: &[u8]) -> std::result::Result<Vec<(usize, usize)>, usize> {
     let mut at = PROFILE_HEADER;
     let mut out = Vec::new();
@@ -492,13 +459,11 @@ pub fn profile_blocks(data: &[u8]) -> std::result::Result<Vec<(usize, usize)>, u
     Ok(out)
 }
 
-/// Whether a scan of flight-time step `step` and point count `points` starts at `at`.
 fn starts_scan(data: &[u8], at: usize, step: &[u8], points: u32) -> bool {
     data.get(at + 8..at + 16) == Some(step)
         && read_u32_le(data, at + 16) == Some(points | (RUN_LENGTH_MARKER << 24))
 }
 
-/// Where the run-length-encoded scan that starts at `start` ends, as `decode_profile_spectrum` reads it.
 fn profile_block_end(data: &[u8], start: usize) -> Option<usize> {
     let step = data.get(start.checked_add(8)?..start + 16)?;
     let word = read_u32_le(data, start + 16)?;
@@ -534,8 +499,6 @@ fn profile_block_end(data: &[u8], start: usize) -> Option<usize> {
     (offset <= data.len()).then_some(offset)
 }
 
-/// Decompresses a single run-length-encoded `MSProfile.bin` segment and calibrates its nonzero
-/// `(m/z, intensity)` points.
 pub fn decode_profile_spectrum(
     segment: &[u8],
     num_points: u32,

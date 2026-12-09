@@ -1,9 +1,6 @@
-//! The person fields of a LabSolutions `.lcd`: each `File Property` stream's property whose key names a person
-//! (`PERSONAL`), such as its operator or its creator.
 use super::{MaskEncoding, Value, ole, pattern, personal_re};
 use crate::written::Error;
 
-/// Each property of a `File Property` stream whose key names a person, as (start, end) in the stream.
 fn spans(data: &[u8]) -> Vec<(usize, usize)> {
     let properties = pattern!(regex::bytes::Regex, r"(?-u)<(\w+)>([^<]*)</(\w+)>");
     let personal = personal_re();

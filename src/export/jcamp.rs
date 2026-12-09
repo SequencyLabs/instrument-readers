@@ -1,40 +1,21 @@
-//! What the JCAMP-DX writers share: how a number prints and parses, how a label and a data block are written, and the
-//! one self-check every written file passes before it is returned.
-//!
-//! Every number prints as a positional decimal, never in exponent form: `0.0000001`, not `1e-7`. JCAMP-DX readers
-//! tokenize data lines by character, and some read `e` as a compressed digit: the Python `jcamp` 1.2.2 reader reads
-//! `1e-7` as three values, `1`, `-5` and `-7`. An `f64` prints in its shortest round-trip form ([`format_f64`]) and
-//! an `f32` in its own ([`format_f32`]), so parsing the text as the same type gives back the stored bits. A value very
-//! large or very small prints long: `5e-324` takes 326 characters, and has a data line to itself, past the 80-character
-//! line limit.
-
 use crate::document::Points;
 use crate::export::id::ExportId;
 
-/// `##ORIGIN` of every file the JCAMP-DX writers write.
 pub const ORIGIN: &str = "Sequency Labs";
-/// `##OWNER` of every file the JCAMP-DX writers write.
 pub const OWNER: &str = "Sequency Labs";
 
 const LINE_LIMIT: usize = 80;
 
-/// Formats a finite `f64` as a positional decimal that parses back to the same bits, sign of zero included: an
-/// integer as an integer, such as `4000`, and any other value in its shortest round-trip form, such as
-/// `400.1324709` or `0.0000001`.
 #[must_use]
 pub fn format_f64(v: f64) -> String {
     format!("{v}")
 }
 
-/// Formats a finite `f32` as a positional decimal that parses as an `f32` back to the same bits: its shortest
-/// round-trip form as an `f32`, such as `0.1` or `0.0000001`, not the longer form of the same value widened to `f64`.
 #[must_use]
 pub fn format_f32(v: f32) -> String {
     format!("{v}")
 }
 
-/// Parses a number the writers print: an optional `-`, digits, and an optional `.` followed by digits. Refuses an
-/// exponent, a `+` and any other character, and a value that is not finite.
 #[must_use]
 pub fn parse_number(text: &str) -> Option<f64> {
     let digits = text.strip_prefix('-').unwrap_or(text);
@@ -49,13 +30,10 @@ pub fn parse_number(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Point `i` of `points` as a reader gets it: its printed form parsed back, scaled by `factor`, as a writer gives a
-/// `##FIRST` or `##LAST`. `None` when the result is not finite.
 pub(crate) fn scaled_first(points: &Points, i: usize, factor: f64) -> Option<f64> {
     Some(parse_number(&point_text(points, i))? * factor).filter(|v| v.is_finite())
 }
 
-/// Point `i` of `points` in its stored type's shortest positional form.
 pub(crate) fn point_text(points: &Points, i: usize) -> String {
     match points {
         Points::F32(v) => format_f32(v[i]),
@@ -63,7 +41,6 @@ pub(crate) fn point_text(points: &Points, i: usize) -> String {
     }
 }
 
-/// Builds a file's text, label by label. A non-finite number marks the file unwritable instead of being printed.
 pub(crate) struct Writer {
     out: String,
     finite: bool,
@@ -101,8 +78,6 @@ impl Writer {
         self.label(label, &text.join(", "));
     }
 
-    /// Writes `n` values as `(X++(Y..Y))` data lines: each line the x value of its first point, then as many values as
-    /// fit in the line limit, at least one.
     pub(crate) fn data(&mut self, n: usize, x: impl Fn(usize) -> f64, y: impl Fn(usize) -> String) {
         let mut i = 0;
         while i < n {
@@ -127,28 +102,21 @@ impl Writer {
         }
     }
 
-    /// The file's bytes, or `None` when a number was not finite.
     pub(crate) fn finish(self) -> Option<Vec<u8>> {
         self.finite.then(|| self.out.into_bytes())
     }
 }
 
-/// What a label's value may be.
 #[derive(Clone, Copy)]
 pub(crate) enum Allowed {
-    /// The file's [`ExportId`].
     Id,
     Empty,
-    /// One number, as [`parse_number`] reads it.
     Number,
-    /// Numbers separated by `, `.
     Numbers,
     Const(&'static [&'static str]),
-    /// A value this check accepts, such as a closed-table entry or a date.
     Check(fn(&str) -> bool),
 }
 
-/// A label a writer writes, what its value may be, and whether every file must hold it.
 #[derive(Clone, Copy)]
 pub(crate) struct Label {
     pub name: &'static str,
@@ -156,7 +124,6 @@ pub(crate) struct Label {
     pub required: bool,
 }
 
-/// A label every file holds.
 pub(crate) const fn required(name: &'static str, value: Allowed) -> Label {
     Label {
         name,
@@ -165,7 +132,6 @@ pub(crate) const fn required(name: &'static str, value: Allowed) -> Label {
     }
 }
 
-/// A label a file may leave out.
 pub(crate) const fn optional(name: &'static str, value: Allowed) -> Label {
     Label {
         name,
@@ -174,40 +140,22 @@ pub(crate) const fn optional(name: &'static str, value: Allowed) -> Label {
     }
 }
 
-/// The labels a writer writes. When `ordered`, each label appears at most once and in the list's order; otherwise a
-/// label may appear anywhere and repeat.
 pub(crate) struct Labels {
     pub list: &'static [Label],
     pub ordered: bool,
-    /// The data blocks an NTUPLES file holds, and the points each holds, from its `##VAR_DIM`. `None` refuses the
-    /// `##VAR_DIM`.
     pub pages: fn(&[usize]) -> Option<Pages>,
 }
 
-/// How many data blocks an NTUPLES file holds, and how many points each holds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Pages {
     pub blocks: usize,
     pub points: usize,
 }
 
-/// The pages rule of a writer that writes no `##VAR_DIM`.
 pub(crate) const fn no_ntuples(_: &[usize]) -> Option<Pages> {
     None
 }
 
-/// Parses a written file again and accepts it only when:
-/// - it is printable ASCII lines that end in `\n`, with no `$$` comment;
-/// - its first line is `##TITLE=` with the file's ID, and its last is `##END=`;
-/// - every label is in `labels`, with a value of the kind the label allows, in the list's order when it is ordered,
-///   and every required label is present;
-/// - every other line is a data line after `##XYDATA=` or `##DATA TABLE=`, of positional numbers alone, an x value
-///   then y values;
-/// - each data block holds as many y values as the `##NPOINTS=` before it;
-/// - a file with a `##VAR_DIM=` holds as many data blocks, each of as many points, as `labels.pages` reads from it,
-///   and a file without one holds a single data block.
-///
-/// The reason it refuses is this module's own text and names no value from the file.
 pub(crate) fn self_check(bytes: &[u8], id: &ExportId, labels: &Labels) -> Result<(), &'static str> {
     if !bytes
         .iter()

@@ -1,10 +1,7 @@
-//! Walking an `MSProfile.bin` by its scans, as its layout check does (`written::signal`).
-
 #![allow(clippy::unwrap_used)]
 
 use sequency_instruments::masshunter::{PROFILE_HEADER, profile_blocks};
 
-/// A run-length-encoded scan of `points` points, at a flight-time step of 0.25, holding `stream`.
 fn scan(points: u32, stream: &[i32]) -> Vec<u8> {
     [
         &18_472.0f64.to_le_bytes()[..],
@@ -19,9 +16,6 @@ fn scan(points: u32, stream: &[i32]) -> Vec<u8> {
     .concat()
 }
 
-/// Each scan ends where the next of its step and point count starts, even one that leaves its last zeros out, and the last where the file
-/// does; a scan that is not run-length encoded, or whose stream gives more points than its scan has, is where the walk
-/// stops.
 #[test]
 fn a_profile_is_walked_scan_by_scan_and_one_that_cannot_be_is_not() {
     let full = scan(6, &[7, 0, 9, 1, 2, 3]);

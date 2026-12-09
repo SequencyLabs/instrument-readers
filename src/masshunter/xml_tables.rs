@@ -1,5 +1,3 @@
-//! Static closed-schema tables for Agilent MassHunter XML documents (23 outer + 9 embedded schemas).
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ValueRule {
     Container,
@@ -13,7 +11,6 @@ pub(super) enum ValueRule {
     Keyed,
 }
 
-/// Closed set of vendor template XML comments observed in Agilent MassHunter XML files.
 pub(super) const KNOWN_COMMENTS: &[&str] = &[
     "0=no, 1=yes",
     "AcqSoftwareVersion - Acquisition software version information like \"B.05.00 B5019.0\"",
@@ -39,12 +36,9 @@ pub(super) const KNOWN_COMMENTS: &[&str] = &[
     "start time in minutes",
 ];
 
-/// Known vendor XML template comment that contains a developer's personal name and must be masked.
 pub(super) const XMLSPY_DEVELOPER_COMMENT: &str =
     "edited with XML Spy v4.4 U (http://www.xmlspy.com) by Malini Srikantarajeurs (private)";
 
-/// Closed set of `(root_tag, element_path)` rules across all 23 outer and 9 embedded MassHunter XML schemas.
-/// Sorted for binary search. For `Method`, recursive `ParameterSet` subtrees normalize to `ParameterSet/...`.
 pub(super) const ELEMENT_RULES: &[(&str, &str, ValueRule)] = &[
     ("ActualsDef", "ActualsDef", ValueRule::Container),
     ("ActualsDef", "ActualsDef/Actuals", ValueRule::Container),
@@ -2739,8 +2733,6 @@ pub(super) const ELEMENT_RULES: &[(&str, &str, ValueRule)] = &[
     ("VwdMethod", "VwdMethod/UVLampRequired", ValueRule::Number),
 ];
 
-/// Closed set of `(root_tag, element_path/@attr)` rules across all MassHunter XML schemas.
-/// Sorted for binary search.
 pub(super) const ATTR_RULES: &[(&str, &str, ValueRule)] = &[
     (
         "ActualsDef",
@@ -3044,7 +3036,6 @@ pub(super) const ATTR_RULES: &[(&str, &str, ValueRule)] = &[
     ("VwdMethod", "VwdMethod/@schemaVersion", ValueRule::Vendor),
 ];
 
-/// Closed set of `SampleInfo/Field/Name` system keys and their semantic roles.
 pub(super) const SAMPLE_INFO_FIELDS: &[(&str, ValueRule)] = &[
     ("AcqTime", ValueRule::Number),
     ("Balance Override", ValueRule::Vendor),
@@ -3077,7 +3068,6 @@ pub(super) const SAMPLE_INFO_FIELDS: &[(&str, ValueRule)] = &[
     ("Wt/Vol", ValueRule::Number),
 ];
 
-/// Closed set of `Method` (`qualitative.xml` / `bioconfirm.xml`) `Parameter/@id` keys, sorted for binary search.
 pub(super) const METHOD_PARAM_IDS: &[&str] = &[
     "AbsoluteAbundanceFilter",
     "AbsoluteMassTolerance",
@@ -3747,8 +3737,6 @@ pub(super) const METHOD_PARAM_IDS: &[&str] = &[
     "msMsMassCoeffPpm",
 ];
 
-/// `Method` `Parameter/@id` keys mapped to their semantic value rule. Parameters outside the path,
-/// lab-typed, localized, and closed-enum sets default strictly to `ValueRule::Number`.
 pub(super) fn method_param_value_rule(id: &str) -> ValueRule {
     if matches!(
         id,

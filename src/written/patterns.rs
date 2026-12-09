@@ -1,7 +1,4 @@
 pub(super) const CHROMELEON: &str = r#"(?-u)((?:Name|Url|Filename|<UserName value)=")([^"]*)(")"#;
-/// Whether the bytes before a field name a person: a user, an operator, an owner and the like, or a signer, a
-/// signature or what a person signed. `sign` starts a word or a camel-case part, so a "Signal" or a "Designer" is not
-/// one.
 pub(super) const PERSONAL: &str = r#"(?i-u)user|operator|owner|creator|login|submitter|analyst|(?:\b|_)sign(?:ed|er|ature)|(?-i:[a-z]Sign(?:ed|er|ature))"#;
 pub(super) const MFX_FILE: &str =
     r#"(?-u)(<File Path=")([^"]+)(" IdentifierAlgorithm="MD5" Identifier=")([0-9a-fA-F]{32})(")"#;

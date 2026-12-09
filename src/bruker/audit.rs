@@ -1,13 +1,8 @@
-//! The MD5 a TopSpin audit trail (`audita.txt`, `auditp.txt`) gives itself, on the line after `$$ hash MD5`, as 16
-//! hex bytes separated by spaces. It is the MD5 of every byte before the `##END=` line, with each CRLF read as LF, so
-//! masking a person field in an entry changes it.
 use md5::Digest;
 
 const LABEL: &[u8] = b"$$ hash MD5";
 const HEX: usize = 16 * 3 - 1;
 
-/// Where the audit hash of `data` sits, and where the bytes it hashes end (the `##END=` line), or None when `data`
-/// has no audit hash, or no `##END=` line before it.
 #[must_use]
 pub fn audit_hash(data: &[u8]) -> Option<(std::ops::Range<usize>, usize)> {
     let label = find(data, LABEL)?;
@@ -34,8 +29,6 @@ pub fn audit_hash(data: &[u8]) -> Option<(std::ops::Range<usize>, usize)> {
         .then_some((start..start + HEX, end))
 }
 
-/// `data` with its audit hash made that of its bytes as they are now, such as once a person field in it is masked:
-/// the same length, in the hash's own case. None when `data` has no audit hash (`audit_hash`).
 #[must_use]
 pub fn rehash_audit(data: &[u8]) -> Option<Vec<u8>> {
     let (span, end) = audit_hash(data)?;

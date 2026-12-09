@@ -1,12 +1,3 @@
-//! ANDI chromatography export goldens: what the writer writes for synthetic detector channels, for
-//! `tests/python/test_andi_reader.py`, which reads them with scipy's netCDF reader. This test also reads each golden
-//! back through this crate's own ANDI reader, [`sequency_instruments::andi`], bit for bit.
-//!
-//! Every value here is synthetic, and every value and time is exactly a `float`, the only type the writer writes. The
-//! goldens hold `-0.0`, subnormals and extremes, evenly spaced and listed times in minutes and seconds, each written in
-//! its stored unit, an interval of 0.25 s held as a float in minutes, a channel with and without an injection time,
-//! and missing points, NaN, which the writer writes as netCDF's default fill.
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -22,7 +13,6 @@ fn id() -> ExportId {
     ExportId::release_name(NameKind::Product, 0xA2D1, &[NamePart::Serial(1)])
 }
 
-/// Evenly spaced times in `unit`, each scalar as stored.
 fn uniform(unit: Unit, delay: f64, interval: f64, run_length: f64) -> Times {
     Times {
         unit: StoredUnit::Named(unit),
@@ -33,7 +23,6 @@ fn uniform(unit: Unit, delay: f64, interval: f64, run_length: f64) -> Times {
     }
 }
 
-/// Listed times in `unit`, the delay the first, with the interval and run length as stored.
 fn listed(unit: Unit, t: Vec<f64>, interval: f64, run_length: f64) -> Times {
     Times {
         unit: StoredUnit::Named(unit),
@@ -44,7 +33,6 @@ fn listed(unit: Unit, t: Vec<f64>, interval: f64, run_length: f64) -> Times {
     }
 }
 
-/// The injection volume `text` writes, a decimal the template's amounts admit.
 fn volume(text: &[u8]) -> Option<Decimal> {
     Some(
         Decimal::parse(
@@ -62,7 +50,6 @@ fn wide(v: &[f32]) -> Vec<f64> {
     v.iter().map(|&p| f64::from(p)).collect()
 }
 
-/// The goldens: each file's name and the channel it is written from.
 fn cases() -> Vec<(String, Channel)> {
     let mut uv = vec![
         1.0e-7_f32,
@@ -210,7 +197,6 @@ fn cases() -> Vec<(String, Channel)> {
     ]
 }
 
-/// `v` as the `float` the writer writes for it: the fill for NaN.
 #[allow(clippy::cast_possible_truncation)]
 fn f32_bits(v: f64) -> u32 {
     if v.is_nan() {
@@ -268,8 +254,6 @@ fn expected(c: &Channel) -> serde_json::Value {
     })
 }
 
-/// `tests/andi` holds what the writer writes now, and what a reader should find in it. This writes them, then fails
-/// when that changed them: check the change and commit it.
 #[test]
 fn andi_goldens_are_current() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/andi");
@@ -296,8 +280,6 @@ fn andi_goldens_are_current() {
     );
 }
 
-/// The crate's own ANDI reader reads every golden back to the channel it was written from, bit for bit: its detector,
-/// unit and points, and its times in the unit the file stores them in, each as stored.
 #[test]
 fn the_crate_reader_reads_every_golden_back() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/andi");
@@ -325,8 +307,6 @@ fn the_crate_reader_reads_every_golden_back() {
     }
 }
 
-/// A point that is not exactly a `float` withholds the channel, which the run reports by name; the writer does not
-/// round it.
 #[test]
 fn a_channel_with_one_point_that_is_not_a_float_is_withheld() {
     use sequency_instruments::export::{NotWritten, write_all};
@@ -340,8 +320,6 @@ fn a_channel_with_one_point_that_is_not_a_float_is_withheld() {
     );
 }
 
-/// A channel holding what the template has no slot for, a wavelength, or a detector or a unit no closed table spells,
-/// is withheld whole.
 #[test]
 fn a_channel_the_template_has_no_slot_for_is_withheld() {
     let base = cases().remove(0).1;
@@ -366,8 +344,6 @@ fn a_channel_the_template_has_no_slot_for_is_withheld() {
     }
 }
 
-/// Two channels of one run, written together, get distinct file names, each the run's ID with its channel number, and
-/// each file's `experiment_title` is its own name's ID.
 #[test]
 fn two_channels_of_one_run_get_distinct_names() {
     let measurements: Vec<Measurement> = cases()
@@ -399,8 +375,6 @@ fn two_channels_of_one_run_get_distinct_names() {
     }
 }
 
-/// A run with one channel the writer refuses still writes its other channels, and returns the refusal with the
-/// channel's index and ID for the caller to report.
 #[test]
 fn a_refused_channel_does_not_drop_the_others() {
     use sequency_instruments::export::{NotWritten, Refused, write_all};
@@ -428,8 +402,6 @@ fn a_refused_channel_does_not_drop_the_others() {
     );
 }
 
-/// Two measurements of one run whose files would share a name, such as two spectra, which are both named
-/// `spectrum.jdx`: the second is refused as `NameTaken`, and the first and the run's channel are still written.
 #[test]
 fn a_second_file_of_one_name_is_refused() {
     use sequency_instruments::export::{NotWritten, Refused, write_all};

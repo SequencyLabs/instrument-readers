@@ -1,8 +1,5 @@
-//! The acquired `fid` or `ser` and the processed spectra: their points, decoded and placed.
-
 use super::*;
 
-/// A row of acquired points is padded with zeros to a whole number of these bytes.
 pub(super) const ROW_BLOCK: usize = 1024;
 
 pub(super) const fn width(kind: PdataType) -> usize {
@@ -12,8 +9,6 @@ pub(super) const fn width(kind: PdataType) -> usize {
     }
 }
 
-/// Refuses a file when one of `stored` times `factor` is not a finite number that divides back to the stored value
-/// exactly, so every point scales to the vendor's intensity and back without loss.
 pub(super) fn check_scaling(stored: &[f64], factor: f64, file: &str) -> Result<()> {
     for &v in stored {
         let value = v * factor;
@@ -28,8 +23,6 @@ pub(super) fn check_scaling(stored: &[f64], factor: f64, file: &str) -> Result<(
     Ok(())
 }
 
-/// The bytes each row takes: its `td` values of `w` bytes each, bare or padded to a whole number of [`ROW_BLOCK`]
-/// bytes, whichever makes `rows` rows fill `len` bytes exactly.
 pub(super) fn row_bytes(td: usize, w: usize, rows: usize, len: usize) -> Option<usize> {
     let row = td.checked_mul(w)?;
     let padded = row.div_ceil(ROW_BLOCK).checked_mul(ROW_BLOCK)?;
@@ -160,8 +153,6 @@ pub(super) fn decode_fid(
     ))
 }
 
-/// The part along each axis a processed spectrum's file name gives, such as `[Real, Imaginary]` for `2ri`, or None
-/// when `name` is not one.
 pub(super) fn spectrum_parts(name: &str) -> Option<Vec<Part>> {
     let dims = name.chars().next()?.to_digit(10)? as usize;
     let parts: Vec<Part> = name[1..]
@@ -175,9 +166,6 @@ pub(super) fn spectrum_parts(name: &str) -> Option<Vec<Part>> {
     (dims >= 1 && parts.len() == dims).then_some(parts)
 }
 
-/// The processing in `pdata/<procno>`, or None when it has no `procs` the reader reads. Its spectra, `title` and
-/// further proc files are taken from `folder`; those it cannot read are refused there. Fails for a parameter file
-/// [`Read::finish`] fails for.
 pub(super) fn processing(
     folder: &mut Folder<'_>,
     procno: u32,
@@ -313,8 +301,6 @@ pub(super) fn processing(
     }))
 }
 
-/// Decodes a processed spectrum of `axes.len()` dimensions, stored as submatrices of `XDIM` points along each axis,
-/// the submatrices in row-major order with F1 slowest, each submatrix's points in row-major order.
 pub(super) fn decode_spectrum(
     name: &str,
     file: File<'_>,
@@ -347,9 +333,6 @@ pub(super) fn decode_spectrum(
     })
 }
 
-/// `file`, the points of submatrices of `block` points per axis, in row-major order of `shape` (slowest axis first).
-/// The submatrices come in row-major order of the grid they tile, slowest axis first, as nmrglue's
-/// `bruker.reorder_submatrix` reads them, and the points within each in row-major order.
 pub(super) fn untile(file: &[f64], shape: &[usize], block: &[usize]) -> Vec<f64> {
     if block == shape {
         return file.to_vec();

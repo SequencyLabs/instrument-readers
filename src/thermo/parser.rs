@@ -1,10 +1,3 @@
-//! Byte-complete parser for Thermo Finnigan v66 `.raw` and `.sld` files.
-//!
-//! Walks every section of a `.raw` run or `.sld` sequence list, assigning every byte in `[0..len)`
-//! to a typed [`FieldKind`] and failing closed on unsupported versions, unknown controller kinds,
-//! unknown OLE2 method streams, unknown `GenericDataDescriptor` types, non-zero reserved regions,
-//! invalid UTF-16LE/UTF-8, or unaccounted gaps/trailing bytes.
-
 use std::collections::HashSet;
 use std::io::Read;
 
@@ -32,8 +25,6 @@ const LOGIN_SLOT_BYTES: usize = 50;
 const FILE_HEADER_TAG_BYTES: usize = 1028;
 const RUN_HEADER_PATH_SLOT_BYTES: usize = 520;
 const SLD_COLUMN_COUNT: usize = 21;
-/// Longest fixed-width GenericDataHeader string field, in characters. Below 0x2020, so a length word can hold neither
-/// two printable ASCII bytes nor a UTF-16 Han unit, even when no record ever reads it.
 const MAX_GDH_STRING_LENGTH: u32 = 1024;
 const FILETIME_1990: u64 = 122_756_256_000_000_000;
 const FILETIME_2100: u64 = 157_469_184_000_000_000;
@@ -75,8 +66,6 @@ fn check_f32_range(
     Ok(())
 }
 
-/// Auto-detects `.raw` vs `.sld` from the Finnigan `FileHeader.file_type` discriminator at byte
-/// `0x22` and performs a complete byte-for-byte parse.
 pub fn parse_document(data: &[u8]) -> Result<ParsedThermo> {
     if data.len() < 0x28 || !data.starts_with(MAGIC) {
         return Err(InstrumentError::InvalidThermo(
@@ -93,8 +82,6 @@ pub fn parse_document(data: &[u8]) -> Result<ParsedThermo> {
     }
 }
 
-/// Parses a complete Thermo Finnigan v66 `.raw` run from a byte slice (standalone or embedded
-/// inside a Chromeleon export), verifying 100% byte coverage.
 pub fn parse_raw_document(data: &[u8]) -> Result<ParsedThermo> {
     let mut state = ParseState::default();
     let mut cur = Cursor::new(data, 0, data.len(), &mut state);
@@ -150,8 +137,6 @@ pub fn parse_raw_document(data: &[u8]) -> Result<ParsedThermo> {
     Ok(doc)
 }
 
-/// Parses a complete Thermo Finnigan v66 `.sld` sequence list from a byte slice, verifying 100%
-/// byte coverage.
 pub fn parse_sld_document(data: &[u8]) -> Result<ParsedThermo> {
     let mut state = ParseState::default();
     let mut cur = Cursor::new(data, 0, data.len(), &mut state);
@@ -656,8 +641,6 @@ fn parse_method_file(cur: &mut Cursor<'_, '_>) -> Result<ParsedMethodFile> {
 
 type OleContainerParts = (Vec<ParsedOleStream>, Vec<(usize, usize)>);
 
-/// Parses every byte of the embedded OLE2 MethodFile container (`ole_bytes` situated at outer
-/// offset `ole_base`) and records typed byte spans covering `[ole_base..ole_base + ole_bytes.len())`.
 fn parse_ole_method_container(
     ole_bytes: &[u8],
     ole_base: usize,
@@ -773,9 +756,6 @@ fn read_ole_u64(b: &[u8], off: usize) -> u64 {
     ])
 }
 
-/// Validates every structural byte of the OLE2 compound file (header fields, DIFAT/FAT exact
-/// sector match, MiniFAT chain and entries, active/unused directory entries, and complete sector
-/// ownership) so no unvalidated framing byte or orphan sector can carry hidden text.
 fn validate_ole_framing(
     ole: &[u8],
     ole_base: usize,
@@ -1190,8 +1170,6 @@ fn validate_ole_framing(
     Ok(())
 }
 
-/// Requires every used directory entry to sit in the Root Entry's red-black tree exactly once, so an entry no reader
-/// walks to (and its start sector, size, and timestamps) cannot ride along unchecked.
 fn validate_ole_tree(entries: &[(u8, u32, u32, u32, u32, usize)], ole_base: usize) -> Result<()> {
     let mut reached = vec![false; entries.len()];
     let mut stack = vec![0u32];
@@ -1217,8 +1195,6 @@ fn validate_ole_tree(entries: &[(u8, u32, u32, u32, u32, usize)], ole_base: usiz
     Ok(())
 }
 
-/// Requires each mini stream's MiniFAT chain to be exactly as long as its size and every MiniFAT entry no stream owns
-/// to be free, as the sector pass does for the FAT.
 fn validate_ole_minifat_ownership(
     minifat: &[u32],
     entries: &[(u8, u32, u32, u32, u32, usize)],
@@ -1329,9 +1305,6 @@ const ALLOWED_XML_DECLS: &[&str] = &[
 const XSD_NS_URI: &str = "http://www.w3.org/2001/XMLSchema";
 const XSI_NS_URI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
-/// Validates the optional leading XML declaration against a closed byte-exact set and refuses
-/// every processing instruction, comment, CDATA section, or DOCTYPE anywhere in `xml_str`.
-/// Returns the byte offset immediately after the leading declaration (or `0` when absent).
 fn validate_xml_prolog_and_pis(xml_str: &str, ole_base: usize, stream_name: &str) -> Result<usize> {
     let decl_end = if let Some(rest) = xml_str.strip_prefix("<?") {
         let Some(end) = rest.find("?>") else {
@@ -1362,8 +1335,6 @@ fn validate_xml_prolog_and_pis(xml_str: &str, ole_base: usize, stream_name: &str
     Ok(decl_end)
 }
 
-/// Parses UTF-8 XML in `SiiXcalibur/Data` strictly with `roxmltree`, typing every byte and
-/// extracting every sensitive attribute or text span.
 fn parse_ole_sii_xml(
     stream: &[u8],
     ole_base: usize,
@@ -1602,7 +1573,6 @@ fn parse_ole_sii_xml(
     Ok(())
 }
 
-/// Trims only the four XML whitespace characters, so a value of other Unicode spaces is not taken for empty.
 fn trim_xml_space(s: &str) -> &str {
     s.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
 }
@@ -1664,8 +1634,6 @@ fn classify_sii_xml_attr(
     Some(StringRole::OleMethodXmlSensitive)
 }
 
-/// Parses UTF-16LE method text streams (`SiiXcalibur/Text`, `TSQ8/Text`), strictly validating
-/// UTF-16LE and typing every non-line-ending text span for UTF-16LE masking.
 fn parse_ole_utf16_text(
     stream_name: &str,
     stream: &[u8],
@@ -1734,8 +1702,6 @@ fn parse_ole_utf16_text(
     Ok(())
 }
 
-/// Inflates gzip-compressed `TSQ8/Data` XML, validates its XML syntax, and verifies fail-closed
-/// that it carries only instrument acquisition parameters (no Han text, paths, or personal tags).
 fn parse_ole_tsq_gzip_xml(
     stream: &[u8],
     ole_base: usize,
@@ -1874,9 +1840,6 @@ fn parse_ole_tsq_gzip_xml(
     Ok(())
 }
 
-/// Lexically validates every raw element and attribute token in decompressed `TSQ8/Data` XML so
-/// raw namespace declarations (`xmlns=""`, redundant prefixes) and raw qualified names cannot
-/// evade semantic checks.
 fn validate_tsq_xml_lexical(xml_body: &str, ole_base: usize) -> Result<()> {
     let bytes = xml_body.as_bytes();
     let mut i = 0usize;
@@ -2008,9 +1971,6 @@ fn is_safe_tsq_xml_value(val: &str) -> bool {
     .is_match(val)
 }
 
-/// Parses one controller (`kind == 0` MS or `kind == 5` auxiliary/status): its `RunHeader`,
-/// `InstID`, `GenericDataHeader`s, `InstLog`, `ErrorLog`, and (for MS) `ScanEvents`, `TrailerGDH`,
-/// `TuneGDH`, `TuneRecords`, `ScanIndex`, `ScanData`, `Trailer`, and `ScanParams`.
 fn parse_controller(
     data: &[u8],
     kind: u32,
@@ -2939,9 +2899,6 @@ fn to_usize(v: u64, at: usize) -> Result<usize> {
     })
 }
 
-/// Prefix metadata parsed from the leading sections of a Thermo `.raw` file (`FileHeader`,
-/// `SeqRow`, `AutoSamplerInfo`, `RawFileInfo`, and optional MS `RunHeader`/`InstID` when present
-/// in the buffer) so ranged-read callers share the exact same parser without duplicating code.
 pub(crate) struct RunPrefix {
     pub first_ticks: u64,
     pub second_ticks: u64,
@@ -2954,7 +2911,6 @@ pub(crate) struct RunPrefix {
     pub inst_model: Option<String>,
 }
 
-/// Parses the prefix of a Thermo `.raw` buffer using the shared v66 section parsers.
 pub(crate) fn parse_run_prefix(data: &[u8]) -> Result<RunPrefix> {
     let mut state = ParseState::default();
     let mut cur = Cursor::new(data, 0, data.len(), &mut state);

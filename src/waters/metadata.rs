@@ -1,6 +1,3 @@
-//! Parsing for Waters MassLynx text and binary metadata files (`_HEADER.TXT`, `_FUNCTNS.INF`,
-//! `_extern.inf`).
-
 use std::collections::BTreeMap;
 
 use crate::binary::{file_name, read_f32_le};

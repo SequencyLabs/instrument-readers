@@ -1,22 +1,15 @@
-//! The allowed values of a scalar number, and a scalar that refuses any other.
-
 use std::marker::PhantomData;
 
 use super::Unit;
 
-/// A scalar's value: an integer or a decimal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Int(i64),
     Decimal(f64),
 }
 
-/// A textual or encoded form a number takes, with the values it may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grammar {
-    /// A count of `ticks_per_second` ticks since an epoch at `epoch_unix` Unix seconds, naming an instant from
-    /// `earliest_unix` to `latest_unix` Unix seconds, inclusive. For example, OMNIC stores seconds since
-    /// 1899-12-31T00:00:00Z, and Windows `FILETIME` stores 100-nanosecond ticks since 1601-01-01T00:00:00Z.
     Timestamp {
         epoch_unix: i64,
         ticks_per_second: i64,
@@ -25,19 +18,14 @@ pub enum Grammar {
     },
 }
 
-/// The values a scalar number may hold. A value outside its domain fails the read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Domain {
-    /// An integer from `min` to `max`, inclusive.
     Int { min: i64, max: i64 },
-    /// A finite decimal from `min` to `max`, inclusive.
     Decimal { min: f64, max: f64 },
-    /// An integer in a named grammar.
     Grammar(Grammar),
 }
 
 impl Domain {
-    /// Whether `value` is in the domain. An integer domain takes only integers, and a decimal domain only decimals.
     #[must_use]
     pub fn contains(self, value: Value) -> bool {
         match (self, value) {
@@ -63,25 +51,18 @@ impl Domain {
     }
 }
 
-/// A named scalar quantity of a format: its domain and its unit. A format declares one zero-sized type per scalar
-/// field it keeps by name and implements this for it. A reader that checks many words against a table of rules, as
-/// the OMNIC header reader does, can keep a [`Domain`] per rule and call [`Domain::contains`] instead.
 pub trait Quantity {
-    /// The field's name, such as `"OMNIC acquisition time"`. A refusal names the field, never the value.
     const NAME: &'static str;
     const DOMAIN: Domain;
-    /// The unit, or `None` for a count, a code or a timestamp.
     const UNIT: Option<Unit>;
 }
 
-/// Why a value was refused: the quantity it was read for. It never holds the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{quantity} is outside its domain")]
 pub struct OutOfDomain {
     pub quantity: &'static str,
 }
 
-/// A scalar number of quantity `Q`, which can only hold a value in `Q::DOMAIN`.
 pub struct Scalar<Q> {
     value: Value,
     quantity: PhantomData<fn() -> Q>,
@@ -99,7 +80,6 @@ const _: () = {
 };
 
 impl<Q: Quantity> Scalar<Q> {
-    /// The scalar holding `value`, or why it is refused.
     pub fn new(value: Value) -> Result<Self, OutOfDomain> {
         if Q::DOMAIN.contains(value) {
             Ok(Self {
@@ -111,12 +91,10 @@ impl<Q: Quantity> Scalar<Q> {
         }
     }
 
-    /// The scalar holding the integer `value`, or why it is refused.
     pub fn int(value: i64) -> Result<Self, OutOfDomain> {
         Self::new(Value::Int(value))
     }
 
-    /// The scalar holding the decimal `value`, or why it is refused.
     pub fn decimal(value: f64) -> Result<Self, OutOfDomain> {
         Self::new(Value::Decimal(value))
     }
@@ -126,8 +104,6 @@ impl<Q: Quantity> Scalar<Q> {
         self.value
     }
 
-    /// The instant a timestamp names, in seconds since 1970-01-01T00:00:00Z, rounded down; `None` when `Q`'s domain is
-    /// not a [`Grammar::Timestamp`].
     #[must_use]
     pub fn as_unix(&self) -> Option<i64> {
         match (Q::DOMAIN, self.value) {
@@ -143,7 +119,6 @@ impl<Q: Quantity> Scalar<Q> {
         }
     }
 
-    /// The value as an `f64`: exact for a decimal, and for an integer up to 2^53 in magnitude.
     #[must_use]
     pub fn as_f64(&self) -> f64 {
         match self.value {
@@ -161,7 +136,6 @@ impl<Q> Clone for Scalar<Q> {
 
 impl<Q> Copy for Scalar<Q> {}
 
-/// Compares bits: a decimal `-0.0` differs from `0.0`.
 impl<Q> PartialEq for Scalar<Q> {
     fn eq(&self, other: &Self) -> bool {
         match (self.value, other.value) {

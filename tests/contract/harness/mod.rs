@@ -1,9 +1,3 @@
-//! The checks every format on the one-reader, two-writers contract must pass (`WRITERS.md`), generic over
-//! [`Document`]. A format plugs in by implementing [`Format`] and calling [`run`] from one test.
-//!
-//! Each check returns why it failed rather than panicking, so `toy.rs` can prove that each one fails on a document
-//! built to break it.
-
 mod honesty;
 mod injection;
 pub mod registry;
@@ -27,19 +21,12 @@ pub use registry::{Contract, OPEN_WRITER_GAPS, contract, unhit_writer_gaps};
 
 use crate::andi_writer::{NC_FILL_FLOAT, channel_fidelity};
 
-/// A measurement's files as its reader takes them, each with its name in the folder or archive: `files[i]` is
-/// [`FileIndex`] `i`. The names are the fixtures' own, never a lab's.
 pub type Files = Vec<(String, Vec<u8>)>;
 
-/// Formats whose vendor writer is not built yet. Read-back is a no-op for exactly these: [`run`] fails if a format
-/// here has a vendor writer, or a format with none is missing here, so the list shrinks as writers land.
 pub const NO_VENDOR_WRITER_YET: &[&str] = &["ANDI .cdf", "Bruker TopSpin", "OMNIC .spa", "toy"];
 
-/// Measurements whose open writer is not built yet. [`open_files`] and [`fidelity`] skip exactly these, and fail if
-/// one of them is written or another is not.
 pub const NO_OPEN_WRITER_YET: &[&str] = &[];
 
-/// A measurement's kind, as [`NO_OPEN_WRITER_YET`] lists it.
 fn kind(m: &Measurement) -> &'static str {
     match m {
         Measurement::AbsorbanceRun(_) => "mzML absorbance run",
@@ -50,19 +37,12 @@ fn kind(m: &Measurement) -> &'static str {
     }
 }
 
-/// What the open writer made of one measurement.
 pub enum Written {
-    /// Its open files.
     Files(Vec<OpenFile>),
-    /// Nothing: [`NO_OPEN_WRITER_YET`] lists its kind.
     NoWriterYet,
-    /// Nothing: the writer withheld it for a gap [`OPEN_WRITER_GAPS`] lists for its format.
     Gap(export::NotWritten),
 }
 
-/// What the open writer made of measurement `m` of `format`, titled `m_id`, or why the writer and the lists disagree: a
-/// writer for a kind [`NO_OPEN_WRITER_YET`] lists, none for a kind it does not, or a gap [`OPEN_WRITER_GAPS`] does not
-/// list for `format`.
 fn write_open(format: VendorFormat, m: &Measurement, m_id: &ExportId) -> Result<Written, String> {
     let listed = NO_OPEN_WRITER_YET.contains(&kind(m));
     match (export::write(m, m_id), listed) {
@@ -83,37 +63,25 @@ fn write_open(format: VendorFormat, m: &Measurement, m_id: &ExportId) -> Result<
     }
 }
 
-/// One format's hooks.
 pub trait Format {
     type Doc: Document;
 
-    /// The format's name, as [`NO_VENDOR_WRITER_YET`] lists it.
     const NAME: &'static str;
 
-    /// The vendor format this is. [`run`] fails unless [`contract`] places it on the contract. The toy, which
-    /// is no vendor format, says [`VendorFormat::Unknown`] and runs through [`run_toy`] instead.
     const VENDOR: VendorFormat;
 
-    /// Synthetic fixtures, each a measurement's files. No lab file or lab text, since the crate is mirrored publicly.
     fn fixtures() -> Vec<Files>;
 
-    /// The format's reader: the document, and beside it the review store of the lab's text. A refusal is a `String`
-    /// for the failure message only.
     fn read(files: &Files) -> Result<Decoded<Self::Doc>, String>;
 
-    /// Recomputes the files' checksums and lengths after a probe is planted, so the read does not fail on them.
     fn fix_up(files: &mut Files);
 
-    /// The counts the files declare in their own headers, read by this hook from the bytes, not by the reader. Injection
-    /// also calls it on every probed fixture the reader accepts.
     fn declared(files: &Files) -> Counts;
 
-    /// The vendor writer, once it exists: the document's files, rebuilt from nothing.
     fn vendor_write(_doc: &Self::Doc) -> Option<Files> {
         None
     }
 
-    /// Every file either writer makes from the document. A real format keeps this default.
     fn outputs(doc: &Self::Doc) -> Result<Vec<Vec<u8>>, String> {
         let mut out: Vec<Vec<u8>> = open_files(Self::VENDOR, doc)?
             .into_iter()
@@ -129,7 +97,6 @@ pub trait Format {
     }
 }
 
-/// The release name every open file in the harness carries.
 pub fn id() -> ExportId {
     ExportId::release_name(
         NameKind::Product,
@@ -138,8 +105,6 @@ pub fn id() -> ExportId {
     )
 }
 
-/// Every open file of every measurement of `doc`, a document of `format`. A measurement [`NO_OPEN_WRITER_YET`] or
-/// [`OPEN_WRITER_GAPS`] lists writes nothing.
 pub fn open_files<D: Document>(format: VendorFormat, doc: &D) -> Result<Vec<OpenFile>, String> {
     let measurements = doc.measurements();
     let mut out = Vec::new();
@@ -151,8 +116,6 @@ pub fn open_files<D: Document>(format: VendorFormat, doc: &D) -> Result<Vec<Open
     Ok(out)
 }
 
-/// The gap of each measurement of `doc`, a document of `format`, that the open writer withheld for one
-/// [`OPEN_WRITER_GAPS`] lists for `format`.
 pub fn writer_gaps<D: Document>(
     format: VendorFormat,
     doc: &D,
@@ -167,7 +130,6 @@ pub fn writer_gaps<D: Document>(
     Ok(out)
 }
 
-/// Counts each of `gaps`, gaps of `format`, in `tally`.
 pub fn count_gaps(tally: &mut Tally, format: VendorFormat, gaps: &[export::NotWritten]) {
     for gap in gaps {
         *tally
@@ -177,28 +139,16 @@ pub fn count_gaps(tally: &mut Tally, format: VendorFormat, gaps: &[export::NotWr
     }
 }
 
-/// What one fixture's checks saw.
 #[derive(Debug, Default)]
 pub struct Tally {
-    /// Planted fixtures the reader refused.
     pub refused: usize,
-    /// Accepted probes that lay wholly in held measured or number values, which the writers carry as numbers.
     pub in_held: usize,
-    /// Accepted probes that touched a text slot.
     pub in_text: usize,
-    /// Accepted probes whose outputs were searched.
     pub searched: usize,
-    /// The searched probes that touched no text slot, by the kinds of field they touched, such as
-    /// `"Measured+Structure"`.
     pub searched_outside_text: BTreeMap<String, usize>,
-    /// Bits the honesty check flipped, in fields of every kind.
     pub flipped: usize,
-    /// Bits the dropped-flip check flipped, in dropped regions.
     pub dropped_flipped: usize,
-    /// Coder-tail flips the honesty check found left the document equal.
     pub coder_slack: usize,
-    /// Measurements of fixtures, as read and with accepted probes, that the open writer withheld for a gap
-    /// [`OPEN_WRITER_GAPS`] lists, by format and gap.
     pub writer_gaps: BTreeMap<(String, String), usize>,
 }
 
@@ -220,13 +170,6 @@ impl Tally {
     }
 }
 
-/// Runs every check on every fixture of `F`, and fails on the first failure. It also fails when no probe was read in
-/// a measured value, or in a text slot when the fixtures have one, since a fix-up hook that breaks every read would
-/// otherwise pass injection; and when no fixture or probe hits a gap [`OPEN_WRITER_GAPS`] lists for `F`. Returns what
-/// injection and the flip checks saw, and the writer gaps the fixtures and probes hit, summed over the fixtures.
-///
-/// It fails first unless the exhaustive match in [`contract`] places [`Format::VENDOR`] on the contract, so a
-/// format cannot run the harness while that match still says it is not on the contract yet.
 pub fn run<F: Format>() -> Tally {
     assert_eq!(
         contract(F::VENDOR),
@@ -238,8 +181,6 @@ pub fn run<F: Format>() -> Tally {
     run_checks::<F>()
 }
 
-/// [`run`] for the toy alone, which is no vendor format: its [`Format::VENDOR`] must be [`VendorFormat::Unknown`],
-/// which [`contract`] says is not a format, so no real format can take this way around the registration check.
 pub fn run_toy<F: Format>() -> Tally {
     assert_eq!(
         F::VENDOR,
@@ -282,17 +223,12 @@ fn run_checks<F: Format>() -> Tally {
     total
 }
 
-/// What every check saw on one fixture that passed them all.
 #[derive(Debug)]
 pub struct FixtureChecks {
-    /// What injection and the flip checks saw.
     pub tally: Tally,
-    /// Whether the document has a text slot, so [`run`] can require that some probe was read in one.
     pub has_text_slot: bool,
 }
 
-/// Runs every check on one fixture, in order: the read, the review store, coverage, read-back, fidelity, injection,
-/// honesty and dropped flips. Returns what they saw, or the name of the first check that failed and why.
 pub fn check_fixture<F: Format>(files: &Files) -> Result<FixtureChecks, (&'static str, String)> {
     let decoded = F::read(files).map_err(|e| ("read", e))?;
     review_store(&decoded, files).map_err(|e| ("review store", e))?;
@@ -311,9 +247,6 @@ pub fn check_fixture<F: Format>(files: &Files) -> Result<FixtureChecks, (&'stati
     })
 }
 
-/// The reader's review store holds exactly the document's text slots, each with its encoding, and each slot's value
-/// is the file's bytes at its region, decoded with its encoding. So every slot's value is in the store, whole, and
-/// nothing else is.
 pub fn review_store<D: Document>(decoded: &Decoded<D>, files: &Files) -> Result<(), String> {
     let mut slots = decoded.document.text_slots();
     let mut stored: Vec<_> = decoded.review.slots().collect();
@@ -338,8 +271,6 @@ pub fn review_store<D: Document>(decoded: &Decoded<D>, files: &Files) -> Result<
     Ok(())
 }
 
-/// `raw` decoded with `encoding`, written here apart from the store's own decoder. A byte the encoding cannot decode
-/// becomes U+FFFD.
 fn decode(raw: &[u8], encoding: Encoding) -> String {
     let decoder = match encoding {
         Encoding::Ascii | Encoding::Utf8 => return String::from_utf8_lossy(raw).into_owned(),
@@ -353,9 +284,6 @@ fn decode(raw: &[u8], encoding: Encoding) -> String {
     decoder.decode_without_bom_handling(raw).0.into_owned()
 }
 
-/// Every byte of every file maps to exactly one field, text slot or dropped region, and a dropped region whose bytes
-/// are not all zero is named in `ALLOWED_DROPPED`. A [`FieldKind::CoderTail`] is at most 2 bytes, and the region before
-/// it in its file is a [`FieldKind::Measured`] field, so a reader cannot excuse other bytes as coder slack.
 pub fn coverage<D: Document>(doc: &D, files: &Files) -> Result<(), String> {
     let mut allowed = BTreeMap::new();
     for a in D::ALLOWED_DROPPED {
@@ -442,9 +370,6 @@ fn slice(files: &Files, r: Region) -> Result<&[u8], String> {
         .ok_or_else(|| format!("region {r:?} is outside its file"))
 }
 
-/// The vendor writer's output passes coverage and reads back to an equal document (the document's `PartialEq`, which
-/// compares what it holds, floats by their bits), with every text slot blank (all zero bytes) and no dropped regions. A format in [`NO_VENDOR_WRITER_YET`] has no vendor writer, and the check says so
-/// instead of passing silently. A slot the writer blanks to a zero length may read back as no slot at all.
 pub fn read_back<F: Format>(doc: &F::Doc) -> Result<(), String> {
     let listed = NO_VENDOR_WRITER_YET.contains(&F::NAME);
     let Some(files) = F::vendor_write(doc) else {
@@ -479,10 +404,6 @@ pub fn read_back<F: Format>(doc: &F::Doc) -> Result<(), String> {
     coverage(&again, &files)
 }
 
-/// The counts the files declare equal the measurements' with the withheld data's ([`withheld_counts`]), the
-/// measurements' counts equal the open files', and every point of every measurement is
-/// in its open file bit for bit, as an independent parser here reads it: an `f32` point parsed as an `f32`, an `f64`
-/// as an `f64`. A spectrum's units, factor, x axis and acquisition time are in its file as the measurement holds them.
 pub fn fidelity<D: Document>(
     format: VendorFormat,
     doc: &D,
@@ -574,7 +495,6 @@ pub fn fidelity<D: Document>(
     Ok(())
 }
 
-/// The JCAMP-DX `##YUNITS` an ordinate takes, and the factor that scales a stored value to it.
 fn y_unit(o: Ordinate) -> (&'static str, f64) {
     match o {
         Ordinate::Absorbance => ("ABSORBANCE", 1.0),
@@ -584,8 +504,6 @@ fn y_unit(o: Ordinate) -> (&'static str, f64) {
     }
 }
 
-/// A `##LONGDATE` value, `YYYY/MM/DD HH:MM:SS +0000`, as Unix seconds, by Howard Hinnant's `days_from_civil`: the
-/// inverse of the writer's conversion, so a slip in either shows.
 pub fn parse_longdate(text: &str) -> Result<i64, String> {
     let bad = || format!("a LONGDATE that is not YYYY/MM/DD HH:MM:SS +0000: {text:?}");
     let rest = text.strip_suffix(" +0000").ok_or_else(bad)?;
@@ -606,14 +524,11 @@ pub fn parse_longdate(text: &str) -> Result<i64, String> {
     Ok(days * 86_400 + num(hh)? * 3_600 + num(mm)? * 60 + num(ss)?)
 }
 
-/// One array of a measurement, in the type it is stored in.
 enum Array {
     F32(Vec<f32>),
     F64(Vec<f64>),
 }
 
-/// One array of an open file, as the harness reads it: binary `f64`s from mzML or netCDF, binary `f32`s from netCDF, or
-/// a JCAMP-DX page's numbers as text.
 enum Page {
     Binary(Vec<f64>),
     BinaryF32(Vec<f32>),
@@ -621,7 +536,6 @@ enum Page {
 }
 
 impl Page {
-    /// Whether the page holds `want` bit for bit, each text value parsed as `want`'s type.
     fn holds(&self, want: &Array) -> bool {
         fn bits<T: Copy, B: Eq>(a: &[T], b: &[T], f: impl Fn(T) -> B) -> bool {
             a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| f(x) == f(y))
@@ -643,7 +557,6 @@ impl Page {
         }
     }
 
-    /// The first value as printed, for a JCAMP-DX page.
     fn first_text(&self) -> Option<&str> {
         match self {
             Self::Text(v) => v.first().map(String::as_str),
@@ -652,7 +565,6 @@ impl Page {
     }
 }
 
-/// Every array a measurement holds, in the order its open files hold them.
 fn arrays_of(m: &Measurement) -> Vec<Array> {
     let f64s = |arrays: Vec<Vec<f64>>| arrays.into_iter().map(Array::F64).collect();
     match m {
@@ -717,12 +629,10 @@ fn arrays_of(m: &Measurement) -> Vec<Array> {
     }
 }
 
-/// Every point of `points`.
 fn whole(points: &Points) -> Array {
     row(points, 0, points.len())
 }
 
-/// Row `k` of a row-major array of rows of `n` points.
 fn row(points: &Points, k: usize, n: usize) -> Array {
     match points {
         Points::F32(v) => Array::F32(v[k * n..(k + 1) * n].to_vec()),
@@ -730,8 +640,6 @@ fn row(points: &Points, k: usize, n: usize) -> Array {
     }
 }
 
-/// Reads open files back without the writers' code: mzML spectra, chromatograms and arrays, JCAMP-DX data pages, and
-/// ANDI netCDF `ordinate_values` and `raw_data_retention`, with the crate's ANDI reader.
 fn parse_open(files: &[OpenFile]) -> Result<(Counts, Vec<Page>), String> {
     let mut counts = Counts::default();
     let mut arrays = Vec::new();
@@ -814,9 +722,6 @@ fn parse_open(files: &[OpenFile]) -> Result<(Counts, Vec<Page>), String> {
     Ok((counts, arrays))
 }
 
-/// A JCAMP-DX file's data type, its `##NPOINTS`, and each data page's y values as printed, each scaled back by
-/// nothing: the writers print stored values. Every value must be a positional decimal, digits with an optional `-` and
-/// `.`: no exponent, which some JCAMP-DX readers misread.
 fn jcamp_pages(text: &str) -> Result<(String, usize, Vec<Vec<String>>), String> {
     let mut data_type = String::new();
     let mut npoints = None;
@@ -878,7 +783,6 @@ fn base64(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Whether every byte of `r` lies in a field of one of `kinds`.
 fn wholly_in<D: Document>(doc: &D, r: Region, kinds: &[FieldKind]) -> bool {
     let mut measured: Vec<Region> = doc
         .fields()
@@ -899,10 +803,6 @@ fn wholly_in<D: Document>(doc: &D, r: Region, kinds: &[FieldKind]) -> bool {
     false
 }
 
-/// The withheld data's counts. Fails when `ALLOWED_WITHHELD` repeats a name or gives one no reason, when withheld
-/// data has a name `ALLOWED_WITHHELD` does not list, or when it names no region, or a region that is empty, outside
-/// the files, or not wholly in [`FieldKind::Measured`] fields: the honesty check then proves the document holds what
-/// it withholds, so a reader cannot balance its counts with data it never read.
 pub fn withheld_counts<D: Document>(doc: &D, files: &Files) -> Result<Counts, String> {
     let mut allowed = BTreeMap::new();
     for a in D::ALLOWED_WITHHELD {

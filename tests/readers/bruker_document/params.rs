@@ -1,9 +1,5 @@
-//! Every byte of every parameter file is a typed value, a text slot or dropped, and lab text never reaches the document.
-
 use super::*;
 
-/// Every file of the folder is decoded or dropped whole, nested folders included, and every byte of a parameter file
-/// the document does not hold is a dropped region of it.
 #[test]
 fn every_file_and_parameter_byte_is_decoded_or_dropped() {
     let mut files = one_d();
@@ -42,8 +38,6 @@ fn every_file_and_parameter_byte_is_decoded_or_dropped() {
     );
 }
 
-/// The `$$` path and stamp of `acqus` are in the document: the path as a text slot, the stamp as a typed timestamp. The
-/// login on the stamp's line is a text slot of the `$$` parameter.
 #[test]
 fn the_comment_path_and_stamp_are_typed() {
     let acqus = ACQUS_1D.replace(
@@ -71,9 +65,6 @@ fn the_comment_path_and_stamp_are_typed() {
     );
 }
 
-/// Every value of a parameter file is typed, whether a dedicated field holds it or not: numbers by their grammar,
-/// flags, empty strings, strings of a closed table as constants and all others as text slots, and numbers that name a
-/// thing as text slots. Only structure is left: framing, keys, whitespace and array counts.
 #[test]
 fn every_parameter_value_is_typed() {
     let extra = "##JCAMPDX= 5.0\n##OWNER= someone\n##$CNST= (0..2)\n0 -1.5e3 4\n##$HOLDER= 12\n\
@@ -153,7 +144,6 @@ fn every_parameter_value_is_typed() {
     assert_eq!(file.value_bytes, value_text);
 }
 
-/// `ALLOWED_DROPPED` names each file the reader may drop, with `<n>` for a run of digits, and nothing else.
 #[test]
 fn allowed_dropped_names_each_file_and_nothing_else() {
     assert!(allowed_drop("pdata/12/peaklist.xml").is_some());
@@ -170,7 +160,6 @@ fn allowed_dropped_names_each_file_and_nothing_else() {
     }
 }
 
-/// `acqus` with `extra` added before `##END=` reads, and its `TD` of 200 still places one row of 100 complex points.
 fn read_with(extra: &[u8]) -> (BrukerDocument, ReviewTexts) {
     let mut acqus = ACQUS_1D.trim_end_matches("##END=\n").as_bytes().to_vec();
     acqus.extend_from_slice(extra);
@@ -193,8 +182,6 @@ fn read_with(extra: &[u8]) -> (BrukerDocument, ReviewTexts) {
     (doc, review)
 }
 
-/// An `ORIGIN` in the sourced table is a constant. One outside it, such as the XWIN-NMR `ORIGIN` no Bruker document
-/// or example shows, is a text slot, not a refusal.
 #[test]
 fn an_origin_outside_its_table_is_a_text_slot() {
     let (doc, review) = read_with(b"##ORIGIN= Bruker BioSpin GmbH\n");
@@ -206,7 +193,6 @@ fn an_origin_outside_its_table_is_a_text_slot() {
     assert_eq!(show(&review, &origin.values), [format!("text:{uxnmr}")]);
 }
 
-/// A `PROBINPUTS` item outside the list the cleaner knows is a text slot, beside the items inside it.
 #[test]
 fn a_probinputs_item_outside_its_list_is_a_text_slot() {
     let (doc, review) = read_with(b"##$PROBINPUTS= (0..1)\n<1H> <13C/15N>\n");
@@ -215,7 +201,6 @@ fn a_probinputs_item_outside_its_list_is_a_text_slot() {
     assert_eq!(show(&review, &inputs.values), ["text:1H", "text:13C/15N"]);
 }
 
-/// A key `jcamp.rs` does not know is a parameter like any other, its value typed by what it holds.
 #[test]
 fn an_unknown_key_is_a_parameter() {
     let (doc, review) = read_with(b"##$CFDGTYP= 1\n##$NEWFLAG= yes\n");
@@ -229,8 +214,6 @@ fn an_unknown_key_is_a_parameter() {
     );
 }
 
-/// A file that is not UTF-8 reads as GBK only when it decodes as GBK into Han text, else as Windows-1252, else as
-/// Latin-1, and its strings past ASCII are text slots in that encoding. Accented Western text reads as Windows-1252.
 #[test]
 fn a_string_that_is_not_utf8_reads_in_its_encoding() {
     let cases: [(&[u8], Encoding, &str); 6] = [
@@ -273,8 +256,6 @@ fn a_string_that_is_not_utf8_reads_in_its_encoding() {
     }
 }
 
-/// In a file that is not UTF-8, each string past ASCII reads in the encoding detected for it alone: one whose bytes
-/// are valid UTF-8 reads as UTF-8, and one beside it that is not reads as Windows-1252.
 #[test]
 fn each_string_in_an_8bit_file_reads_in_its_own_encoding() {
     let (doc, review) = read_with(b"##$PROBHD= <\xc3\xa9>\n##$LOCNUC= <\xe9>\n");
@@ -287,8 +268,6 @@ fn each_string_in_an_8bit_file_reads_in_its_own_encoding() {
     assert_eq!(show(&review, locnuc), ["text:\u{e9}"]);
 }
 
-/// A value of a kind other than its dedicated field holds is refused for a key that places or scales the points, and
-/// is a parameter for any other key.
 #[test]
 fn a_value_of_another_kind_is_refused_only_for_a_placing_key() {
     for key in ["TD", "BYTORDA", "DTYPA", "NC", "SW", "SFO1", "O1", "AQ_mod"] {
@@ -333,8 +312,6 @@ fn a_value_of_another_kind_is_refused_only_for_a_placing_key() {
     assert_eq!(doc.acquisition.as_ref().unwrap().solvent, None);
 }
 
-/// The name of a key `jcamp.rs` does not know is lab text, whether a standard `##` key or a private `##$` one: a text
-/// slot, never a field, and absent from the document's `Debug`.
 #[test]
 fn an_unknown_keys_name_is_a_text_slot_and_never_in_the_document() {
     let extra = b"##SECRETSAMPLE= x\n##$SECRETKEY= 3\n";
@@ -366,10 +343,6 @@ fn an_unknown_keys_name_is_a_text_slot_and_never_in_the_document() {
     }
 }
 
-/// `PartialEq` compares what the document holds: renumbering the `pdata` folders from 1 keeps it equal, and so does a
-/// text slot blanked to nothing. A constant still differs from no value. The same points stored tiled and untiled
-/// differ by the `XDIM` each holds as written, and so do `XDIM= 0` and `XDIM` equal to `SI`, which both leave an axis
-/// untiled.
 #[test]
 fn equality_ignores_procno_numbers_and_blank_slots_but_sees_xdim() {
     let base = read(&one_d()).unwrap();

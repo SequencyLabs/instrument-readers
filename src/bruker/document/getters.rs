@@ -1,16 +1,10 @@
-//! Typed getters over the parameter files, each checking its value's domain, and the acquisition and processing
-//! parameters they give.
-
 use super::*;
 
-/// Keys whose value a writer needs to place or scale the points or their axis: how many there are, how they are
-/// stored, and the frequencies, widths and offsets of each axis.
 pub(super) const PLACING_KEYS: &[&str] = &[
     "AQ_mod", "BF1", "BYTORDA", "BYTORDP", "DTYPA", "DTYPP", "FnMODE", "NC", "NC_proc", "O1",
     "OFFSET", "SF", "SFO1", "SI", "SW", "SW_h", "SW_p", "TD", "XDIM",
 ];
 
-/// Typed getters over [`Params`], each checking its value's domain.
 impl Params {
     pub(super) fn token(&self, key: &str) -> Result<Option<String>> {
         match self.get(key) {
@@ -20,8 +14,6 @@ impl Params {
         }
     }
 
-    /// A value of `key` other than the kind its dedicated field holds. Refused for a key a writer needs to place or
-    /// scale the points; any other stays a parameter, typed by what it holds.
     pub(super) fn mismatch<T>(&self, key: &str, reason: &str) -> Result<Option<T>> {
         if PLACING_KEYS.contains(&key) {
             return Err(fault(&self.name, reason, key));
@@ -30,7 +22,6 @@ impl Params {
         Ok(None)
     }
 
-    /// The value of `key` in `domain`, refused when it is outside it.
     fn value_in(&self, key: &str, domain: Domain) -> Result<Option<doc::Value>> {
         let Some(text) = self.token(key)? else {
             return Ok(None);
@@ -41,7 +32,6 @@ impl Params {
             .ok_or_else(|| fault(&self.name, "a parameter outside its domain", key))
     }
 
-    /// The value of `key` as a scalar of quantity `Q`, refused when it is outside `Q`'s domain.
     pub(super) fn quantity<Q: Quantity>(&self, key: &str) -> Result<Option<Scalar<Q>>> {
         self.value_in(key, Q::DOMAIN)?
             .map(Scalar::new)
@@ -68,7 +58,6 @@ impl Params {
             .ok_or_else(|| fault(&self.name, "a missing parameter", key))
     }
 
-    /// The one string of `key`, with its first byte.
     pub(super) fn string(&self, key: &str) -> Result<Option<(String, usize)>> {
         match self.get(key) {
             None | Some(Raw0::Empty) => Ok(None),
@@ -114,7 +103,6 @@ pub(super) fn acquisition_axis(r: &Read<'_>) -> Result<AcquisitionAxis> {
     })
 }
 
-/// Whether a `$$` comment is the `<path>/acqus` of the dataset's folder: an absolute path, with no whitespace.
 pub(super) fn is_acqus_path(path: &str) -> bool {
     let Some(prefix) = path.trim().strip_suffix("/acqus") else {
         return false;
