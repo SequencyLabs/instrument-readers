@@ -8,9 +8,8 @@
 //! sample count in the sibling `*.cg` file.
 //!
 //! Every byte from 0 to EOF is accounted for. Unknown constants, unknown string values, invalid
-//! UTF-8, or trailing bytes are refused. [`select_fields_to_mask`] selects localized Chinese
-//! vendor strings in `signal_id`, `description`, or `unit` for in-place ASCII `X` masking so no
-//! Chinese text ships while byte lengths and all numeric offsets remain intact.
+//! UTF-8, or trailing bytes are refused. `*.cd` holds only vendor channel metadata (no person
+//! fields), so the cleaner ships it untouched.
 
 use std::ops::Range;
 
@@ -29,10 +28,7 @@ enum CdStringRole {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CdStringField {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
     pub(crate) text: String,
-    pub(crate) masked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,14 +153,7 @@ fn invalid(msg: impl Into<String>) -> InstrumentError {
     InstrumentError::InvalidMassHunter(msg.into())
 }
 
-fn is_all_masked(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b == b'X')
-}
-
 fn is_known_signal_id(s: &str) -> bool {
-    if is_all_masked(s) {
-        return true;
-    }
     if s.len() == 1 && s.as_bytes()[0].is_ascii_uppercase() {
         return true;
     }
@@ -182,11 +171,11 @@ fn is_known_wavelength_desc(s: &str) -> bool {
 }
 
 fn is_known_description(s: &str) -> bool {
-    is_all_masked(s) || KNOWN_DESCRIPTIONS.contains(&s) || is_known_wavelength_desc(s)
+    KNOWN_DESCRIPTIONS.contains(&s) || is_known_wavelength_desc(s)
 }
 
 fn is_known_unit(s: &str) -> bool {
-    is_all_masked(s) || KNOWN_UNITS.contains(&s)
+    KNOWN_UNITS.contains(&s)
 }
 
 fn read_7bit_len(data: &[u8], pos: &mut usize) -> Result<(usize, Range<usize>)> {
@@ -246,12 +235,7 @@ fn read_cd_string(
         )));
     }
     spans.push((start, end));
-    Ok(CdStringField {
-        start,
-        end,
-        masked: is_all_masked(&text),
-        text,
-    })
+    Ok(CdStringField { text })
 }
 
 fn read_u32_span(data: &[u8], pos: &mut usize, spans: &mut Vec<(usize, usize)>) -> Result<u32> {
@@ -428,26 +412,11 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
     Ok(parsed)
 }
 
-/// Selects every string field `(start, end)` in a parsed `*.cd` file that must be masked: any
-/// localized Chinese vendor string (or one already masked with `X` bytes for cleaner round-trip
-/// verification).
-#[must_use]
-pub(crate) fn select_fields_to_mask(doc: &ParsedCd) -> Vec<(usize, usize)> {
-    doc.strings()
-        .filter(|s| crate::document::contains_han(&s.text) || s.masked)
-        .map(|s| (s.start, s.end))
-        .collect()
-}
-
-/// Returns every byte of a `*.cd` file with maskable string spans zeroed out, for invariant
-/// measurement comparison (`written::measure::masshunter_cd`).
+/// Validates a `*.cd` file byte for byte and returns its bytes for invariant measurement
+/// comparison (`written::measure::masshunter_cd`).
 pub(crate) fn measured_bytes(data: &[u8]) -> Result<Vec<u8>> {
-    let doc = parse_cd(data)?;
-    let mut out = data.to_vec();
-    for (start, end) in select_fields_to_mask(&doc) {
-        out[start..end].fill(0);
-    }
-    Ok(out)
+    let _ = parse_cd(data)?;
+    Ok(data.to_vec())
 }
 
 #[cfg(test)]
@@ -502,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_english_and_selects_chinese_vendor_strings() {
+    fn parses_english_and_chinese_vendor_strings() {
         let english = build_cd(
             1014,
             &[
@@ -514,7 +483,7 @@ mod tests {
         assert_eq!(parsed.signal_count(), 2);
         assert_eq!(parsed.signals[0].cg_offset, 68);
         assert_eq!(parsed.signals[1].cg_offset, 68 + 16 + 800);
-        assert!(select_fields_to_mask(&parsed).is_empty());
+        assert_eq!(measured_bytes(&english).unwrap(), english);
 
         let chinese = build_cd(
             1012,
@@ -524,7 +493,8 @@ mod tests {
             ],
         );
         let parsed_zh = parse_cd(&chinese).unwrap();
-        assert_eq!(select_fields_to_mask(&parsed_zh).len(), 4);
+        assert_eq!(parsed_zh.signal_count(), 2);
+        assert_eq!(measured_bytes(&chinese).unwrap(), chinese);
     }
 
     #[test]

@@ -416,7 +416,7 @@ pub(super) fn masshunter_stg(files: &Lookup<'_>, path: &str) -> Result<Measures,
     )
 }
 
-/// Every non-masked byte of a MassHunter `*.cd` chromatogram directory (`masshunter::cd::measured_bytes`).
+/// Every byte of a validated MassHunter `*.cd` chromatogram directory (`masshunter::cd::measured_bytes`).
 pub(super) fn masshunter_cd(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     Ok(Measures::new().put(&Bytes(&masshunter::cd::measured_bytes(file(files, path)?)?)))
 }
