@@ -305,3 +305,80 @@ pub fn minmax_bins(points: &[(f64, f64)], bins: usize) -> Vec<(f64, f64)> {
     }
     out
 }
+
+/// Finds up to `max_peaks` local maxima in `signal` (aligned with ascending `x`) ranked by
+/// topographic prominence, separated by at least `min_spacing` along `x`.
+pub(crate) fn prominent_peaks(
+    x: &[f64],
+    signal: &[f64],
+    max_peaks: usize,
+    min_spacing: f64,
+    min_rel_prominence: f64,
+) -> Vec<usize> {
+    let n = x.len();
+    if max_peaks == 0 || n < 3 || n != signal.len() {
+        return Vec::new();
+    }
+    let (mut sig_min, mut sig_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &v in signal {
+        if v.is_finite() {
+            sig_min = sig_min.min(v);
+            sig_max = sig_max.max(v);
+        }
+    }
+    let span = sig_max - sig_min;
+    if !span.is_finite() || span <= 0.0 {
+        return Vec::new();
+    }
+    let min_prom = span * min_rel_prominence;
+
+    let mut candidates: Vec<(usize, f64)> = Vec::new();
+    for i in 1..(n - 1) {
+        let cur = signal[i];
+        if !cur.is_finite() || cur <= signal[i - 1] || cur < signal[i + 1] {
+            continue;
+        }
+        let mut left_min = cur;
+        for &v in signal[..i].iter().rev() {
+            if v > cur {
+                break;
+            }
+            if v < left_min {
+                left_min = v;
+            }
+        }
+        let mut right_min = cur;
+        for &v in &signal[(i + 1)..] {
+            if v > cur {
+                break;
+            }
+            if v < right_min {
+                right_min = v;
+            }
+        }
+        let prom = cur - left_min.max(right_min);
+        if prom >= min_prom {
+            candidates.push((i, prom));
+        }
+    }
+
+    candidates.sort_by(|&(ai, ap), &(bi, bp)| {
+        bp.total_cmp(&ap)
+            .then_with(|| signal[bi].total_cmp(&signal[ai]))
+            .then_with(|| ai.cmp(&bi))
+    });
+
+    let mut picked: Vec<usize> = Vec::with_capacity(max_peaks.min(candidates.len()));
+    for (idx, _) in candidates {
+        if picked.len() == max_peaks {
+            break;
+        }
+        if picked
+            .iter()
+            .all(|&prev| (x[idx] - x[prev]).abs() >= min_spacing)
+        {
+            picked.push(idx);
+        }
+    }
+    picked
+}

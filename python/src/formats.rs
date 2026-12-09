@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-use sequency_instruments::{andi, chromeleon, omnic, thermo, uvtext, waters};
+use sequency_instruments::{andi, chromeleon, omnic, thermo, uvspe, uvtext, waters};
 
 use crate::{Peak, Trace, f64_bytes, packed, py_result};
 
@@ -103,6 +103,30 @@ pub fn omnic_parse_spa(py: Python<'_>, data: &[u8]) -> PyResult<OmnicSpectrum> {
     })
 }
 
+/// Extracts compact numeric infrared absorption peaks from an OMNIC `.spa` buffer.
+#[pyfunction]
+#[pyo3(signature = (data, max_peaks=15))]
+pub fn omnic_peaks(
+    py: Python<'_>,
+    data: &[u8],
+    max_peaks: usize,
+) -> PyResult<Vec<omnic::OmnicPeak>> {
+    py_result(py.detach(|| omnic::extract_peaks(data, max_peaks)))
+}
+
+/// Parses the strictly ASCII acquisition date and clock time from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` buffer.
+#[pyfunction]
+pub fn uvspe_parse_header(py: Python<'_>, data: &[u8]) -> PyResult<uvspe::UvSpeHeader> {
+    py_result(py.detach(|| uvspe::parse_header(data)))
+}
+
+/// Extracts top-N λ_max absorbance peaks from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` buffer.
+#[pyfunction]
+#[pyo3(signature = (data, max_peaks=10))]
+pub fn uvspe_peaks(py: Python<'_>, data: &[u8], max_peaks: usize) -> PyResult<Vec<uvtext::UvPeak>> {
+    py_result(py.detach(|| uvspe::extract_peaks(data, max_peaks)))
+}
+
 /// Parsed plain-text UV-Vis tabular export: ascending wavelengths, then each scan's absorbance at every wavelength,
 /// scan after scan, as little-endian `f64` bytes.
 #[pyclass(get_all)]
@@ -119,6 +143,34 @@ pub fn uvtext_parse(py: Python<'_>, data: &[u8]) -> PyResult<UvTextTable> {
         wavelengths: f64_bytes(py, &t.wavelengths)?.unbind(),
         scans: f64_bytes(py, &t.scans.concat())?.unbind(),
     })
+}
+
+/// Parses the strictly ASCII mode and acquisition timestamp from a UV `.txt` spectrum export.
+#[pyfunction]
+pub fn uvtext_parse_txt_header(py: Python<'_>, data: &[u8]) -> PyResult<uvtext::UvTextHeader> {
+    py_result(py.detach(|| uvtext::parse_txt_header(data)))
+}
+
+/// Extracts `Apex` peak rows from a UV `.sca` peak/valley summary table.
+#[pyfunction]
+#[pyo3(signature = (data, max_peaks=10))]
+pub fn uvtext_sca_peaks(
+    py: Python<'_>,
+    data: &[u8],
+    max_peaks: usize,
+) -> PyResult<Vec<uvtext::UvPeak>> {
+    py_result(py.detach(|| uvtext::parse_sca_peaks(data, max_peaks)))
+}
+
+/// Extracts top-N λ_max absorbance peaks from the first scan of a UV `.all` table.
+#[pyfunction]
+#[pyo3(signature = (data, max_peaks=10))]
+pub fn uvtext_peaks(
+    py: Python<'_>,
+    data: &[u8],
+    max_peaks: usize,
+) -> PyResult<Vec<uvtext::UvPeak>> {
+    py_result(py.detach(|| uvtext::extract_peaks(data, max_peaks)))
 }
 
 /// Decoded Thermo Finnigan scan index entries: minutes and TIC as little-endian `f64` bytes, offsets as `u64`.
@@ -194,6 +246,17 @@ pub fn thermo_decode_peak_pairs<'py>(
 ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
     let (mz, intensity) = py_result(py.detach(|| thermo::decode_peak_pairs(bytes)))?;
     Ok((f64_bytes(py, &mz)?, f64_bytes(py, &intensity)?))
+}
+
+/// Extracts up to `max_ions` strongest background-subtracted ions from a Thermo GC-MS `.raw` buffer.
+#[pyfunction]
+#[pyo3(signature = (data, max_ions=15))]
+pub fn thermo_strongest_ions(
+    py: Python<'_>,
+    data: &[u8],
+    max_ions: usize,
+) -> PyResult<Vec<thermo::ThermoIon>> {
+    py_result(py.detach(|| thermo::strongest_ions(data, max_ions)))
 }
 
 /// One UV channel from a Waters MassLynx `.raw` run, its values as little-endian `f64` bytes.
@@ -279,10 +342,15 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<chromeleon::ChromeleonSequence>()?;
     m.add_class::<chromeleon::ChromeleonHeader>()?;
     m.add_class::<omnic::OmnicHeader>()?;
+    m.add_class::<omnic::OmnicPeak>()?;
     m.add_class::<OmnicSpectrum>()?;
+    m.add_class::<uvspe::UvSpeHeader>()?;
+    m.add_class::<uvtext::UvPeak>()?;
+    m.add_class::<uvtext::UvTextHeader>()?;
     m.add_class::<UvTextTable>()?;
     m.add_class::<thermo::ThermoRow>()?;
     m.add_class::<thermo::ThermoFile>()?;
+    m.add_class::<thermo::ThermoIon>()?;
     m.add_class::<ThermoScans>()?;
     m.add("THERMO_MAGIC", PyBytes::new(m.py(), thermo::MAGIC))?;
     m.add("THERMO_PEAK_RECORD_LEN", thermo::PEAK_RECORD_LEN)?;
@@ -295,7 +363,13 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(chromeleon_logins, m)?)?;
     m.add_function(wrap_pyfunction!(omnic_parse_header, m)?)?;
     m.add_function(wrap_pyfunction!(omnic_parse_spa, m)?)?;
+    m.add_function(wrap_pyfunction!(omnic_peaks, m)?)?;
+    m.add_function(wrap_pyfunction!(uvspe_parse_header, m)?)?;
+    m.add_function(wrap_pyfunction!(uvspe_peaks, m)?)?;
     m.add_function(wrap_pyfunction!(uvtext_parse, m)?)?;
+    m.add_function(wrap_pyfunction!(uvtext_parse_txt_header, m)?)?;
+    m.add_function(wrap_pyfunction!(uvtext_sca_peaks, m)?)?;
+    m.add_function(wrap_pyfunction!(uvtext_peaks, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_parse_run, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_parse_run_head, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_parse_sequence, m)?)?;
@@ -305,6 +379,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(thermo_decode_scan_index, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_decode_peak_record, m)?)?;
     m.add_function(wrap_pyfunction!(thermo_decode_peak_pairs, m)?)?;
+    m.add_function(wrap_pyfunction!(thermo_strongest_ions, m)?)?;
     m.add_function(wrap_pyfunction!(waters_read_polarities, m)?)?;
     crate::masshunter::register(m)?;
     crate::mnova::register(m)?;

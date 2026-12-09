@@ -497,3 +497,115 @@ fn uv_text_fails_closed_on_malformed_inputs() {
     let sca = cleaned.iter().find(|f| f.index == 1);
     assert!(sca.is_none_or(|f| f.changed.is_none() && f.taken.is_empty()));
 }
+
+fn build_minimal_spa_points(y_unit_code: u32, wmax: f32, wmin: f32, points: &[f32]) -> Vec<u8> {
+    let mut key2 = vec![0u8; 140];
+    key2[4..8].copy_from_slice(&(points.len() as i32).to_le_bytes());
+    key2[8..12].copy_from_slice(&1u32.to_le_bytes());
+    key2[12..16].copy_from_slice(&y_unit_code.to_le_bytes());
+    key2[16..20].copy_from_slice(&wmax.to_le_bytes());
+    key2[20..24].copy_from_slice(&wmin.to_le_bytes());
+
+    let mut key3 = Vec::with_capacity(points.len() * 4);
+    for &v in points {
+        key3.extend_from_slice(&v.to_le_bytes());
+    }
+
+    let blocks = [(2u8, key2), (3u8, key3)];
+    let mut out = vec![0u8; 304 + blocks.len() * 16];
+    out[0..20].copy_from_slice(b"Spectral Data File\r\n");
+    out[30..34].copy_from_slice(b"TEST");
+    out[286..292].copy_from_slice(b"\x1a\x00\x01\x00\xca\x03");
+    out[292..294].copy_from_slice(&1u16.to_le_bytes());
+    out[294..296].copy_from_slice(&2u16.to_le_bytes());
+    out[296..300].copy_from_slice(&3_950_000_000u32.to_le_bytes());
+    let mut cursor = out.len();
+    for (i, (key, payload)) in blocks.into_iter().enumerate() {
+        let base = 304 + i * 16;
+        out[base] = key;
+        out[base + 2..base + 6].copy_from_slice(&(cursor as u32).to_le_bytes());
+        out[base + 6..base + 10].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(&payload);
+        cursor = out.len();
+    }
+    out
+}
+
+#[test]
+fn omnic_peaks_prefer_key_104_and_fall_back_to_key_3_absorption_bands() {
+    let rich = build_rich_omnic_spa();
+    let peaks = omnic::extract_peaks(&rich, 15).expect("key 104 peaks");
+    assert_eq!(peaks.len(), 2);
+    assert!((peaks[0].cm1 - 3300.0).abs() < 1e-3);
+    assert!((peaks[1].cm1 - 1715.5).abs() < 1e-3);
+
+    let mut trans = vec![98.0f32; 201];
+    trans[40] = 20.0;
+    trans[120] = 35.0;
+    let spa_no_104 = build_minimal_spa_points(16, 4000.0, 400.0, &trans);
+    let fallback = omnic::extract_peaks(&spa_no_104, 10).expect("fallback transmittance peaks");
+    assert_eq!(fallback.len(), 2);
+    assert!((fallback[0].cm1 - 3280.0).abs() < 1.0);
+    assert!((fallback[0].intensity - 20.0).abs() < 1e-3);
+    assert!((fallback[1].cm1 - 1840.0).abs() < 1.0);
+    assert!((fallback[1].intensity - 35.0).abs() < 1e-3);
+}
+
+#[test]
+fn uv_headers_and_peaks_extract_numeric_summaries() {
+    let spe = build_rich_uv_spe();
+    let hdr = uvspe::parse_header(&spe).expect("spe header");
+    assert_eq!(hdr.date.as_deref(), Some("2025-01-01"));
+    assert_eq!(hdr.clock_time.as_deref(), Some("10:00:00"));
+
+    let mut header = vec![0u8; 1050];
+    write_pascal_slot(&mut header, 0, b"2026-01-13", b"");
+    let mut scan = header;
+    for (idx, &(wl, abs)) in [
+        (200.0, 0.1),
+        (220.0, 0.3),
+        (240.0, 0.9),
+        (260.0, 0.2),
+        (280.0, 0.6),
+        (300.0, 0.1),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut rec = vec![0u8; 525];
+        write_pascal_slot(&mut rec, 0, (idx + 1).to_string().as_bytes(), b"");
+        write_pascal_slot(&mut rec, 2, format!("{abs:.4}").as_bytes(), b"");
+        write_pascal_slot(&mut rec, 3, format!("{wl:.1}").as_bytes(), b"");
+        write_pascal_slot(&mut rec, 4, b"A", b"");
+        write_pascal_slot(&mut rec, 5, b"10:33:47:219", b"");
+        scan.extend_from_slice(&rec);
+    }
+    let spe_peaks = uvspe::extract_peaks(&scan, 10).expect("spe peaks");
+    assert_eq!(spe_peaks.len(), 2);
+    assert!((spe_peaks[0].nm - 240.0).abs() < 1e-6);
+    assert!((spe_peaks[0].absorbance - 0.9).abs() < 1e-6);
+    assert!((spe_peaks[1].nm - 280.0).abs() < 1e-6);
+    assert!((spe_peaks[1].absorbance - 0.6).abs() < 1e-6);
+
+    let sca_gbk = gbk(concat!(
+        "  序 号\t点号\t  数 值 \t  波 长\t峰谷类型\t\r\n",
+        "1\t10\t0.812\t254.0\tApex\t\r\n",
+        "2\t_\t0.105\t280.5\tVale\t\r\n",
+        "3\t15\t0.420\t310.0\tApex\t\r\n",
+    ));
+    let sca_peaks = uvtext::parse_sca_peaks(&sca_gbk, 10).expect("sca peaks");
+    assert_eq!(sca_peaks.len(), 2);
+    assert!((sca_peaks[0].nm - 254.0).abs() < 1e-6);
+    assert!((sca_peaks[0].absorbance - 0.812).abs() < 1e-6);
+    assert!((sca_peaks[1].nm - 310.0).abs() < 1e-6);
+
+    let txt = b"SPECTRUM,A\r\n4,  ALICE-SAMPLE\r\n200,400,50,1,#2025-01-01 10:00:00#\r\n0.1,0.2\r\n0.3,0.4\r\n";
+    let txt_hdr = uvtext::parse_txt_header(txt).expect("txt header");
+    assert_eq!(txt_hdr.mode, "A");
+    assert_eq!(txt_hdr.acquired_at, "2025-01-01 10:00:00");
+
+    let all = b"No.\tWL(nm)\t1\t\r\n1\t200\t0.1\t\r\n2\t250\t0.8\t\r\n3\t300\t0.2\t\r\n";
+    let all_peaks = uvtext::extract_peaks(all, 10).expect("all peaks");
+    assert_eq!(all_peaks.len(), 1);
+    assert!((all_peaks[0].nm - 250.0).abs() < 1e-6);
+}

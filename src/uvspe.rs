@@ -9,6 +9,16 @@
 use std::collections::HashSet;
 
 use crate::error::{InstrumentError, Result};
+use crate::types::prominent_peaks;
+use crate::uvtext::UvPeak;
+
+/// Strictly ASCII acquisition date and clock time from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
+pub struct UvSpeHeader {
+    pub date: Option<String>,
+    pub clock_time: Option<String>,
+}
 
 /// Header byte length (50 Pascal `ShortString[20]` slots).
 pub const HEADER_LEN: usize = 1050;
@@ -670,4 +680,105 @@ pub fn select_fields_to_mask(data: &[u8], doc: &ParsedSpe) -> Vec<MaskedField> {
 
     out.sort_unstable_by_key(|f| (f.start, f.end));
     out
+}
+
+fn slot_bytes(data: &[u8], off: usize) -> &[u8] {
+    let len = usize::from(data[off]);
+    &data[off + 1..off + 1 + len]
+}
+
+fn normalize_header_date(bytes: &[u8]) -> Option<String> {
+    if is_iso_date(bytes) {
+        return std::str::from_utf8(bytes).ok().map(str::to_owned);
+    }
+    if is_slash_date(bytes) {
+        let s = std::str::from_utf8(bytes).ok()?;
+        let mut parts = s.split('/');
+        let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+        return Some(format!("{y}-{m:0>2}-{d:0>2}"));
+    }
+    None
+}
+
+/// Parses the strictly ASCII acquisition date and first record's clock time from a UV `.spe` file.
+pub fn parse_header(data: &[u8]) -> Result<UvSpeHeader> {
+    let doc = parse_document(data)?;
+    let date = normalize_header_date(slot_bytes(data, 0))
+        .or_else(|| normalize_header_date(slot_bytes(data, 6 * SLOT_LEN)));
+    let mut clock_time = None;
+    for rec_idx in 0..doc.record_count {
+        let val = slot_bytes(data, HEADER_LEN + rec_idx * RECORD_LEN + 5 * SLOT_LEN);
+        if is_clock_time(val)
+            && let Ok(s) = std::str::from_utf8(&val[..8])
+        {
+            clock_time = Some(s.to_owned());
+            break;
+        }
+    }
+    Ok(UvSpeHeader { date, clock_time })
+}
+
+/// Extracts up to `max_peaks` prominent λ_max absorbance peaks from a UV `.spe`/`.sp2`/`.sp3`/`.sp4` file.
+pub fn extract_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<UvPeak>> {
+    let doc = parse_document(data)?;
+    if max_peaks == 0 {
+        return Ok(Vec::new());
+    }
+    let mut pairs: Vec<(f64, f64)> = Vec::new();
+    for rec_idx in 0..doc.record_count {
+        let base = HEADER_LEN + rec_idx * RECORD_LEN;
+        let val_s = slot_bytes(data, base + 2 * SLOT_LEN);
+        let wl_s = slot_bytes(data, base + 3 * SLOT_LEN);
+        let absorbance = std::str::from_utf8(val_s)
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok());
+        let nm = std::str::from_utf8(wl_s)
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok());
+        if let (Some(nm), Some(absorbance)) = (nm, absorbance)
+            && nm.is_finite()
+            && nm > 0.0
+            && absorbance.is_finite()
+        {
+            pairs.push((nm, absorbance));
+        }
+    }
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut dedup: Vec<(f64, f64)> = Vec::with_capacity(pairs.len());
+    for (nm, abs) in pairs {
+        if let Some(last) = dedup.last_mut()
+            && (last.0 - nm).abs() < 1e-9
+        {
+            if abs > last.1 {
+                last.1 = abs;
+            }
+        } else {
+            dedup.push((nm, abs));
+        }
+    }
+
+    if dedup.len() < 3 {
+        dedup.truncate(max_peaks);
+        return Ok(dedup
+            .into_iter()
+            .map(|(nm, absorbance)| UvPeak { nm, absorbance })
+            .collect());
+    }
+
+    let wls: Vec<f64> = dedup.iter().map(|&(w, _)| w).collect();
+    let vals: Vec<f64> = dedup.iter().map(|&(_, a)| a).collect();
+    let indices = prominent_peaks(&wls, &vals, max_peaks, 5.0, 0.02);
+    let mut peaks: Vec<UvPeak> = indices
+        .into_iter()
+        .map(|i| UvPeak {
+            nm: wls[i],
+            absorbance: vals[i],
+        })
+        .collect();
+    peaks.sort_by(|a, b| a.nm.total_cmp(&b.nm));
+    Ok(peaks)
 }

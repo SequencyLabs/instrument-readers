@@ -682,3 +682,31 @@ fn parse_run_fails_on_a_file_the_document_refuses_and_only_parse_run_head_reads_
     assert_eq!(cut.scans, 4);
     assert_eq!(cut.rows[0].sample_name, "Sample 7");
 }
+
+#[test]
+fn strongest_ions_subtracts_constant_background_and_finds_analyte_apex() {
+    let mut run_scans = Vec::new();
+    for i in 1..=20 {
+        let rt = f64::from(i) * 0.2;
+        let peak = (10_000.0 * (1.0 - ((rt - 2.0) / 0.6).abs()).max(0.0)) as f32;
+        let mut peaks = vec![(73.0f32, 5_000.0f32), (207.0f32, 4_000.0f32)];
+        if peak > 0.0 {
+            peaks.push((91.0, peak));
+            peaks.push((91.5, peak * 0.5));
+            peaks.push((106.0, peak * 0.4));
+        }
+        run_scans.push(Scan {
+            event: 0,
+            rt,
+            peaks,
+        });
+    }
+    let data = build_raw(&events(), &run_scans, 24);
+    let ions = sequency_instruments::thermo::strongest_ions(&data, 15).expect("strongest ions");
+    assert_eq!(ions.len(), 2);
+    assert!((ions[0].mz - 91.0).abs() < 0.15);
+    assert!((ions[0].rel_intensity - 100.0).abs() < 1e-6);
+    assert!((ions[0].rt_min - 2.0).abs() < 0.25);
+    assert!((ions[1].mz - 106.0).abs() < 0.15);
+    assert!((ions[1].rel_intensity - 40.0).abs() < 1.0);
+}

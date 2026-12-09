@@ -15,7 +15,7 @@
 //! `decode_scan_index`, `decode_peak_record`, `decode_peak_pairs`) built on the single shared
 //! parser in `src/thermo/parser.rs`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod cursor;
 pub mod document;
@@ -74,6 +74,15 @@ pub struct ThermoScans {
     pub tic: Vec<f64>,
     pub offsets: Vec<u64>,
     pub data_offset: u64,
+}
+
+/// One strongest ion extracted from a Thermo GC-MS `.raw` run (strictly numeric).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
+pub struct ThermoIon {
+    pub mz: f64,
+    pub rel_intensity: f64,
+    pub rt_min: f64,
 }
 
 fn format_filetime_plus_0800(ticks: u64) -> String {
@@ -308,6 +317,159 @@ pub fn read_raw(data: &[u8]) -> Result<InstrumentReading> {
         traces,
         ..InstrumentReading::default()
     })
+}
+
+fn sparse_median(entries: &[(usize, f64)], n: usize) -> f64 {
+    let zeros = n.saturating_sub(entries.len());
+    if zeros > n / 2 {
+        return 0.0;
+    }
+    let mut vals: Vec<f64> = entries.iter().map(|&(_, v)| v).collect();
+    vals.sort_by(f64::total_cmp);
+    let at = |k: usize| {
+        if k < zeros { 0.0 } else { vals[k - zeros] }
+    };
+    if n % 2 == 1 {
+        at(n / 2)
+    } else {
+        0.5 * (at(n / 2 - 1) + at(n / 2))
+    }
+}
+
+/// Extracts up to `max_ions` strongest background-subtracted ions from a Thermo GC-MS `.raw` run,
+/// mirroring `sequency_engine.instruments.ms.strongest_ions` (0.1 Da binning, median subtraction,
+/// 5-scan smoothing, 1.5 Da deduplication).
+pub fn strongest_ions(data: &[u8], max_ions: usize) -> Result<Vec<ThermoIon>> {
+    const SMOOTH: usize = 5;
+    const SKIP_START_MIN: f64 = 0.3;
+    const SKIP_END_FRAC: f64 = 0.1;
+    const MIN_MZ_GAP: f64 = 1.5;
+
+    if max_ions == 0 {
+        return Ok(Vec::new());
+    }
+    let doc = read_raw_document(data)?;
+    let Some(scans) = ms_controller(&doc)
+        .and_then(|c| c.ms.as_ref())
+        .map(|m| &m.scans)
+    else {
+        return Ok(Vec::new());
+    };
+    let n = scans.len();
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+
+    let rt: Vec<f64> = scans.iter().map(|s| s.start_time.value).collect();
+    let max_rt = rt.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+
+    let mut bins: BTreeMap<i64, Vec<(usize, f64)>> = BTreeMap::new();
+    for (scan_idx, scan) in scans.iter().enumerate() {
+        for (&mz, &intensity) in scan.mz.values.iter().zip(&scan.intensity.values) {
+            let mz_f = f64::from(mz);
+            let int_f = f64::from(intensity);
+            if !mz_f.is_finite() || !int_f.is_finite() || int_f <= 0.0 {
+                continue;
+            }
+            let bin = (mz_f * 10.0).round() as i64;
+            let list = bins.entry(bin).or_default();
+            if let Some(last) = list.last_mut()
+                && last.0 == scan_idx
+            {
+                last.1 += int_f;
+            } else {
+                list.push((scan_idx, int_f));
+            }
+        }
+    }
+
+    let mut candidates: Vec<(f64, f64, f64)> = Vec::with_capacity(bins.len());
+    if n >= SMOOTH {
+        let smooth_len = n - SMOOTH + 1;
+        let max_keep_rt = max_rt * (1.0 - SKIP_END_FRAC);
+        let kept: Vec<usize> = (0..smooth_len)
+            .filter(|&j| {
+                let t = rt[j + SMOOTH / 2];
+                t >= SKIP_START_MIN && t <= max_keep_rt
+            })
+            .collect();
+        let mut rise = vec![0.0; n];
+        for (bin, entries) in bins {
+            let median = sparse_median(&entries, n);
+            rise.fill(-median);
+            for &(idx, val) in &entries {
+                rise[idx] = val - median;
+            }
+            let mut window: f64 = rise[..SMOOTH].iter().sum();
+            let mut best_height = f64::NEG_INFINITY;
+            let mut best_rt = 0.0;
+            let use_kept = !kept.is_empty();
+            let mut next_kept = 0;
+            for j in 0..smooth_len {
+                if j > 0 {
+                    window += rise[j + SMOOTH - 1] - rise[j - 1];
+                }
+                let include = if use_kept {
+                    if next_kept < kept.len() && kept[next_kept] == j {
+                        next_kept += 1;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
+                if include {
+                    let avg = window / (SMOOTH as f64);
+                    if avg > best_height {
+                        best_height = avg;
+                        best_rt = rt[j + SMOOTH / 2];
+                    }
+                }
+            }
+            if best_height > 0.0 {
+                candidates.push((bin as f64 / 10.0, best_height, best_rt));
+            }
+        }
+    } else {
+        for (bin, entries) in bins {
+            let mut best_height = 0.0;
+            let mut best_rt = 0.0;
+            for &(idx, val) in &entries {
+                if val > best_height {
+                    best_height = val;
+                    best_rt = rt[idx];
+                }
+            }
+            if best_height > 0.0 {
+                candidates.push((bin as f64 / 10.0, best_height, best_rt));
+            }
+        }
+    }
+
+    candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.total_cmp(&b.0)));
+
+    let mut picked: Vec<(f64, f64, f64)> = Vec::with_capacity(max_ions.min(candidates.len()));
+    for (mz, height, apex_rt) in candidates {
+        if picked.len() == max_ions {
+            break;
+        }
+        if picked.iter().all(|&(m, _, _)| (mz - m).abs() >= MIN_MZ_GAP) {
+            picked.push((mz, height, apex_rt));
+        }
+    }
+
+    let Some(&(_, top_height, _)) = picked.first() else {
+        return Ok(Vec::new());
+    };
+    Ok(picked
+        .into_iter()
+        .map(|(mz, height, rt_min)| ThermoIon {
+            mz,
+            rel_intensity: 100.0 * height / top_height,
+            rt_min,
+        })
+        .collect())
 }
 
 fn truncated() -> InstrumentError {

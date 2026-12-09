@@ -8,8 +8,25 @@
 //! calling [`parse_document`].
 
 use crate::binary::decode_text_auto;
+use crate::document::Encoding;
 use crate::error::{InstrumentError, Result};
-use crate::types::{InstrumentReading, Technique, Trace, VendorFormat};
+use crate::types::{InstrumentReading, Technique, Trace, VendorFormat, prominent_peaks};
+
+/// One UV-Vis absorbance peak (strictly numeric wavelength in nm and absorbance).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
+pub struct UvPeak {
+    pub nm: f64,
+    pub absorbance: f64,
+}
+
+/// Strictly ASCII header metadata from a UV `.txt` spectrum export (drops sample name for PII safety).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "python", pyo3::pyclass(get_all, frozen))]
+pub struct UvTextHeader {
+    pub mode: String,
+    pub acquired_at: String,
+}
 
 /// Parsed tabular UV-Vis export with ascending wavelengths and one absorbance column per scan.
 #[derive(Debug, Clone, PartialEq)]
@@ -812,4 +829,76 @@ pub fn read_uvtext(data: &[u8]) -> Result<InstrumentReading> {
         traces,
         ..InstrumentReading::default()
     })
+}
+
+/// Parses the strictly ASCII mode and acquisition timestamp from a UV `.txt` spectrum export.
+pub fn parse_txt_header(data: &[u8]) -> Result<UvTextHeader> {
+    let text = Encoding::detect(data).decode(data);
+    let bytes = text.as_bytes();
+    parse_document(UvTextKind::Txt, bytes)?;
+    let lines = split_lines_exact(bytes);
+    let c0 = split_cells(bytes, lines[0].0, lines[0].1, b',');
+    let c2 = split_cells(bytes, lines[2].0, lines[2].1, b',');
+    let mode = text[c0[1].0..c0[1].1].to_owned();
+    let ts_raw = &text[c2[4].0..c2[4].1];
+    let acquired_at = ts_raw
+        .strip_prefix('#')
+        .and_then(|s| s.strip_suffix('#'))
+        .unwrap_or(ts_raw)
+        .to_owned();
+    Ok(UvTextHeader { mode, acquired_at })
+}
+
+/// Extracts `Apex` peak rows from a UV `.sca` peak/valley summary table (GBK or UTF-8).
+pub fn parse_sca_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<UvPeak>> {
+    let text = Encoding::detect(data).decode(data);
+    let bytes = text.as_bytes();
+    parse_document(UvTextKind::Sca, bytes)?;
+    if max_peaks == 0 {
+        return Ok(Vec::new());
+    }
+    let lines = split_lines_exact(bytes);
+    let mut peaks = Vec::new();
+    for &(lstart, lend, _) in &lines[1..] {
+        let cells = split_cells(bytes, lstart, lend, b'\t');
+        if cells.len() < 5 || &bytes[cells[4].0..cells[4].1] != b"Apex" {
+            continue;
+        }
+        let abs = text[cells[2].0..cells[2].1].parse::<f64>().ok();
+        let nm = text[cells[3].0..cells[3].1].parse::<f64>().ok();
+        if let (Some(nm), Some(absorbance)) = (nm, abs)
+            && nm.is_finite()
+            && nm > 0.0
+            && absorbance.is_finite()
+        {
+            peaks.push(UvPeak { nm, absorbance });
+        }
+    }
+    if peaks.len() > max_peaks {
+        peaks.sort_by(|a, b| b.absorbance.total_cmp(&a.absorbance));
+        peaks.truncate(max_peaks);
+    }
+    peaks.sort_by(|a, b| a.nm.total_cmp(&b.nm));
+    Ok(peaks)
+}
+
+/// Extracts up to `max_peaks` prominent λ_max absorbance peaks from the first scan of a UV `.all` table.
+pub fn extract_peaks(data: &[u8], max_peaks: usize) -> Result<Vec<UvPeak>> {
+    if max_peaks == 0 {
+        return Ok(Vec::new());
+    }
+    let table = parse_uvtext(data)?;
+    let Some(scan) = table.scans.first() else {
+        return Ok(Vec::new());
+    };
+    let indices = prominent_peaks(&table.wavelengths, scan, max_peaks, 5.0, 0.02);
+    let mut peaks: Vec<UvPeak> = indices
+        .into_iter()
+        .map(|i| UvPeak {
+            nm: table.wavelengths[i],
+            absorbance: scan[i],
+        })
+        .collect();
+    peaks.sort_by(|a, b| a.nm.total_cmp(&b.nm));
+    Ok(peaks)
 }
