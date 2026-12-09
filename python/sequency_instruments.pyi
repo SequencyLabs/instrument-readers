@@ -87,6 +87,11 @@ class BrukerPeak:
     ppm: float
     intensity: float
 
+class BrukerIntegral:
+    from_ppm: float
+    to_ppm: float
+    area: float
+
 class OpenLabInjection:
     id: str | None
     data_file: str
@@ -123,6 +128,13 @@ def bruker_extract_peaks(
     acqus: bytes | None = None,
     max_peaks: int = 50,
 ) -> list[BrukerPeak]: ...
+def bruker_extract_integrals(
+    intrng: bytes,
+    procs: bytes,
+    data_1r: bytes,
+    acqus: bytes | None = None,
+) -> list[BrukerIntegral]: ...
+def nmr_prominent_peaks(ppm: list[float], signal: list[float], max_peaks: int = 50) -> list[BrukerPeak]: ...
 def openlab_parse_acaml(acaml: bytes) -> AcamlResultSet: ...
 def openlab_read_dx(dx: bytes) -> InstrumentReading: ...
 def openlab_parse_rx_peaks(rx: bytes) -> list[Peak]: ...

@@ -69,6 +69,32 @@ pub fn bruker_extract_peaks(
     py_result(py.detach(|| bruker::extract_peaks(peaklist_xml, procs, data_1r, acqus, max_peaks)))
 }
 
+/// Extracts normalized baseline-subtracted integration regions from Bruker `pdata/1/intrng` over `procs` + `1r`.
+#[pyfunction]
+#[pyo3(signature = (intrng, procs, data_1r, acqus=None))]
+pub fn bruker_extract_integrals(
+    py: Python<'_>,
+    intrng: &[u8],
+    procs: &[u8],
+    data_1r: &[u8],
+    acqus: Option<&[u8]>,
+) -> PyResult<Vec<bruker::BrukerIntegral>> {
+    py_result(py.detach(|| bruker::extract_integrals(intrng, procs, data_1r, acqus)))
+}
+
+/// Extracts top prominent positive NMR peaks from a 1D `(ppm, signal)` trace, normalized to relative intensity.
+#[pyfunction]
+#[pyo3(signature = (ppm, signal, max_peaks=50))]
+#[expect(clippy::needless_pass_by_value)]
+pub fn nmr_prominent_peaks(
+    py: Python<'_>,
+    ppm: Vec<f64>,
+    signal: Vec<f64>,
+    max_peaks: usize,
+) -> Vec<bruker::BrukerPeak> {
+    py.detach(|| bruker::extract_peaks_from_xy(&ppm, &signal, max_peaks))
+}
+
 /// Extracts the channel name from a Thermo Chromeleon `SignHdr` buffer.
 #[pyfunction]
 pub fn chromeleon_signal_name(py: Python<'_>, data: &[u8]) -> Option<String> {
@@ -365,6 +391,7 @@ pub fn waters_read_polarities(
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<AndiDataset>()?;
     m.add_class::<bruker::BrukerPeak>()?;
+    m.add_class::<bruker::BrukerIntegral>()?;
     m.add_class::<chromeleon::ChromeleonInjection>()?;
     m.add_class::<chromeleon::ChromeleonSequence>()?;
     m.add_class::<chromeleon::ChromeleonHeader>()?;
@@ -386,6 +413,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(andi_parse_cdf, m)?)?;
     m.add_function(wrap_pyfunction!(bruker_parse_peaklist_xml, m)?)?;
     m.add_function(wrap_pyfunction!(bruker_extract_peaks, m)?)?;
+    m.add_function(wrap_pyfunction!(bruker_extract_integrals, m)?)?;
+    m.add_function(wrap_pyfunction!(nmr_prominent_peaks, m)?)?;
     m.add_function(wrap_pyfunction!(chromeleon_signal_name, m)?)?;
     m.add_function(wrap_pyfunction!(chromeleon_decode_signal, m)?)?;
     m.add_function(wrap_pyfunction!(chromeleon_read_header, m)?)?;
