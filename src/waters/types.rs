@@ -6,6 +6,7 @@ pub(crate) enum StringRole {
     InstrumentModel,
     Timestamp,
     CalibrationToken,
+    InstrumentEnum,
     Person,
     MethodPath,
     SampleText,
@@ -32,11 +33,21 @@ pub(crate) struct StringField {
     pub(crate) role: StringRole,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) section: Option<u32>,
+    pub(crate) key: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedWatersFile {
     pub(crate) file_len: usize,
     pub(crate) spans: Vec<ByteSpan>,
     pub(crate) strings: Vec<StringField>,
+    pub(crate) sections: Vec<u32>,
+    pub(crate) entries: Vec<Entry>,
 }
 
 impl ParsedWatersFile {

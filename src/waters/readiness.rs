@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::binary::file_name;
 
-use super::metadata::parse_func_number;
+use super::parse_func_number;
 use super::{FUNCTNS_RECORD_LEN, IDX_RECORD_LEN, pair_has_complete_scan};
 
 #[derive(Debug, Clone, Copy)]

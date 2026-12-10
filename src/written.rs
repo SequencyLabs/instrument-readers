@@ -301,7 +301,7 @@ fn openlab<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
 }
 
 fn waters_written<'a>(name: &str, data: &'a [u8]) -> Result<Vec<Value<'a>>, Error> {
-    if !name.ends_with("_header.txt") {
+    if !name.ends_with("_header.txt") && !name.ends_with("_extern.inf") {
         return Ok(Vec::new());
     }
     let parsed = waters::parse_file(name, data)?;

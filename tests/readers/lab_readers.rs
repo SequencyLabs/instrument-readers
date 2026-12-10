@@ -289,7 +289,7 @@ fn chromeleon_signal_and_bundle_decode_ptsll2df_and_skip_unsupported_aux() {
 #[test]
 fn waters_masslynx_bundle_decodes_header_polarities_and_2_4_6_byte_functions() {
     let header = b"$$ Version: 01.00\r\n$$ Acquired Name: 20261126-TEST-01\r\n$$ Acquired Date: 26-Nov-2026\r\n$$ Acquired Time: 13:39:18\r\n$$ Instrument: SQ Detector 2\r\n";
-    let extern_inf = b"Instrument Parameters\r\nPolarity\t\t\tES+\r\nInstrument Parameters\r\nPolarity\t\t\tES-\r\n";
+    let extern_inf = b"Instrument Parameters - Function 1:\r\nPolarity\tES+\r\nInstrument Parameters - Function 2:\r\nPolarity\tES-\r\n";
 
     let mut f1_dat = Vec::new();
     f1_dat.extend_from_slice(&100i16.to_le_bytes());
@@ -345,7 +345,7 @@ fn waters_masslynx_bundle_decodes_header_polarities_and_2_4_6_byte_functions() {
 #[test]
 fn waters_functns_inf_identifies_type_12_uv_even_with_6_byte_records_and_excludes_unlabeled_ms() {
     let header = b"$$ Version: 01.00\r\n$$ Acquired Name: 20261126-UV6\r\n";
-    let extern_inf = b"Instrument Parameters\r\nPolarity\t\t\tES+\r\n";
+    let extern_inf = b"Instrument Parameters - Function 1:\r\nPolarity\tES+\r\n";
 
     let mut functns_inf = vec![0u8; 416 * 3];
     functns_inf[0] = 0;
@@ -403,7 +403,7 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
     let mut functns_a = vec![0u8; 416 * 2];
     functns_a[0] = 12;
     functns_a[416] = 0;
-    let extern_a = b"Function 2\r\nPolarity\t\tES+\r\n";
+    let extern_a = b"Instrument Parameters - Function 2:\r\nPolarity\tES+\r\n";
 
     let mut uv_dat = Vec::new();
     uv_dat.extend_from_slice(&80i16.to_le_bytes());
@@ -438,7 +438,7 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
     functns_b[0] = 0;
     functns_b[416] = 0;
     let extern_b =
-        b"Instrument Parameters\r\nCapillary\t\t3.0\r\nInstrument Parameters\r\nPolarity\t\tES-\r\n";
+        b"Instrument Parameters - Function 1:\r\nCapillary (kV)\t3.0\r\nInstrument Parameters - Function 2:\r\nPolarity\tES-\r\n";
     let files_b: &[(&str, &[u8])] = &[
         ("b.raw/_HEADER.TXT", header),
         ("b.raw/_extern.inf", extern_b),
@@ -475,7 +475,7 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
     assert_eq!(reading_c.traces[0].label, "MS TIC (Func 1)");
     assert_eq!(reading_c.traces[1].label, "ESI- TIC (Func 2)");
 
-    let extern_bleed = b"Function 1\r\nFunction 2\r\nPolarity\t\tES+\r\n";
+    let extern_bleed = b"Instrument Parameters - Function 1:\r\nInstrument Parameters - Function 2:\r\nPolarity\tES+\r\n";
     let files_d: &[(&str, &[u8])] = &[
         ("d.raw/_HEADER.TXT", header_cal),
         ("d.raw/_extern.inf", extern_bleed),
@@ -493,9 +493,9 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
     assert_eq!(es_plus_d.mz, vec![210.0]);
     assert_eq!(es_plus_d.intensity, vec![99.0]);
 
-    let header_mixed = b"$$ Version: 01.00\r\n$$ Acquired Name: 20261126-MIXED\r\n$$ Cal Function 1: 10,1\r\n$$ Cal Function: 20,1\r\n";
+    let header_mixed = b"$$ Version: 01.00\r\n$$ Acquired Name: 20261126-MIXED\r\n$$ Cal Function 1: 10,1\r\n$$ Cal Function 2: 20,1\r\n";
     let extern_mixed =
-        b"Function 1\r\nPolarity\t\tES-\r\nInstrument Parameters\r\nPolarity\t\tES+\r\n";
+        b"Instrument Parameters - Function 1:\r\nPolarity\tES-\r\nInstrument Parameters - Function 2:\r\nPolarity\tES+\r\n";
     let files_e: &[(&str, &[u8])] = &[
         ("e.raw/_HEADER.TXT", header_mixed),
         ("e.raw/_extern.inf", extern_mixed),
@@ -513,7 +513,7 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
     assert_eq!(pols_e.get("+").expect("ES+").mz, vec![220.0]);
 
     let extern_repeated =
-        b"Function 1\r\nPolarity\tES+\r\nCone Voltage\t20\r\nCone Voltage\t35\r\nFunction 2\r\nPolarity\tES-\r\n";
+        b"Instrument Parameters - Function 1:\r\nPolarity\tES+\r\nCone (V)\t20\r\nCone (V)\t35\r\nInstrument Parameters - Function 2:\r\nPolarity\tES-\r\n";
     let acq = waters::parse_acquisition(&[
         ("f.raw/_HEADER.TXT", header_mixed),
         ("f.raw/_extern.inf", extern_repeated),
@@ -535,7 +535,7 @@ fn waters_polarity_maps_by_function_number_when_uv_or_unlabeled_ms_precedes_ms()
         acq.functions[&1]
             .extern_params
             .iter()
-            .filter(|(k, _)| k == "Cone Voltage")
+            .filter(|(k, _)| k == "Cone (V)")
             .map(|(_, v)| v.as_str())
             .collect::<Vec<_>>(),
         vec!["20", "35"]
@@ -563,7 +563,7 @@ fn waters_plot_spectra_sum_the_apex_window_of_the_full_matrix() {
     let encode_dat6_key = |key: u32| -> u32 { (key << 9) | (23 << 4) };
     let mut functns = vec![0u8; 416 * 2];
     functns[416] = 12;
-    let extern_inf = b"Function 1\r\nPolarity\t\tES+\r\n";
+    let extern_inf = b"Instrument Parameters - Function 1:\r\nPolarity\tES+\r\n";
 
     let (mut ms_dat, mut ms_idx, mut uv_dat, mut uv_idx) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());

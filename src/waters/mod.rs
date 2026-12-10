@@ -1,12 +1,12 @@
 mod decode;
 mod mask;
-mod metadata;
 mod parse;
 mod readiness;
 mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::binary::{file_name, read_f32_le};
 use crate::error::{InstrumentError, Result};
 use crate::types::{InstrumentReading, Technique, Trace, VendorFormat};
 
@@ -14,10 +14,9 @@ use self::decode::{
     Bins, DecodedMatrix, Function, decode_function_matrix, decode_function_trace,
     decode_plot_spectrum, parse_idx,
 };
-use self::metadata::{collect_bundle, is_uv_function, parse_functns_inf, parse_header_txt};
 
 pub(crate) use self::mask::select_fields_to_mask;
-pub(crate) use self::parse::parse_file;
+pub(crate) use self::parse::{parse_file, read_extern};
 pub use self::readiness::{WatersBundleFile, is_bundle_ready};
 
 pub(crate) const IDX_RECORD_LEN: usize = 22;
@@ -215,7 +214,7 @@ pub fn parse_acquisition(files: &[(&str, &[u8])]) -> Result<WatersAcquisition> {
 }
 
 pub fn read_header(data: &[u8]) -> Result<InstrumentReading> {
-    let meta = parse_header_txt(data)?;
+    let meta = parse::read_header(data)?;
     Ok(InstrumentReading {
         technique: Technique::LcMs,
         vendor_format: VendorFormat::WatersRaw,
@@ -434,4 +433,98 @@ fn first_channel_peak(rt: &[f64], channels: &[WatersUvChannel]) -> Option<f64> {
     let wavelength = channels.first()?.wavelength;
     let channel = channels.iter().rfind(|c| c.wavelength == wavelength)?;
     Some(rt[crate::numpy::argmax(channel.values.iter().copied())])
+}
+
+struct WatersBundle<'a> {
+    meta: WatersHeader,
+    extern_funcs: BTreeMap<u32, WatersExternFunction>,
+    functns_bytes: Option<&'a [u8]>,
+    func_dats: BTreeMap<u32, &'a [u8]>,
+    func_idxs: BTreeMap<u32, &'a [u8]>,
+}
+
+struct WatersFunctionInfo {
+    func_type: u8,
+    labels: Vec<f64>,
+}
+
+fn collect_bundle<'a>(files: &[(&str, &'a [u8])]) -> Result<WatersBundle<'a>> {
+    let mut header_bytes: Option<&[u8]> = None;
+    let mut extern_bytes: Option<&[u8]> = None;
+    let mut functns_bytes: Option<&[u8]> = None;
+    let mut func_dats: BTreeMap<u32, &[u8]> = BTreeMap::new();
+    let mut func_idxs: BTreeMap<u32, &[u8]> = BTreeMap::new();
+
+    for &(path, bytes) in files {
+        let upper = file_name(path).to_ascii_uppercase();
+        if upper == "_HEADER.TXT" {
+            header_bytes = Some(bytes);
+        } else if upper == "_EXTERN.INF" {
+            extern_bytes = Some(bytes);
+        } else if upper == "_FUNCTNS.INF" {
+            functns_bytes = Some(bytes);
+        } else if let Some(num) = parse_func_number(&upper, ".DAT") {
+            func_dats.insert(num, bytes);
+        } else if let Some(num) = parse_func_number(&upper, ".IDX") {
+            func_idxs.insert(num, bytes);
+        }
+    }
+
+    let meta = header_bytes
+        .map(parse::read_header)
+        .transpose()?
+        .unwrap_or_default();
+    let extern_funcs = extern_bytes
+        .map(parse::read_extern)
+        .transpose()?
+        .unwrap_or_default();
+
+    Ok(WatersBundle {
+        meta,
+        extern_funcs,
+        functns_bytes,
+        func_dats,
+        func_idxs,
+    })
+}
+
+fn is_uv_function(
+    has_functns: bool,
+    func_info: Option<&WatersFunctionInfo>,
+    polarity: Option<char>,
+) -> bool {
+    if has_functns {
+        func_info.is_some_and(|info| info.func_type == FUNC_TYPE_DIODE_ARRAY)
+    } else {
+        polarity.is_none()
+    }
+}
+
+fn parse_func_number(upper_name: &str, suffix: &str) -> Option<u32> {
+    let middle = upper_name.strip_prefix("_FUNC")?.strip_suffix(suffix)?;
+    if middle.is_empty() || !middle.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    middle.parse::<u32>().ok()
+}
+
+fn parse_functns_inf(data: &[u8]) -> Vec<WatersFunctionInfo> {
+    let num_funcs = data.len() / FUNCTNS_RECORD_LEN;
+    let mut out = Vec::with_capacity(num_funcs);
+    for f in 0..num_funcs {
+        let record_start = f * FUNCTNS_RECORD_LEN;
+        let func_type = data[record_start] & FUNC_TYPE_MASK;
+        let base = record_start + FUNCTNS_MZ_OFFSET;
+        let mut labels = Vec::new();
+        for slot in 0..FUNCTNS_MZ_SLOTS {
+            if let Some(val) = read_f32_le(data, base + slot * 4)
+                && val != 0.0
+                && val.is_finite()
+            {
+                labels.push(f64::from(val));
+            }
+        }
+        out.push(WatersFunctionInfo { func_type, labels });
+    }
+    out
 }

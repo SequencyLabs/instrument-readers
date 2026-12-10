@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
 use crate::binary::file_name;
 use crate::error::{InstrumentError, Result};
 
-use super::types::{ByteSpan, FieldKind, ParsedWatersFile, StringField, StringRole};
+use super::types::{ByteSpan, Entry, FieldKind, ParsedWatersFile, StringField, StringRole};
+use super::{IonPolarity, WatersExternFunction, WatersHeader};
 
 pub(crate) const HEADER_VERSION: &str = "01.00";
 pub(crate) const MAX_CAL_FUNCTION: u32 = 999;
@@ -12,6 +15,14 @@ const CAL_REF_COMPOUNDS: &[&str] = &["", "Naics2", "NaFormatePosES"];
 
 const CAL_MODES: &[&str] = &["", "STAT", "SCN", "FAST"];
 
+const EXTERN_POLARITIES: &[&str] = &[
+    "ES+", "ES-", "AP+", "AP-", "APCI+", "APCI-", "EI+", "EI-", "CI+", "CI-", "ESCI+", "ESCI-",
+];
+
+const METHOD_PATH_PREFIXES: [&[u8]; 2] = [b"Parameters for ", b"Parameter File - "];
+
+const FUNCTION_HEADING: &[u8] = b"Instrument Parameters - Function ";
+
 const MONTHS: &[&str] = &[
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -20,6 +31,8 @@ struct SpanBuilder {
     file_len: usize,
     spans: Vec<ByteSpan>,
     strings: Vec<StringField>,
+    sections: Vec<u32>,
+    entries: Vec<Entry>,
 }
 
 impl SpanBuilder {
@@ -28,7 +41,18 @@ impl SpanBuilder {
             file_len,
             spans: Vec::new(),
             strings: Vec::new(),
+            sections: Vec::new(),
+            entries: Vec::new(),
         }
+    }
+
+    fn entry(&mut self, key: &str, start: usize, end: usize) {
+        self.entries.push(Entry {
+            section: self.sections.last().copied(),
+            key: key.to_owned(),
+            start,
+            end,
+        });
     }
 
     fn fixed(&mut self, start: usize, end: usize) {
@@ -67,6 +91,8 @@ impl SpanBuilder {
             file_len: self.file_len,
             spans: self.spans,
             strings: self.strings,
+            sections: self.sections,
+            entries: self.entries,
         };
         parsed.verify_full_coverage()?;
         Ok(parsed)
@@ -230,6 +256,7 @@ fn is_bottle_number(s: &str) -> bool {
 pub(crate) fn parse_file(path: &str, data: &[u8]) -> Result<ParsedWatersFile> {
     match file_name(path).to_ascii_lowercase().as_str() {
         "_header.txt" => parse_header_file(data),
+        "_extern.inf" => parse_extern_file(data),
         other => Err(err(
             0,
             format!("unsupported Waters non-signal file {other:?}"),
@@ -276,6 +303,7 @@ fn parse_header_file(data: &[u8]) -> Result<ParsedWatersFile> {
 
         b.fixed(line_start, val_start);
         parse_header_value(&mut b, key, val_start, val_end, val)?;
+        b.entry(key, val_start, val_end);
 
         b.fixed(val_end, next_pos);
         line_count += 1;
@@ -523,4 +551,249 @@ fn parse_cal_params(b: &mut SpanBuilder, key: &str, base: usize, val: &str) -> R
         off += part.len() + 1;
     }
     Ok(())
+}
+
+fn parse_extern_file(data: &[u8]) -> Result<ParsedWatersFile> {
+    if data.is_empty() {
+        return Err(err(0, "empty _extern.inf"));
+    }
+    if let Some(nul) = data.iter().position(|&b| b == 0) {
+        return Err(err(nul, "unexpected NUL byte in _extern.inf"));
+    }
+
+    let mut b = SpanBuilder::new(data.len());
+    let mut pos = 0usize;
+    let mut saw_content = false;
+
+    while pos < data.len() {
+        let (line_start, content_end, next_pos) = next_line(data, pos)?;
+        let line = &data[line_start..content_end];
+        let (ts, te) = trim_horiz_bounds(line);
+        let trimmed = &line[ts..te];
+        let at = line_start + ts;
+        saw_content |= !trimmed.is_empty();
+
+        if trimmed.is_empty() || trimmed == b"Prescan Statistics:" {
+            b.fixed(line_start, next_pos);
+        } else if let Some(path) = METHOD_PATH_PREFIXES
+            .iter()
+            .find_map(|p| trimmed.strip_prefix(*p))
+        {
+            let path_at = at + trimmed.len() - path.len();
+            let (ps, pe) = trim_horiz_bounds(path);
+            b.fixed(line_start, path_at + ps);
+            b.string(path_at + ps, path_at + pe, StringRole::MethodPath);
+            b.fixed(path_at + pe, next_pos);
+        } else if let Some(rest) = trimmed.strip_prefix(FUNCTION_HEADING) {
+            let num_start = at + FUNCTION_HEADING.len();
+            let Some(num) = rest.strip_suffix(b":") else {
+                return Err(err(at, "missing ':' in Instrument Parameters heading"));
+            };
+            let number = std::str::from_utf8(num)
+                .ok()
+                .filter(|s| is_positive_u32_token(s))
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| err(num_start, "invalid function number in _extern.inf heading"))?;
+            b.sections.push(number);
+            b.fixed(line_start, num_start);
+            b.number(num_start, num_start + num.len());
+            b.fixed(num_start + num.len(), next_pos);
+        } else if let Some(tab) = line.iter().position(|&c| c == b'\t') {
+            parse_extern_kv(&mut b, line_start, next_pos, line, tab)?;
+        } else {
+            return Err(err(line_start, "unrecognized line in _extern.inf"));
+        }
+        pos = next_pos;
+    }
+
+    if !saw_content {
+        return Err(err(0, "no content lines in _extern.inf"));
+    }
+    b.finish()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExternValue {
+    Polarity,
+    Calibration,
+    Numbers(usize),
+    NumbersOrOff,
+}
+
+const EXTERN_KEYS: &[(&str, ExternValue)] = &[
+    ("Polarity", ExternValue::Polarity),
+    ("Calibration", ExternValue::Calibration),
+    ("Capillary (kV)", ExternValue::Numbers(2)),
+    ("Cone (V)", ExternValue::Numbers(2)),
+    ("Extractor (V)", ExternValue::Numbers(2)),
+    ("RF Lens (V)", ExternValue::Numbers(2)),
+    ("Cone Gas Flow (L/Hr)", ExternValue::NumbersOrOff),
+    ("Desolvation Gas Flow (L/Hr)", ExternValue::NumbersOrOff),
+    ("LM 1 Resolution", ExternValue::Numbers(1)),
+    ("HM 1 Resolution", ExternValue::Numbers(1)),
+    ("Ion Energy 1", ExternValue::Numbers(1)),
+    ("Multiplier (V)", ExternValue::Numbers(2)),
+    ("Initial Average Intensity", ExternValue::Numbers(1)),
+    ("Initial Average Std Dev", ExternValue::Numbers(1)),
+    ("Bunch Zero Level", ExternValue::Numbers(1)),
+    ("Bunch Std Dev", ExternValue::Numbers(1)),
+    ("Bunch Threshold", ExternValue::Numbers(1)),
+    ("Spike Removal Std Dev", ExternValue::Numbers(1)),
+    ("Source Temperature (°C)", ExternValue::Numbers(2)),
+    ("Desolvation Temperature (°C)", ExternValue::Numbers(2)),
+];
+
+fn extern_key(raw: &[u8]) -> Option<(&'static str, ExternValue)> {
+    let name = match raw {
+        b"Source Temperature (\xa1\xe3C)" => "Source Temperature (°C)",
+        b"Desolvation Temperature (\xa1\xe3C)" => "Desolvation Temperature (°C)",
+        raw if raw.is_ascii() => std::str::from_utf8(raw).ok()?,
+        _ => return None,
+    };
+    EXTERN_KEYS.iter().copied().find(|&(key, _)| key == name)
+}
+
+fn parse_extern_kv(
+    b: &mut SpanBuilder,
+    line_start: usize,
+    next_pos: usize,
+    line: &[u8],
+    tab: usize,
+) -> Result<()> {
+    let (ks, ke) = trim_horiz_bounds(&line[..tab]);
+    let Some((name, kind)) = extern_key(&line[ks..ke]) else {
+        return Err(err(line_start + ks, "unknown key in _extern.inf"));
+    };
+
+    let mut seg_start = tab;
+    let vals: Vec<(usize, usize)> = line[tab..]
+        .split(|&c| c == b'\t')
+        .filter_map(|seg| {
+            let (vs, ve) = trim_horiz_bounds(seg);
+            let at = seg_start;
+            seg_start += seg.len() + 1;
+            (vs < ve).then_some((at + vs, at + ve))
+        })
+        .collect();
+
+    let max = match kind {
+        ExternValue::Polarity | ExternValue::Calibration => 1,
+        ExternValue::Numbers(max) => max,
+        ExternValue::NumbersOrOff => 2,
+    };
+    if vals.is_empty() || vals.len() > max {
+        return Err(err(
+            line_start + tab,
+            format!("wrong number of values for {name}"),
+        ));
+    }
+    let off = kind == ExternValue::NumbersOrOff
+        && vals.len() == 1
+        && &line[vals[0].0..vals[0].1] == b"OFF";
+
+    let mut cursor = line_start;
+    for &(vs, ve) in &vals {
+        let valid = std::str::from_utf8(&line[vs..ve]).is_ok_and(|text| match kind {
+            ExternValue::Polarity => EXTERN_POLARITIES.contains(&text),
+            ExternValue::Calibration => is_extern_calibration(text),
+            ExternValue::Numbers(_) | ExternValue::NumbersOrOff => off || is_ascii_float(text),
+        });
+        if !valid {
+            return Err(err(line_start + vs, format!("invalid {name} value")));
+        }
+        b.fixed(cursor, line_start + vs);
+        if off || matches!(kind, ExternValue::Polarity | ExternValue::Calibration) {
+            b.string(line_start + vs, line_start + ve, StringRole::InstrumentEnum);
+        } else {
+            b.number(line_start + vs, line_start + ve);
+        }
+        cursor = line_start + ve;
+    }
+    b.entry(name, line_start + vals[0].0, cursor);
+    b.fixed(cursor, next_pos);
+    Ok(())
+}
+
+fn is_extern_calibration(val: &str) -> bool {
+    if val == "None" {
+        return true;
+    }
+    let Some((mode, num)) = val.split_once(' ') else {
+        return false;
+    };
+    matches!(mode, "Dynamic" | "Static" | "Fast") && is_positive_u32_token(num)
+}
+
+fn entry_text<'a>(data: &'a [u8], e: &Entry) -> Result<&'a str> {
+    std::str::from_utf8(&data[e.start..e.end])
+        .map_err(|_| err(e.start, "a value that is not ASCII"))
+}
+
+fn method_name(value: &str) -> Option<String> {
+    Some(file_name(value))
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn read_header(data: &[u8]) -> Result<WatersHeader> {
+    let parsed = parse_header_file(data)?;
+    let mut header = WatersHeader::default();
+    let (mut date, mut time) = (None, None);
+    for e in &parsed.entries {
+        let value = entry_text(data, e)?;
+        if let Some(n) = e.key.strip_prefix("Cal Function ") {
+            let n = n
+                .parse()
+                .map_err(|_| err(e.start, "invalid calibration function number"))?;
+            let coefficients = value
+                .split(',')
+                .filter_map(|p| p.trim().parse::<f64>().ok())
+                .collect();
+            header.calibrations.insert(n, coefficients);
+            continue;
+        }
+        if value.is_empty() {
+            continue;
+        }
+        match e.key.as_str() {
+            "Acquired Name" => header.sample_name = Some(value.to_owned()),
+            "Acquired Date" => date = Some(value),
+            "Acquired Time" => time = Some(value),
+            "Instrument" => header.instrument = Some(value.to_owned()),
+            "Inlet Method" => header.inlet_method = method_name(value),
+            "MS Method" => header.ms_method = method_name(value),
+            _ => {}
+        }
+    }
+    header.acquired_at = match (date, time) {
+        (Some(d), Some(t)) => Some(format!("{d} {t}")),
+        (Some(d), None) => Some(d.to_owned()),
+        _ => None,
+    };
+    Ok(header)
+}
+
+pub(crate) fn read_extern(data: &[u8]) -> Result<BTreeMap<u32, WatersExternFunction>> {
+    let parsed = parse_extern_file(data)?;
+    let mut out: BTreeMap<u32, WatersExternFunction> = parsed
+        .sections
+        .iter()
+        .map(|&n| (n, WatersExternFunction::default()))
+        .collect();
+    for e in &parsed.entries {
+        let Some(function) = e.section.and_then(|n| out.get_mut(&n)) else {
+            continue;
+        };
+        let value = entry_text(data, e)?;
+        if e.key == "Polarity" {
+            let polarity = if value.ends_with('+') {
+                IonPolarity::Positive
+            } else {
+                IonPolarity::Negative
+            };
+            function.polarity.get_or_insert(polarity);
+        }
+        function.params.push((e.key.clone(), value.to_owned()));
+    }
+    Ok(out)
 }

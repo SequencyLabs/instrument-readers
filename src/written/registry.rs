@@ -97,10 +97,8 @@ static FORMATS: LazyLock<[Format; 11]> = LazyLock::new(|| {
             &["_header.txt"],
             vec![
                 reads(pattern!(Regex, r"_header\.txt$"), m::waters_header),
-                unread(pattern!(
-                    Regex,
-                    r"(_extern\.inf|_inlet\.inf|_history\.inf)$"
-                )),
+                reads(pattern!(Regex, r"_extern\.inf$"), m::waters_extern),
+                unread(pattern!(Regex, r"(_inlet\.inf|_history\.inf)$")),
             ],
         )
         .signal(pattern!(

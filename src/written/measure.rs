@@ -338,6 +338,18 @@ pub(super) fn waters_header(files: &Lookup<'_>, path: &str) -> Result<Measures, 
     one(crate::waters::read_header(file(files, path)?))
 }
 
+pub(super) fn waters_extern(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
+    let mut m = Measures::new();
+    for (n, f) in crate::waters::read_extern(file(files, path)?)? {
+        (n as usize).measure(&mut m);
+        f.polarity
+            .map(crate::waters::IonPolarity::as_str)
+            .measure(&mut m);
+        f.params.measure(&mut m);
+    }
+    Ok(m)
+}
+
 pub(super) fn masshunter_run(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let folder = path.rsplit_once('/').map_or("", |(f, _)| f);
     let get = |n: &str| files(&format!("{folder}/{n}"));

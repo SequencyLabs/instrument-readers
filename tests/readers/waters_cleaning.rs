@@ -185,19 +185,49 @@ fn header_txt_refuses_unknown_keys_versions_instruments_and_malformed_lines() {
 }
 
 #[test]
-fn only_the_header_is_read_and_every_other_file_ships_as_written() {
+fn the_extern_inf_is_read_as_gbk_and_the_other_files_ship_unread() {
     let format = written::format_named("waters").unwrap();
     assert_eq!(format.content("a.raw/_history.inf"), Some(BINARY));
     assert_eq!(format.content("a.raw/_header.txt"), Some(TEXT));
+    let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
 
-    let gbk_degree = b"Source Temperature (\xa1\xe3C)\t120\t120\r\nnot a key\r\n".as_slice();
+    let gbk = b"Parameters for D:\\x\\a.EXP\r\n \r\nPrescan Statistics:\r\nBunch Zero Level\t\t0.1959\r\n \r\nInstrument Parameters - Function 1:\r\nParameter File - D:\\x\\a.IPR\r\nPolarity\tES+\r\nCalibration\tDynamic 1\r\nSource Temperature (\xa1\xe3C)\t120\t120\r\nCone Gas Flow (L/Hr)\tOFF\r\n";
+    assert!(
+        written::read("waters", "run.raw/_extern.inf", gbk)
+            .unwrap()
+            .is_empty()
+    );
+    let out = clean_and_verify(&[
+        ("run.raw/_HEADER.TXT", &hdr[..]),
+        ("run.raw/_extern.inf", gbk),
+    ]);
+    assert_eq!(out[1], gbk);
+    let acquisition =
+        sequency_instruments::waters::parse_acquisition(&[("run.raw/_extern.inf", gbk)]).unwrap();
+    let params = &acquisition.functions[&1].extern_params;
+    assert!(params.contains(&("Source Temperature (°C)".to_owned(), "120\t120".to_owned())));
+
+    for bad in [
+        b"Instrument Parameters\r\nPolarity\tES+\r\n".as_slice(),
+        b"Instrument Parameters - Function 1:\r\nCone Voltage\t20\r\n".as_slice(),
+        b"Instrument Parameters - Function 1:\r\nSource Temperature (\xc2\xb0C)\t120\r\n"
+            .as_slice(),
+    ] {
+        assert!(written::read("waters", "run.raw/_extern.inf", bad).is_err());
+        assert!(
+            written::clean(&[
+                ("run.raw/_HEADER.TXT", &hdr[..]),
+                ("run.raw/_extern.inf", bad)
+            ])
+            .is_err()
+        );
+    }
+
     let cp1252_micro = b"Pre-column Volume (\xb5l)\t0.00\r\nUser Name: someone\r\n".as_slice();
     let mut history = vec![0u8; 2052 + 2 * 123];
     history[0..2].copy_from_slice(&512u16.to_le_bytes());
     history[2060..2079].copy_from_slice(b"D:\\data\\_HISTORY.IN");
-    let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
     for (path, raw) in [
-        ("run.raw/_extern.inf", gbk_degree),
         ("run.raw/_inlet.inf", cp1252_micro),
         ("run.raw/_HISTORY.INF", &history[..]),
     ] {
