@@ -5,7 +5,7 @@ use crate::{
     andi, bruker, chromeleon, masshunter, mnova, omnic, openlab, shimadzu, thermo, types, uvtext,
 };
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const UNMEASURED: &str = "its reader cannot read a file of the lab's that masking changed";
 
@@ -382,15 +382,21 @@ pub(super) fn masshunter_cd(files: &Lookup<'_>, path: &str) -> Result<Measures, 
     Ok(Measures::new().put(&Bytes(&masshunter::cd::measured_bytes(file(files, path)?)?)))
 }
 
-fn jcamp(data: &[u8]) -> Measures {
+fn jcamp(path: &str, data: &[u8]) -> Measures {
+    let personal: HashSet<String> = bruker::parse_file(path, data)
+        .map(|p| {
+            p.strings
+                .iter()
+                .filter(|s| s.role.is_personal() && s.start < data.len())
+                .filter_map(|s| {
+                    p.records[..p.records.partition_point(|r| r.start <= s.start)].last()
+                })
+                .map(|r| r.key.trim_start_matches('$').to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
     let params = bruker::parse_jcamp(&String::from_utf8_lossy(data));
-    let kept = |k: &String| {
-        !super::pattern!(
-            regex::Regex,
-            r"(?i)^\$?(title|owner|user\w*|datpath\d*|du\d*|name\d*|multdisp\d*|ti|sampleid|compound|mol|nmr|rack_id|impurities|custom_impurities|shape_user_def|details|chemstr|fq\d+list|spnam|subnam|gpnam|cpdprg|wavemaker|suppfreq_file|masrlst|location|custregisterno|serviceno|curplot|curexp|curprin|autopos|orderno|uuid|datetimecreated|exp|description|probedescription|probhd|instrum|solvent|pulprog|layout|aunm|aunmp|vclist|vdlist|valist|vplist|vtlist|nuslist|pynm|pynmp|sreglst|xlist|zgoptns|grdprog|dfilt|phlist|bacsopt|funcmod|tube_type|panel_col|panel_row|shape_expand|shape_parameter|tcubeseqdevice|fcubeseqdevice|gcubeseqdevice|funcmodfrange|shl_expand|shl_gco|shl_man|shl_offs|shl_sf|epumacaddress|consolepnsn|cryoproaccpnsn|magncoilpnsn|magndewarpnsn|shimsysmatid|shimsysangle|shimsysoffset|.*(?:eth\d*|port|fw|pn|sn|partno|serno))$"
-        )
-        .is_match(k)
-    };
+    let kept = |k: &String| !personal.contains(k);
     let scalars: BTreeMap<_, _> = params.scalars.iter().filter(|(k, _)| kept(k)).collect();
     let arrays: BTreeMap<_, _> = params.arrays.iter().filter(|(k, _)| kept(k)).collect();
     let mut m = Measures::new().put(&params.timestamp);
@@ -407,13 +413,13 @@ fn jcamp(data: &[u8]) -> Measures {
 pub(super) fn bruker_acqus(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
     bruker::parse_acqus_bytes(data)?;
-    Ok(jcamp(data))
+    Ok(jcamp(path, data))
 }
 
 pub(super) fn bruker_procs(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
     let data = file(files, path)?;
     bruker::parse_procs_bytes(data)?;
-    Ok(jcamp(data))
+    Ok(jcamp(path, data))
 }
 
 pub(super) fn mnova_document(files: &Lookup<'_>, path: &str) -> Result<Measures, Error> {
@@ -425,7 +431,7 @@ pub(super) fn mnova_document(files: &Lookup<'_>, path: &str) -> Result<Measures,
     for e in mnova::parse_embedded(data)? {
         if super::pattern!(regex::Regex, BRUKER_PARAMETERS).is_match(&e.name.to_lowercase()) {
             e.name.measure(&mut m);
-            m.bytes(&jcamp(&e.text).finish());
+            m.bytes(&jcamp(&e.name, &e.text).finish());
         }
     }
     Ok(m)

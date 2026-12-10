@@ -191,3 +191,22 @@ pub fn is_verified_precomp_body(normalized: &[u8]) -> bool {
     let hex = sha256_hex(normalized);
     PRECOMP_BODY_SHA256.binary_search(&hex.as_str()).is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PRECOMP_BODY_SHA256, VENDOR_RAW_SHA256};
+
+    #[test]
+    fn each_allowlist_is_sorted_lowercase_sha256() {
+        for list in [VENDOR_RAW_SHA256, PRECOMP_BODY_SHA256] {
+            assert!(list.windows(2).all(|w| w[0] < w[1]));
+            for hex in list {
+                assert_eq!(hex.len(), 64, "{hex}");
+                assert!(
+                    hex.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')),
+                    "{hex}"
+                );
+            }
+        }
+    }
+}

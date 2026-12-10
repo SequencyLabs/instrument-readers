@@ -2,11 +2,6 @@
 
 use sequency_instruments::written::{self, BINARY, TEXT, measure};
 
-const HISTORY_HEADER_LEN: usize = 2052;
-const HISTORY_RECORD_LEN: usize = 123;
-const HISTORY_SLACK_START: usize = HISTORY_HEADER_LEN;
-const HISTORY_SLACK_END: usize = HISTORY_HEADER_LEN + HISTORY_RECORD_LEN;
-
 fn build_full_header(sample: &str, user: &str, method_dir: &str) -> Vec<u8> {
     format!(
         "$$ Version: 01.00\r\n\
@@ -68,133 +63,6 @@ fn build_full_header(sample: &str, user: &str, method_dir: &str) -> Vec<u8> {
          $$ Cal CoVar 2: 0.000000000000000e0,0.000000000000000e0\r\n"
     )
     .into_bytes()
-}
-
-fn build_extern_gbk(method_dir: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(format!("Parameters for {method_dir}\\LCMS-MS-4min.EXP\r\n").as_bytes());
-    out.extend_from_slice(b" \r\n \r\nPrescan Statistics:\r\n");
-    out.extend_from_slice(b"Initial Average Intensity\t0.8687\r\n");
-    out.extend_from_slice(b"Initial Average Std Dev\t\t2.6084\r\n");
-    out.extend_from_slice(b"Bunch Zero Level\t\t0.1959\r\n");
-    out.extend_from_slice(b"Bunch Std Dev\t\t\t0.0692\r\n");
-    out.extend_from_slice(b"Bunch Threshold\t\t\t0.5533\r\n");
-    out.extend_from_slice(b"Spike Removal Std Dev\t\t1.1591\r\n");
-    out.extend_from_slice(b" \r\nInstrument Parameters - Function 1:\r\n");
-    out.extend_from_slice(format!("Parameter File - {method_dir}\\20241115.IPR\r\n").as_bytes());
-    out.extend_from_slice(b"Polarity\tES+\r\n");
-    out.extend_from_slice(b"Calibration\tDynamic 1\r\n");
-    out.extend_from_slice(b"Capillary (kV)\t3.40\t3.40\r\n");
-    out.extend_from_slice(b"Cone (V)\t32.00\t-62.64\r\n");
-    out.extend_from_slice(b"Extractor (V)\t3.00\t-3.05\r\n");
-    out.extend_from_slice(b"RF Lens (V)\t0.1\t-0.1\r\n");
-    out.extend_from_slice(b"Source Temperature (\xa1\xe3C)\t120\t120\r\n");
-    out.extend_from_slice(b"Desolvation Temperature (\xa1\xe3C)\t350\t348\r\n");
-    out.extend_from_slice(b"Cone Gas Flow (L/Hr)\tOFF\r\n");
-    out.extend_from_slice(b"Desolvation Gas Flow (L/Hr)\t700\t584\r\n");
-    out.extend_from_slice(b"LM 1 Resolution\t25.0\r\n");
-    out.extend_from_slice(b"HM 1 Resolution\t14.7\r\n");
-    out.extend_from_slice(b"Ion Energy 1\t0.5\r\n");
-    out.extend_from_slice(b"Multiplier (V)\t650\t-661\r\n \r\n");
-    out
-}
-
-fn build_inlet_cp1252(method_path: &str, degasser: &str, with_postrun: bool) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"\r\nACE Experimental Record\r\n\r\n\r\n");
-    out.extend_from_slice(format!("Inlet Method File: {method_path}\r\n\r\n").as_bytes());
-    out.extend_from_slice(
-        b"---------------------   Run method parameters   ----------------\r\n\r\n",
-    );
-    out.extend_from_slice(b"-- PUMP --\r\n\r\n");
-    out.extend_from_slice(b"Waters Alliance 2695 HPLC Pump Initial Conditions\r\n\r\nSolvents\r\n");
-    out.extend_from_slice(format!("Degasser\t{degasser}Stroke Volume\t130.0 ").as_bytes());
-    out.push(0xb5);
-    out.extend_from_slice(
-        b"lFinal Flow Settings not being held at End of Run\t A%\t\t\t\t\t\t50.0 Solvent A\r\n",
-    );
-    out.extend_from_slice(b"B%\t\t\t\t\t\t50.0 Solvent B\r\n");
-    out.extend_from_slice(b"C%\t\t\t\t\t\t0.0 Solvent C\r\n");
-    out.extend_from_slice(b"D%\t\t\t\t\t\t0.0 Solvent D\r\n");
-    out.extend_from_slice(b"Flow (ml/min)\t\t\t\t\t0.400\r\n");
-    out.extend_from_slice(b"Flow Ramp\t\t\t\t\t2.00\r\n");
-    out.extend_from_slice(b"Stop Time (mins)\t\t\t\t8.0\r\n");
-    out.extend_from_slice(b"Column Temperature (\xb0C)\t\t\t\t35.0\r\n");
-    out.extend_from_slice(b"Column Temperature Limit (\xb0C)\t\t\t20.0\r\n");
-    out.extend_from_slice(b"Min Pressure (Bar)\t\t\t\t0.0\r\n");
-    out.extend_from_slice(b"Max Pressure (Bar)\t\t\t\t300.0\r\n");
-    out.extend_from_slice(b"Pre-column Volume (\xb5l)\t\t\t\t0.00\r\n");
-    out.extend_from_slice(
-        b"Column Position\t\tColumn 1Pre-column Volume (\xb5l)\t\t\t\t0.00\r\n\r\n",
-    );
-    out.extend_from_slice(b"Waters Alliance 2695 HPLC Pump Gradient Timetable\r\n\r\n");
-    out.extend_from_slice(b"The gradient Timetable contains 2 entries which are :\r\n\r\n");
-    out.extend_from_slice(b"\t\tTime\t   A%\t   B%\t   C%\t   D%\tFlow\tCurve\r\n");
-    out.extend_from_slice(b"0.00\t50.0\t50.0\t0.0\t0.0\t0.400\t  1\r\n");
-    out.extend_from_slice(b"8.00\t50.0\t50.0\t0.0\t0.0\t0.400\t  6\r\n\r\n");
-    out.extend_from_slice(b"Waters Alliance 2695 HPLC Pump External Event Timetable\r\n\r\n");
-    out.extend_from_slice(
-        b"No Entries in the Pump External Event Timetable.-- END PUMP --\r\n\r\n",
-    );
-    out.extend_from_slice(b"-- DETECTOR -- \r\n\r\nWaters 2487 UV\r\n\r\n");
-    out.extend_from_slice(b"Channel 1,  Wavelength=254 nm,  SampleRate=1 points per second\r\n");
-    out.extend_from_slice(
-        b"Channel 2,  Wavelength=210 nm,  SampleRate=1 points per second\r\n\r\n\r\n",
-    );
-    out.extend_from_slice(b"-- END DETECTOR -- \r\n\r\n-- AUTOSAMPLER --\r\n\r\n");
-    out.extend_from_slice(b"Waters Alliance 2695 Autosampler Initial Conditions\r\n\r\n");
-    out.extend_from_slice(b"Needle Depth (mm)\t\t\t\t0.00\r\n");
-    out.extend_from_slice(b"Sample Temperature (\xb0C)\t\t\t\t20.0\r\n");
-    out.extend_from_slice(b"Sample Temperature Limit (\xb0C)\t\t\t20.0\r\n\r\n");
-    out.extend_from_slice(b"Purge Loop Volumes\t\t\t\t0.00\r\n\r\n\r\n");
-    out.extend_from_slice(b"Sample Run Injection Parameter\r\n\r\n");
-    out.extend_from_slice(b"Injection Volume (ul)   -   50.00\r\n");
-    out.extend_from_slice(b"-- END AUTOSAMPLER --\r\n\r\n");
-    out.extend_from_slice(
-        b"----------------------------  oOo  -----------------------------\r\n\r\n\r\n",
-    );
-    if with_postrun {
-        out.extend_from_slice(
-            b"End of experimental record.------------------- Generic Instrument Postrun Report  ---------------\r\n\r\n\r\n\r\n----------------------------  oOo  -----------------------------\r\n\r\n",
-        );
-    } else {
-        out.extend_from_slice(b"End of experimental record.");
-    }
-    out
-}
-
-fn build_history(record_count: u16, slack_payload: &[u8], with_populated_record: bool) -> Vec<u8> {
-    let total_len = HISTORY_HEADER_LEN + (usize::from(record_count) + 1) * HISTORY_RECORD_LEN;
-    let mut buf = vec![0u8; total_len];
-    buf[0..2].copy_from_slice(&512u16.to_le_bytes());
-    buf[2..4].copy_from_slice(&record_count.to_le_bytes());
-
-    buf[HISTORY_SLACK_START..HISTORY_SLACK_START + 4]
-        .copy_from_slice(&0x0fbb_f518u32.to_le_bytes());
-    buf[HISTORY_SLACK_START + 4..HISTORY_SLACK_START + 8]
-        .copy_from_slice(&0x1044_3c28u32.to_le_bytes());
-    let copy_len = slack_payload.len().min(HISTORY_RECORD_LEN - 20);
-    buf[HISTORY_SLACK_START + 20..HISTORY_SLACK_START + 20 + copy_len]
-        .copy_from_slice(&slack_payload[..copy_len]);
-
-    if with_populated_record {
-        buf[6..8].copy_from_slice(&1u16.to_le_bytes());
-        buf[1030..1032].copy_from_slice(&1u16.to_le_bytes());
-        let rec = &mut buf[HISTORY_SLACK_END..HISTORY_SLACK_END + HISTORY_RECORD_LEN];
-        rec[0..2].copy_from_slice(&1u16.to_le_bytes());
-        rec[10..12].copy_from_slice(&2u16.to_le_bytes());
-        rec[12..14].copy_from_slice(&13u16.to_le_bytes());
-        rec[20..22].copy_from_slice(&21u16.to_le_bytes());
-        rec[55..59].copy_from_slice(&1_714_363_070u32.to_le_bytes());
-        rec[59..61].copy_from_slice(&26u16.to_le_bytes());
-        rec[63..65].copy_from_slice(&23u16.to_le_bytes());
-        rec[87..89].copy_from_slice(&8u16.to_le_bytes());
-        rec[99..101].copy_from_slice(&1u16.to_le_bytes());
-        rec[101..103].copy_from_slice(&1u16.to_le_bytes());
-        rec[109..111].copy_from_slice(&1u16.to_le_bytes());
-        rec[117..121].copy_from_slice(&1.0_f32.to_le_bytes());
-    }
-    buf
 }
 
 fn clean_and_verify(bundle: &[(&str, &[u8])]) -> Vec<Vec<u8>> {
@@ -317,175 +185,27 @@ fn header_txt_refuses_unknown_keys_versions_instruments_and_malformed_lines() {
 }
 
 #[test]
-fn extern_inf_has_no_person_field_so_ships_in_gbk_as_written_even_malformed() {
-    let raw = build_extern_gbk("D:\\data\\chemist.PRO\\ACQUDB");
-    assert!(
-        written::read("waters", "run.raw/_extern.inf", &raw)
-            .unwrap()
-            .is_empty()
-    );
-
-    let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-    let out = clean_and_verify(&[
-        ("run.raw/_HEADER.TXT", &hdr[..]),
-        ("run.raw/_extern.inf", &raw[..]),
-    ]);
-    assert_eq!(
-        out[1], raw,
-        "an _extern.inf with no person field ships in GBK as it is"
-    );
-
-    for bad in [
-        b"Unknown Key\t123\r\n".as_slice(),
-        b"Polarity\tCUSTOM+\r\n".as_slice(),
-        b"Capillary (kV)\tabc\r\n".as_slice(),
-        b"Source Temperature (\xa1\xe3C)\t120\xff\r\n".as_slice(),
-    ] {
-        let cleaned = written::clean(&[
-            ("run.raw/_HEADER.TXT", &hdr[..]),
-            ("run.raw/_extern.inf", bad),
-        ])
-        .unwrap();
-        assert!(cleaned.iter().all(|c| c.changed.is_none()));
-    }
-}
-
-#[test]
-fn inlet_inf_has_no_person_field_so_ships_in_cp1252_as_written_even_malformed() {
-    let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-    for (degasser, postrun) in [("Normal", true), ("Off", false)] {
-        let raw = build_inlet_cp1252("d:\\data\\chemist.pro\\acqudb\\lc50-98", degasser, postrun);
-        assert!(
-            written::read("waters", "run.raw/_inlet.inf", &raw)
-                .unwrap()
-                .is_empty()
-        );
-
-        let out = clean_and_verify(&[
-            ("run.raw/_HEADER.TXT", &hdr[..]),
-            ("run.raw/_inlet.inf", &raw[..]),
-        ]);
-        assert_eq!(
-            out[1], raw,
-            "an _inlet.inf with no person field ships in Windows-1252 as it is"
-        );
-    }
-
-    for bad in [
-        b"Free text typed by chemist\r\n".as_slice(),
-        b"Flow (\x81l/min)\t0.4\r\n".as_slice(),
-        b"Flow (ml/min)\tfast\r\n".as_slice(),
-    ] {
-        let cleaned = written::clean(&[
-            ("run.raw/_HEADER.TXT", &hdr[..]),
-            ("run.raw/_inlet.inf", bad),
-        ])
-        .unwrap();
-        assert!(cleaned.iter().all(|c| c.changed.is_none()));
-    }
-}
-
-#[test]
-fn history_inf_is_binary_and_ships_as_written() {
+fn only_the_header_is_read_and_every_other_file_ships_as_written() {
     let format = written::format_named("waters").unwrap();
     assert_eq!(format.content("a.raw/_history.inf"), Some(BINARY));
     assert_eq!(format.content("a.raw/_header.txt"), Some(TEXT));
 
-    let raw = build_history(
-        2,
-        b"D:\\data\\chemist.PRO\\Data\\RUN-1.RAW\\_HISTORY.INF",
-        true,
-    );
+    let gbk_degree = b"Source Temperature (\xa1\xe3C)\t120\t120\r\nnot a key\r\n".as_slice();
+    let cp1252_micro = b"Pre-column Volume (\xb5l)\t0.00\r\nUser Name: someone\r\n".as_slice();
+    let mut history = vec![0u8; 2052 + 2 * 123];
+    history[0..2].copy_from_slice(&512u16.to_le_bytes());
+    history[2060..2079].copy_from_slice(b"D:\\data\\_HISTORY.IN");
     let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-    let out = clean_and_verify(&[
-        ("run.raw/_HEADER.TXT", &hdr[..]),
-        ("run.raw/_HISTORY.INF", &raw[..]),
-    ]);
-    assert_eq!(out[1], raw);
-}
-
-#[test]
-fn history_inf_has_no_person_field_so_ships_as_written_even_corrupt() {
-    let valid = build_history(1, b"\\SAMPLE.RAW\\_FUNC003.DAT", true);
-    let hdr = b"$$ Version: 01.00\r\n$$ Instrument: ZQ\r\n";
-
-    let mut bad_cap = valid.clone();
-    bad_cap[0..2].copy_from_slice(&256u16.to_le_bytes());
-
-    let mut zero_cnt = valid.clone();
-    zero_cnt[2..4].copy_from_slice(&0u16.to_le_bytes());
-
-    let mut huge_cnt = build_history(65, b"", false);
-    huge_cnt[2..4].copy_from_slice(&65u16.to_le_bytes());
-
-    let mut trailing = valid.clone();
-    trailing.push(0);
-
-    let truncated = valid[..valid.len() - 1].to_vec();
-
-    let mut bad_table = valid.clone();
-    bad_table[10..12].copy_from_slice(&9u16.to_le_bytes());
-    bad_table[1034..1036].copy_from_slice(&9u16.to_le_bytes());
-
-    let mut bad_reserved = valid.clone();
-    bad_reserved[HISTORY_SLACK_END + 30] = b'A';
-
-    let mut wang_at_10 = valid.clone();
-    wang_at_10[HISTORY_SLACK_END + 10..HISTORY_SLACK_END + 14].copy_from_slice(b"Wang");
-
-    let mut bad_rec_type = valid.clone();
-    bad_rec_type[HISTORY_SLACK_END..HISTORY_SLACK_END + 2].copy_from_slice(&0u16.to_le_bytes());
-
-    let mut bad_param_20 = valid.clone();
-    bad_param_20[HISTORY_SLACK_END + 20..HISTORY_SLACK_END + 22].copy_from_slice(b"Li");
-
-    let mut bad_timestamp = valid.clone();
-    bad_timestamp[HISTORY_SLACK_END + 55..HISTORY_SLACK_END + 59]
-        .copy_from_slice(&1_000u32.to_le_bytes());
-
-    let mut bad_sub_59 = valid.clone();
-    bad_sub_59[HISTORY_SLACK_END + 59..HISTORY_SLACK_END + 61].copy_from_slice(b"Wu");
-
-    let mut bad_flag_99 = valid.clone();
-    bad_flag_99[HISTORY_SLACK_END + 99..HISTORY_SLACK_END + 101].copy_from_slice(b"Hi");
-
-    let mut bad_f32_nan = valid.clone();
-    bad_f32_nan[HISTORY_SLACK_END + 117..HISTORY_SLACK_END + 121]
-        .copy_from_slice(&f32::NAN.to_le_bytes());
-
-    let mut bad_f32_wang = valid.clone();
-    bad_f32_wang[HISTORY_SLACK_END + 117..HISTORY_SLACK_END + 121].copy_from_slice(b"Wang");
-
-    let mut bad_f32_range = valid;
-    bad_f32_range[HISTORY_SLACK_END + 117..HISTORY_SLACK_END + 121]
-        .copy_from_slice(&2.5_f32.to_le_bytes());
-
-    for (label, case) in [
-        ("bad capacity", bad_cap),
-        ("zero count", zero_cnt),
-        ("count > 64", huge_cnt),
-        ("trailing byte", trailing),
-        ("truncated", truncated),
-        ("bad table index", bad_table),
-        ("non-zero reserved byte", bad_reserved),
-        ("Wang at 10..14", wang_at_10),
-        ("zero record type", bad_rec_type),
-        ("ASCII at 20..22", bad_param_20),
-        ("out-of-range timestamp", bad_timestamp),
-        ("ASCII at 59..61", bad_sub_59),
-        ("ASCII at 99..101", bad_flag_99),
-        ("NaN f32", bad_f32_nan),
-        ("Wang at 117..121", bad_f32_wang),
-        ("out-of-range f32", bad_f32_range),
+    for (path, raw) in [
+        ("run.raw/_extern.inf", gbk_degree),
+        ("run.raw/_inlet.inf", cp1252_micro),
+        ("run.raw/_HISTORY.INF", &history[..]),
     ] {
-        let cleaned = written::clean(&[
-            ("run.raw/_HEADER.TXT", &hdr[..]),
-            ("run.raw/_HISTORY.INF", &case),
-        ])
-        .unwrap();
         assert!(
-            cleaned.iter().all(|c| c.changed.is_none()),
-            "{label} ships as written"
+            written::read("waters", path, raw).unwrap().is_empty(),
+            "{path}"
         );
+        let out = clean_and_verify(&[("run.raw/_HEADER.TXT", &hdr[..]), (path, raw)]);
+        assert_eq!(out[1], raw, "{path} ships as written");
     }
 }

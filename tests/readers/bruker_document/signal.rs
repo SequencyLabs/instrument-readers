@@ -255,6 +255,26 @@ fn sizes_and_storage_other_than_the_headers_declare_are_refused() {
     untileable[4].1 = b"##$SI= 4\n##$XDIM= 3\n##END=\n".to_vec();
     refused(&untileable, "an XDIM that does not divide SI");
 
+    let mut wide = two_d();
+    wide[4].1 = b"##$SI= 4\n##$XDIM= 8\n##END=\n".to_vec();
+    refused(&wide, "an XDIM above SI");
+
+    let mut zero = two_d();
+    zero[4].1 = b"##$SI= 4\n##$XDIM= 0\n##END=\n".to_vec();
+    refused(&zero, "an XDIM of zero on a multidimensional spectrum");
+
+    for xdim in ["0", "8"] {
+        let mut unused = two_d();
+        unused.retain(|(p, _)| !p.starts_with("pdata/1/2"));
+        unused[4].1 = format!("##$SI= 4\n##$XDIM= {xdim}\n##END=\n").into_bytes();
+        let doc = read(&unused).unwrap();
+        assert_eq!(doc.processings[0].axes.len(), 2);
+        assert!(
+            doc.uncovered().is_empty(),
+            "XDIM= {xdim} with no spectrum to tile"
+        );
+    }
+
     let mut no_td = one_d();
     no_td[0].1 = ACQUS_1D.replace("TD= 200", "TD= 0").into_bytes();
     refused(&no_td, "a TD of 0, and no acqu TD that fits the file");

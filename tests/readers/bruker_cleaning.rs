@@ -499,6 +499,40 @@ fn text_outside_a_file_s_grammar_is_refused_by_its_reader() {
 }
 
 #[test]
+fn the_measure_digest_skips_only_the_keys_that_name_a_person() {
+    let lab: &[u8] = b"##TITLE= Parameter file, TopSpin 4.5.0\n##OWNER= zhangsan\n##$USERA1= <lisi>\n##$PROBHD= <Z1234_0001>\n##$TD= 65536\n##END=\n";
+    let shipped = |copy: &[u8]| {
+        changed(&[Shipped {
+            path: "E-1/1/acqus",
+            lab,
+            copy: Some(copy),
+        }])
+        .unwrap()
+    };
+    let masked = b"##TITLE= Parameter file, TopSpin 4.5.0\n##OWNER= XXXXXXXX\n##$USERA1= <XXXX>\n##$PROBHD= <Z1234_0001>\n##$TD= 65536\n##END=\n";
+    assert!(shipped(masked).is_empty());
+    let probe = b"##TITLE= Parameter file, TopSpin 4.5.0\n##OWNER= zhangsan\n##$USERA1= <lisi>\n##$PROBHD= <Z1234_0002>\n##$TD= 65536\n##END=\n";
+    assert!(!shipped(probe).is_empty(), "a probe serial is no person");
+}
+
+#[test]
+fn only_dollar_comments_may_follow_end() {
+    let head = "##TITLE= Parameter file, TopSpin 4.5.0\n##$TD= 65536\n##END=\n";
+    for tail in ["", "\n", "$$ hash MD5\n", "$$ /opt/topspin/data/1\n"] {
+        let data = format!("{head}{tail}");
+        parse_file("E-1/1/procs", data.as_bytes())
+            .unwrap_or_else(|e| panic!("expected {tail:?} after ##END= to parse, got {e}"));
+    }
+    for tail in ["##$NS= 16\n", "##END=\n", "##TITLE= again\n", "stray\n"] {
+        let data = format!("{head}{tail}");
+        let Err(err) = parse_file("E-1/1/procs", data.as_bytes()) else {
+            panic!("expected {tail:?} after ##END= to be refused");
+        };
+        assert!(err.to_string().contains("after ##END="), "{err}");
+    }
+}
+
+#[test]
 fn a_multibyte_character_across_the_sniffing_window_does_not_panic() {
     let head = b"##TITLE= Parameter file, TopSpin 4.5.0\n##$TI= <".to_vec();
     let mut data = head.clone();

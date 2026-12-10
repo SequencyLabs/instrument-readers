@@ -314,3 +314,32 @@ pub const VENDOR_AUDIT_PROCESSES: &[&str] = &[
 pub fn in_closed_set(set: &[&str], val: &str) -> bool {
     set.binary_search(&val).is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SHIM_COIL_NAMES, VENDOR_AUDIT_PROCESSES, VENDOR_AUNM, VENDOR_AUNMP, VENDOR_CPDPRG,
+        VENDOR_LAYOUTS, VENDOR_NUCLEI, VENDOR_PULPROGS, VENDOR_SHAPE_PARAMETERS, VENDOR_SHAPES,
+        VENDOR_SOLVENTS, VENDOR_SREGLST,
+    };
+
+    #[test]
+    fn each_closed_set_is_sorted() {
+        for set in [
+            SHIM_COIL_NAMES,
+            VENDOR_AUDIT_PROCESSES,
+            VENDOR_AUNM,
+            VENDOR_AUNMP,
+            VENDOR_CPDPRG,
+            VENDOR_LAYOUTS,
+            VENDOR_NUCLEI,
+            VENDOR_PULPROGS,
+            VENDOR_SHAPE_PARAMETERS,
+            VENDOR_SHAPES,
+            VENDOR_SOLVENTS,
+            VENDOR_SREGLST,
+        ] {
+            assert!(set.windows(2).all(|w| w[0] < w[1]), "{set:?}");
+        }
+    }
+}

@@ -27,6 +27,9 @@ pub const Y_UNITS: &[Entry<(u32, Ordinate)>] = &[
 
 pub const X_UNIT_WAVENUMBER: Entry<u32> = Entry::new(0x01, SPECTROCHEMPY);
 
+pub const Y_SINGLE_BEAM: Entry<u32> = Entry::new(0x0F, SPECTROCHEMPY);
+pub const Y_DETECTOR_VOLTS: Entry<u32> = Entry::new(0x16, SPECTROCHEMPY);
+
 pub struct Wavenumber;
 impl Quantity for Wavenumber {
     const NAME: &'static str = "OMNIC spectrum x bound";

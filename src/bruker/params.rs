@@ -720,7 +720,7 @@ mod tests {
                 "lines that end more than one way",
             ),
             (
-                b"##$TD= 16\t\r\n##END=\r\n##$NS= 1\n",
+                b"##$TD= 16\t\r\n##$NS= 1\n##END=\r\n",
                 "lines that end more than one way",
             ),
             (

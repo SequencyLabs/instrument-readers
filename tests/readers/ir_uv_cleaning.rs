@@ -302,14 +302,19 @@ fn build_rich_uv_spe() -> Vec<u8> {
 }
 
 #[test]
-fn omnic_spa_masks_person_fields_and_keeps_its_measurements() {
+fn omnic_spa_has_no_person_field_and_keeps_its_measurements() {
     let raw = build_rich_omnic_spa();
     let doc = omnic::parse_document(&raw).expect("synthetic SPA must parse");
     doc.verify_full_coverage().expect("100% byte coverage");
     assert_eq!(doc.npts, 4);
     assert_eq!(doc.y_unit.as_deref(), Some("transmittance_pct"));
 
+    assert!(written::read("omnic", "ir.spa", &raw).unwrap().is_empty());
     let cleaned = written::clean(&[("ir.spa", raw.as_slice())]).expect("omnic must clean cleanly");
+    assert!(
+        cleaned[0].changed.is_none(),
+        "the cleaner masks nothing in a .spa"
+    );
     let out_bytes = cleaned[0].changed.as_deref().unwrap_or(&raw);
     assert_eq!(out_bytes.len(), raw.len());
     omnic::parse_document(out_bytes).expect("masked SPA must re-parse");
@@ -374,6 +379,20 @@ fn omnic_spa_fails_closed_on_malformed_bytes() {
     let mut bad_edit_count = base.clone();
     bad_edit_count[300..304].copy_from_slice(b"ALIC");
     assert!(omnic::parse_document(&bad_edit_count).is_err());
+
+    let refusal = |needle: &[u8], replacement: &[u8]| {
+        let at = base
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap();
+        let mut bytes = base.clone();
+        bytes[at..at + replacement.len()].copy_from_slice(replacement);
+        omnic::parse_document(&bytes).unwrap_err().to_string()
+    };
+    let nul = refusal(b"ACETONE", b"ACE\0ONE");
+    assert!(nul.contains("interior NUL"), "{nul}");
+    let table = refusal(b"SEARCHTABLE", b"SECRETTABLE");
+    assert!(table.contains("unknown OMNIC 0x00ab table"), "{table}");
 }
 
 #[test]
@@ -603,4 +622,18 @@ fn uv_headers_and_peaks_extract_numeric_summaries() {
     let all_peaks = uvtext::extract_peaks(all, 10).expect("all peaks");
     assert_eq!(all_peaks.len(), 1);
     assert!((all_peaks[0].nm - 250.0).abs() < 1e-6);
+}
+
+#[test]
+fn omnic_y_units_come_from_the_sourced_tables() {
+    let y_unit = |code: u32| {
+        omnic::parse_document(&build_minimal_spa_points(code, 4000.0, 400.0, &[1.0, 2.0]))
+            .map(|d| d.y_unit)
+    };
+    assert_eq!(y_unit(0x0B).unwrap().as_deref(), Some("reflectance_pct"));
+    assert_eq!(y_unit(0x10).unwrap().as_deref(), Some("transmittance_pct"));
+    assert_eq!(y_unit(0x11).unwrap().as_deref(), Some("absorbance"));
+    assert_eq!(y_unit(0x0F).unwrap(), None, "single beam");
+    assert_eq!(y_unit(0x16).unwrap(), None, "detector volts");
+    assert!(y_unit(0x0C).is_err());
 }

@@ -1,6 +1,8 @@
 use crate::binary::{read_f32_le, read_i32_le, read_u16_le, read_u32_le};
 use crate::document::Encoding;
 use crate::error::{InstrumentError, Result};
+use crate::export::jcamp_spectrum::Ordinate;
+use crate::omnic::document::{Y_DETECTOR_VOLTS, Y_SINGLE_BEAM, Y_UNITS};
 use crate::omnic::types::{
     ByteSpan, FieldKind, Number, NumberRole, NumberType, ParsedSpa, SpaBlock, StringEncoding,
     StringField, StringRole, XUnit,
@@ -513,18 +515,26 @@ pub fn parse_document(data: &[u8]) -> Result<ParsedSpa> {
                 })?);
                 let unit_word = read_u32_le(data, blk.offset + 12)
                     .ok_or_else(|| err(blk.offset + 12, "truncated y-axis unit"))?;
-                y_unit = match unit_word {
-                    11 => Some("reflectance_pct".to_owned()),
-                    15 | 22 => None,
-                    16 => Some("transmittance_pct".to_owned()),
-                    17 => Some("absorbance".to_owned()),
-                    _ => {
+                y_unit = match Y_UNITS
+                    .iter()
+                    .find(|e| e.value.0 == unit_word)
+                    .map(|e| e.value.1)
+                {
+                    Some(Ordinate::ReflectancePercent) => Some("reflectance_pct"),
+                    Some(Ordinate::TransmittancePercent) => Some("transmittance_pct"),
+                    Some(Ordinate::Absorbance) => Some("absorbance"),
+                    Some(Ordinate::Arbitrary) => None,
+                    None if [Y_SINGLE_BEAM.value, Y_DETECTOR_VOLTS.value].contains(&unit_word) => {
+                        None
+                    }
+                    None => {
                         return Err(err(
                             blk.offset + 12,
                             format!("unknown OMNIC key 2 y-axis unit code {unit_word}"),
                         ));
                     }
-                };
+                }
+                .map(str::to_owned);
                 let wmax_val = f64::from(
                     read_f32_le(data, blk.offset + 16)
                         .ok_or_else(|| err(blk.offset + 16, "truncated wmax"))?,

@@ -388,21 +388,6 @@ fn equality_ignores_procno_numbers_and_blank_slots_but_sees_xdim() {
     );
     assert_eq!(tiled.processings[0].spectra, untiled.processings[0].spectra);
     assert_ne!(tiled, untiled);
-    let unwritten = read(&[
-        (
-            "pdata/1/procs",
-            b"##$BYTORDP= 0\n##$DTYPP= 0\n##$SI= 4\n##$XDIM= 0\n##END=\n".to_vec(),
-        ),
-        ("pdata/1/proc2s", b"##$SI= 2\n##$XDIM= 2\n##END=\n".to_vec()),
-        ("pdata/1/2rr", i32_le(0..8)),
-    ])
-    .unwrap();
-    assert_eq!(
-        unwritten.processings[0].axes[0].submatrix,
-        untiled.processings[0].axes[0].submatrix
-    );
-    assert_ne!(unwritten, untiled);
-
     let with_slot = |instrum: &str, solvent: &str| {
         let acqus = ACQUS_1D
             .replace("##$INSTRUM= <spect>", instrum)

@@ -6,19 +6,15 @@ pub(crate) enum StringRole {
     InstrumentModel,
     Timestamp,
     CalibrationToken,
-    InstrumentEnum,
-    InletEnum,
     Person,
     MethodPath,
     SampleText,
-    HeapSlack,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FieldKind {
     Fixed,
     Number,
-    NumericArray,
     String(StringRole),
 }
 

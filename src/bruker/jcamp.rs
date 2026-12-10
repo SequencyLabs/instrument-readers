@@ -18,6 +18,7 @@ pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
     let mut b = SpanBuilder::new(data);
     b.set_foreign(foreign);
     let mut is_audit = false;
+    let mut ended = false;
     let mut pos = 0usize;
 
     while pos < data.len() {
@@ -37,6 +38,12 @@ pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
             continue;
         }
 
+        if ended {
+            return Err(InstrumentError::InvalidBruker(format!(
+                "content after ##END= at byte {pos}"
+            )));
+        }
+
         if line.starts_with("##") {
             let after_hashes = pos + 2;
             let rest = &text[after_hashes..line_end];
@@ -47,6 +54,7 @@ pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
                 b.emit_whitespace(end_start)?;
                 b.emit_fixed(b"END")?;
                 b.emit_whitespace(next_pos)?;
+                ended = true;
                 pos = next_pos;
                 continue;
             }
@@ -70,6 +78,7 @@ pub fn parse_jcamp_file(data: &[u8]) -> Result<ParsedBrukerFile> {
 
             if key_raw == "END" {
                 parse_end_line(&mut b, text, data, val_ws_end, line_end, next_pos)?;
+                ended = true;
                 pos = next_pos;
                 continue;
             }

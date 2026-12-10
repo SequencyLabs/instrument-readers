@@ -309,6 +309,19 @@ pub(super) fn decode_spectrum(
     parts: Vec<Part>,
 ) -> Result<Spectrum> {
     let data = file.data;
+    for a in axes {
+        let xdim = a.xdim.as_ref().and_then(as_int);
+        if xdim.is_some_and(|x| usize::try_from(x).is_ok_and(|x| x > a.si)) {
+            return Err(fault(name, "an XDIM above SI", ""));
+        }
+        if axes.len() > 1 && xdim == Some(0) {
+            return Err(fault(
+                name,
+                "an XDIM of zero on a multidimensional spectrum",
+                "",
+            ));
+        }
+    }
     let shape: Vec<usize> = axes.iter().rev().map(|a| a.si).collect();
     let block: Vec<usize> = axes.iter().rev().map(|a| a.submatrix).collect();
     let total = shape
