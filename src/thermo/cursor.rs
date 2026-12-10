@@ -5,7 +5,6 @@ use crate::thermo::types::{ByteSpan, FieldKind, StringEncoding, StringField, Str
 pub(crate) struct ParseState {
     pub(crate) spans: Vec<ByteSpan>,
     pub(crate) strings: Vec<StringField>,
-    pub(crate) zero_masked: Vec<(usize, usize)>,
 }
 
 impl ParseState {
@@ -19,13 +18,6 @@ impl ParseState {
     #[inline]
     pub(crate) fn record_string(&mut self, field: StringField) {
         self.strings.push(field);
-    }
-
-    #[inline]
-    pub(crate) fn record_zero_masked(&mut self, start: usize, end: usize) {
-        if start < end {
-            self.zero_masked.push((start, end));
-        }
     }
 }
 

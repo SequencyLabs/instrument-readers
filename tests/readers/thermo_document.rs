@@ -1,11 +1,14 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use sequency_instruments::thermo::document::{
-    ALLOWED_DROPPED, INSTRUMENT_MODELS, MsOrder, Polarity, ScanType, Text, Timestamp, Unit, Value,
+    ALLOWED_DROPPED, INSTRUMENT_MODELS, MsOrder, PREAMBLE_POLARITY, Polarity, ScanType, Text,
+    Timestamp, Unit, Value,
 };
 use sequency_instruments::thermo::domain;
 use sequency_instruments::thermo::{
-    FILE_HEADER_LEN, FILE_TYPE_RAW, MAGIC, PEAK_RECORD_LEN, RUN_HEADER_LEN, VERSION,
+    FILE_HEADER_LEN, FILE_TYPE_RAW, GdhType, INJECTION_LEN, MAGIC, PEAK_RECORD_LEN,
+    RAW_FILE_INFO_FIXED_LEN, RUN_HEADER_LEN, SCAN_EVENT_PREAMBLE_LEN,
+    SEQ_ROW_MID_WORD_BEFORE_STRING, SEQ_ROW_MIN_LEN, SEQ_ROW_STRING_COUNT, VERSION,
     decode_peak_pairs, decode_peak_record, decode_scan_index, decode_scan_range, ms_header_offset,
     ms_header_ranges, parse_raw_document, parse_run, parse_run_head, read_raw, read_raw_document,
 };
@@ -22,6 +25,7 @@ fn put(buf: &mut [u8], at: usize, bytes: &[u8]) {
 }
 
 struct Event {
+    segment: u32,
     constants: [u8; 4],
     reactions: Vec<(f64, f64, f64)>,
 }
@@ -84,12 +88,12 @@ fn build_raw_with(
     put(&mut buf, 0x28, &133_400_000_000_000_000u64.to_le_bytes());
     put(&mut buf, 0x98, &133_400_000_000_000_000u64.to_le_bytes());
 
-    let mut row = vec![0u8; 64];
+    let mut row = vec![0u8; INJECTION_LEN];
     put(&mut row, 24, &1.0f64.to_le_bytes());
     put(&mut row, 56, &1.0f64.to_le_bytes());
     buf.extend_from_slice(&row);
-    for i in 0..31 {
-        if i == 16 {
+    for i in 0..SEQ_ROW_STRING_COUNT {
+        if i == SEQ_ROW_MID_WORD_BEFORE_STRING {
             buf.extend_from_slice(&0u32.to_le_bytes());
         }
         buf.extend_from_slice(&pstr(if i == 1 { "Sample 7" } else { "" }));
@@ -98,7 +102,8 @@ fn build_raw_with(
     buf.extend_from_slice(&pstr(""));
 
     let rfi = buf.len();
-    buf.extend_from_slice(&[0u8; 0x740]);
+    assert_eq!(rfi, raw_file_info_at());
+    buf.extend_from_slice(&[0u8; RAW_FILE_INFO_FIXED_LEN]);
     for _ in 0..6 {
         buf.extend_from_slice(&pstr(""));
     }
@@ -201,11 +206,15 @@ fn build_raw_with(
     let ms_errors = buf.len();
     buf.extend_from_slice(&0u32.to_le_bytes());
 
-    buf.extend_from_slice(&1u32.to_le_bytes());
-    buf.extend_from_slice(&(events.len() as u32).to_le_bytes());
-    for event in events {
-        let mut preamble = [0u8; 136];
-        put(&mut preamble, 4, &event.constants);
+    let segments = events.iter().map(|e| e.segment + 1).max().unwrap_or(1);
+    buf.extend_from_slice(&segments.to_le_bytes());
+    for (i, event) in events.iter().enumerate() {
+        if i == 0 || events[i - 1].segment != event.segment {
+            let in_segment = events.iter().filter(|e| e.segment == event.segment).count();
+            buf.extend_from_slice(&(in_segment as u32).to_le_bytes());
+        }
+        let mut preamble = [0u8; SCAN_EVENT_PREAMBLE_LEN];
+        put(&mut preamble, PREAMBLE_POLARITY, &event.constants);
         buf.extend_from_slice(&preamble);
         buf.extend_from_slice(&(event.reactions.len() as u32).to_le_bytes());
         for &(mass, width, energy) in &event.reactions {
@@ -252,17 +261,26 @@ fn build_raw_with(
     buf
 }
 
+fn raw_file_info_at() -> usize {
+    let sample_name_bytes = 2 * "Sample 7".len();
+    let autosampler_info_bytes = 24 + 4;
+    FILE_HEADER_LEN + SEQ_ROW_MIN_LEN + sample_name_bytes + autosampler_info_bytes
+}
+
 fn events() -> Vec<Event> {
     vec![
         Event {
+            segment: 0,
             constants: [1, 0, 1, 0],
             reactions: Vec::new(),
         },
         Event {
+            segment: 0,
             constants: [1, 0, 2, 3],
             reactions: vec![(300.25, 1.0, 25.0)],
         },
         Event {
+            segment: 0,
             constants: [1, 0, 0xFF, 0],
             reactions: vec![(91.0, 0.7, 15.0)],
         },
@@ -694,4 +712,110 @@ fn strongest_ions_subtracts_constant_background_and_finds_analyte_apex() {
     assert!((ions[0].rt_min - 2.0).abs() < 0.25);
     assert!((ions[1].mz - 106.0).abs() < 0.15);
     assert!((ions[1].rel_intensity - 40.0).abs() < 1.0);
+}
+
+#[test]
+fn raw_file_info_refusals_and_a_run_stopped_before_acquisition() {
+    let data = build_raw(&events(), &scans(), 24);
+    let rfi = raw_file_info_at();
+    assert!(read_raw_document(&data).is_ok());
+
+    let mut too_many = data.clone();
+    put(&mut too_many, rfi + 0x1C, &65u32.to_le_bytes());
+    put(&mut too_many, rfi + 0x20, &65u32.to_le_bytes());
+    let error = parse_raw_document(&too_many)
+        .expect_err("65 controllers")
+        .to_string();
+    assert!(error.contains("controller counts (65, 65)"), "{error}");
+
+    let mut moved = data.clone();
+    let data_addr = u64_at(&data, rfi + 0x328);
+    put(
+        &mut moved,
+        rfi + 0x328,
+        &(data_addr as u64 + 4).to_le_bytes(),
+    );
+    let error = parse_raw_document(&moved)
+        .expect_err("data_addr")
+        .to_string();
+    assert!(
+        error.contains("does not match end of header/method section"),
+        "{error}"
+    );
+    let mut stopped = data[..data_addr].to_vec();
+    put(&mut stopped, rfi + 0x1C, &0u32.to_le_bytes());
+    put(&mut stopped, rfi + 0x20, &0u32.to_le_bytes());
+    stopped[rfi + 0x330..rfi + 0x330 + 2 * 16].fill(0);
+    let doc = parse_raw_document(&stopped).expect("a run stopped before acquisition");
+    assert!(doc.controllers.is_empty());
+
+    let mut other_version = data.clone();
+    put(&mut other_version, 0x24, &(VERSION + 1).to_le_bytes());
+    let error = parse_raw_document(&other_version)
+        .expect_err("version 67")
+        .to_string();
+    assert!(
+        error.contains("Finnigan file version 67, not 66"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_scan_outside_segment_zero_is_refused() {
+    let mut shifted = scans();
+    shifted[0].event = 1 << 16;
+    let error = read_raw_document(&build_raw(&events(), &shifted, 24))
+        .expect_err("segment 1 in the scan index")
+        .to_string();
+    assert!(
+        error.contains("unexpected ScanIndex header fields (0, 0, 65536,"),
+        "{error}"
+    );
+
+    let mut split = events();
+    split[1].segment = 1;
+    split[2].segment = 1;
+    let error = read_raw_document(&build_raw(&split, &scans(), 24))
+        .expect_err("event in segment 1")
+        .to_string();
+    assert!(error.contains("its event lies in segment 1"), "{error}");
+}
+
+#[test]
+fn generic_data_types_follow_their_wire_codes() {
+    let expected = [
+        (GdhType::Heading, 0),
+        (GdhType::Boolean, 1),
+        (GdhType::OnOff, 1),
+        (GdhType::YesNo, 1),
+        (GdhType::I8, 1),
+        (GdhType::U8, 1),
+        (GdhType::I16, 2),
+        (GdhType::U16, 2),
+        (GdhType::I32, 4),
+        (GdhType::U32, 4),
+        (GdhType::F32, 4),
+        (GdhType::F64, 8),
+        (GdhType::Ascii, 7),
+        (GdhType::Utf16, 14),
+    ];
+    for (code, (dtype, len)) in expected.into_iter().enumerate() {
+        assert_eq!(GdhType::from_wire(code as u32), Some(dtype));
+        assert_eq!(dtype.record_len(7), Some(len), "{dtype:?}");
+    }
+    assert_eq!(GdhType::from_wire(14), None);
+    assert_eq!(GdhType::Utf16.record_len(usize::MAX), None);
+
+    let mut bad = build_raw(&events(), &scans(), 24);
+    let label = pstr("Electron Energy:");
+    let at = bad
+        .windows(label.len())
+        .position(|w| w == label)
+        .expect("TuneGDH label");
+    put(&mut bad, at - 8, &14u32.to_le_bytes());
+    let error = parse_raw_document(&bad).expect_err("type 14").to_string();
+    assert!(
+        error.contains("unsupported GenericDataDescriptor type 14 in TuneGDH"),
+        "{error}"
+    );
 }

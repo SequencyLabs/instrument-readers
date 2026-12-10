@@ -3,8 +3,8 @@ use crate::error::{InstrumentError, Result};
 use crate::thermo::parser::parse_raw_document;
 pub use crate::thermo::types::Domain;
 use crate::thermo::types::{
-    GenericField, GenericValue, ParsedController, ParsedMethodFile, ParsedReaction, ParsedScan,
-    ParsedScanEvent, ParsedSeqRow, ParsedThermo, RUN_HEADER_LEN, domain,
+    GdhType, GenericField, GenericValue, ParsedController, ParsedMethodFile, ParsedReaction,
+    ParsedScan, ParsedScanEvent, ParsedSeqRow, ParsedThermo, RUN_HEADER_LEN, domain,
 };
 use crate::written::pattern;
 use regex::Regex;
@@ -47,6 +47,21 @@ pub const ALLOWED_DROPPED: &[(&str, &str)] = &[
 ];
 
 pub const PACKET_LOW_RESOLUTION_TYPE_4: u32 = 24;
+
+pub const PREAMBLE_POLARITY: usize = 4;
+const PREAMBLE_DATA_MODE: usize = 5;
+const PREAMBLE_MS_ORDER: usize = 6;
+const PREAMBLE_SCAN_TYPE: usize = 7;
+const POLARITY_POSITIVE: u8 = 1;
+const DATA_MODE_CENTROID: u8 = 0;
+const MS_ORDER_MS1: u8 = 1;
+const MS_ORDER_MS2: u8 = 2;
+const MS_ORDER_PARENT: u8 = (-1i8).cast_unsigned();
+const SCAN_TYPE_FULL: u8 = 0;
+const SCAN_TYPE_SIM: u8 = 2;
+const SCAN_TYPE_SRM: u8 = 3;
+const SCAN_SEGMENT_SHIFT: u32 = 16;
+const SCAN_EVENT_MASK: u32 = 0xFFFF;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Unit {
@@ -281,28 +296,23 @@ pub enum FieldType {
 }
 
 impl FieldType {
-    fn of(field: &GenericField) -> Result<Self> {
-        Ok(match field.dtype {
-            0 => Self::Heading,
-            1 => Self::Boolean,
-            2 => Self::OnOff,
-            3 => Self::YesNo,
-            4 => Self::I8,
-            5 => Self::U8,
-            6 => Self::I16,
-            7 => Self::U16,
-            8 => Self::I32,
-            9 => Self::U32,
-            10 => Self::F32,
-            11 => Self::F64,
-            12 => Self::Ascii(field.length),
-            13 => Self::Utf16(field.length),
-            other => {
-                return Err(InstrumentError::InvalidThermo(format!(
-                    "unsupported GenericDataDescriptor type {other}"
-                )));
-            }
-        })
+    fn of(field: &GenericField) -> Self {
+        match field.dtype {
+            GdhType::Heading => Self::Heading,
+            GdhType::Boolean => Self::Boolean,
+            GdhType::OnOff => Self::OnOff,
+            GdhType::YesNo => Self::YesNo,
+            GdhType::I8 => Self::I8,
+            GdhType::U8 => Self::U8,
+            GdhType::I16 => Self::I16,
+            GdhType::U16 => Self::U16,
+            GdhType::I32 => Self::I32,
+            GdhType::U32 => Self::U32,
+            GdhType::F32 => Self::F32,
+            GdhType::F64 => Self::F64,
+            GdhType::Ascii => Self::Ascii(field.length),
+            GdhType::Utf16 => Self::Utf16(field.length),
+        }
     }
 
     #[must_use]
@@ -660,14 +670,12 @@ fn method(m: ParsedMethodFile, dropped: &mut Vec<DroppedRegion>) -> Method {
     }
 }
 
-fn fields(fields: &[GenericField]) -> Result<Vec<Field>> {
+fn fields(fields: &[GenericField]) -> Vec<Field> {
     fields
         .iter()
-        .map(|f| {
-            Ok(Field {
-                label: Text::Lab(f.label.clone()),
-                kind: FieldType::of(f)?,
-            })
+        .map(|f| Field {
+            label: Text::Lab(f.label.clone()),
+            kind: FieldType::of(f),
         })
         .collect()
 }
@@ -762,7 +770,7 @@ fn controller(c: ParsedController, dropped: &mut Vec<DroppedRegion>) -> Result<C
         first_scan: c.first_scan,
         last_scan: c.last_scan,
         run,
-        status_fields: fields(&c.status_fields)?,
+        status_fields: fields(&c.status_fields),
         status_log: c
             .status_log
             .into_iter()
@@ -810,8 +818,8 @@ fn ms_data(
         .collect::<Result<Vec<_>>>()?;
     Ok(MsData {
         events,
-        trailer_fields: fields(trailer_fields)?,
-        tune_fields: fields(tune_fields)?,
+        trailer_fields: fields(trailer_fields),
+        tune_fields: fields(tune_fields),
         tune_records: tune_records.into_iter().map(values).collect(),
         scans,
     })
@@ -830,36 +838,42 @@ fn scan_event(e: ParsedScanEvent, dropped: &mut Vec<DroppedRegion>) -> Result<Sc
             at + i
         ))
     };
-    let polarity = match byte(4)? {
-        1 => Polarity::Positive,
-        v => return Err(bad(4, "polarity", v)),
+    let polarity = match byte(PREAMBLE_POLARITY)? {
+        POLARITY_POSITIVE => Polarity::Positive,
+        v => return Err(bad(PREAMBLE_POLARITY, "polarity", v)),
     };
-    match byte(5)? {
-        0 => {}
-        v => return Err(bad(5, "data mode", v)),
+    match byte(PREAMBLE_DATA_MODE)? {
+        DATA_MODE_CENTROID => {}
+        v => return Err(bad(PREAMBLE_DATA_MODE, "data mode", v)),
     }
     let reactions = e.reactions.len();
-    let ms_order = match (byte(6)?, reactions) {
-        (1, 0) => MsOrder::Ms1,
-        (2, 1) => MsOrder::Ms2,
-        (0xFF, 1) => MsOrder::Parent,
-        (v, _) => return Err(bad(6, &format!("MS order with {reactions} reactions"), v)),
+    let ms_order = match (byte(PREAMBLE_MS_ORDER)?, reactions) {
+        (MS_ORDER_MS1, 0) => MsOrder::Ms1,
+        (MS_ORDER_MS2, 1) => MsOrder::Ms2,
+        (MS_ORDER_PARENT, 1) => MsOrder::Parent,
+        (v, _) => {
+            let what = format!("MS order with {reactions} reactions");
+            return Err(bad(PREAMBLE_MS_ORDER, &what, v));
+        }
     };
-    let scan_type = match (byte(7)?, reactions) {
-        (0, _) => ScanType::Full,
-        (2, 0) => ScanType::Sim,
-        (3, 1) => ScanType::Srm,
-        (v, _) => return Err(bad(7, &format!("scan type with {reactions} reactions"), v)),
+    let scan_type = match (byte(PREAMBLE_SCAN_TYPE)?, reactions) {
+        (SCAN_TYPE_FULL, _) => ScanType::Full,
+        (SCAN_TYPE_SIM, 0) => ScanType::Sim,
+        (SCAN_TYPE_SRM, 1) => ScanType::Srm,
+        (v, _) => {
+            let what = format!("scan type with {reactions} reactions");
+            return Err(bad(PREAMBLE_SCAN_TYPE, &what, v));
+        }
     };
     dropped.push(DroppedRegion {
         name: "ScanEvent preamble bytes 0 to 3",
         offset: at,
-        length: 4,
+        length: PREAMBLE_POLARITY,
     });
     dropped.push(DroppedRegion {
         name: "ScanEvent preamble bytes 8 to 135",
-        offset: at + 8,
-        length: e.preamble.len().saturating_sub(8),
+        offset: at + PREAMBLE_SCAN_TYPE + 1,
+        length: e.preamble.len().saturating_sub(PREAMBLE_SCAN_TYPE + 1),
     });
     Ok(ScanEvent {
         segment: e.segment,
@@ -892,14 +906,14 @@ fn scan(s: ParsedScan, params: Vec<GenericValue>, events: &[ScanEvent]) -> Resul
             s.scan_number, s.packet_type
         )));
     }
-    if s.scan_type >> 16 != 0 {
+    if s.scan_type >> SCAN_SEGMENT_SHIFT != 0 {
         return Err(InstrumentError::InvalidThermo(format!(
             "scan {}: segment {} is not the first; multi-segment runs are not decoded",
             s.scan_number,
-            s.scan_type >> 16
+            s.scan_type >> SCAN_SEGMENT_SHIFT
         )));
     }
-    let event_index = (s.scan_type & 0xFFFF) as usize;
+    let event_index = (s.scan_type & SCAN_EVENT_MASK) as usize;
     let event = events.get(event_index).ok_or_else(|| {
         InstrumentError::InvalidThermo(format!(
             "scan {}: scan event {event_index} is not in the event table",

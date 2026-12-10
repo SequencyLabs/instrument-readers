@@ -816,6 +816,10 @@ fn full_raw_with_ole_method_and_aux_controller_cleans_through_written_cleaner() 
     assert!(contains_subslice(&cleaned, &utf16le("Flow.Nominal")));
     assert!(contains_subslice(&cleaned, &utf16le("1.000")));
     assert!(contains_subslice(&cleaned, b"Off"));
+    assert!(
+        contains_subslice(&cleaned, b"LEFTOVER_SLACK_BYTES"),
+        "the cleaner masks only person fields, so OLE2 slack ships as written"
+    );
     let cleaned_again =
         clean_single("run.raw", &cleaned).expect("cleaning a second time must succeed");
     assert_eq!(cleaned_again, cleaned, "Cleaner must be idempotent");
@@ -990,7 +994,26 @@ fn reviewer_probes_are_refused_or_masked_through_cleaner() {
         Some(("UnknownVendor/Blob", b"payload")),
         "<TripleQuadMethod/>",
     );
-    assert!(parse_raw_document(&unknown_stream_raw).is_err());
+    let error = parse_raw_document(&unknown_stream_raw)
+        .expect_err("unknown OLE2 storage")
+        .to_string();
+    assert!(
+        error.contains("unknown OLE2 directory entry name \"UnknownVendor\""),
+        "{error}"
+    );
+    let misplaced_stream_raw = build_synthetic_raw(
+        true,
+        false,
+        Some(("TSQ8/AuditData", &[0, 0, 0, 0])),
+        "<TripleQuadMethod/>",
+    );
+    let error = parse_raw_document(&misplaced_stream_raw)
+        .expect_err("unknown OLE2 stream path")
+        .to_string();
+    assert!(
+        error.contains("unknown OLE2 MethodFile stream \"TSQ8/AuditData\""),
+        "{error}"
+    );
 
     let mut bad_type = build_sld(2, &[build_seq_row("S1", "", "S1.raw", "C:\\D", "1")]);
     bad_type[0x22..0x24].copy_from_slice(&0x0099u16.to_le_bytes());
@@ -1141,8 +1164,14 @@ fn re_review_xml_ole_sld_widths_and_bounds_probes() {
     sld_with_text_widths[0x558..0x558 + name_u16.len()].copy_from_slice(&name_u16);
     sld_with_text_widths[0x94..0x98].copy_from_slice(b"Wang");
     let cleaned_sld = clean_single("widths.sld", &sld_with_text_widths)
-        .expect("Cleaner + measure::changed must accept rewritten .sld widths and audit1.value");
+        .expect("Cleaner + measure::changed must accept text in .sld widths and audit1.value");
     assert!(parse_sld_document(&cleaned_sld).is_ok());
+    assert_eq!(
+        cleaned_sld[0x558..0x582],
+        sld_with_text_widths[0x558..0x582],
+        "the cleaner masks only person fields, so .sld widths ship as written"
+    );
+    assert_eq!(cleaned_sld[0x94..0x98], *b"Wang");
     let cleaned_sld_again =
         clean_single("widths.sld", &cleaned_sld).expect("re-cleaning .sld must succeed");
     assert_eq!(
@@ -1155,6 +1184,7 @@ fn re_review_xml_ole_sld_widths_and_bounds_probes() {
     let cleaned_raw = clean_single("audit1.raw", &raw_with_audit1)
         .expect("Cleaner + measure::changed must accept .raw audit1.value");
     assert!(parse_raw_document(&cleaned_raw).is_ok());
+    assert_eq!(cleaned_raw[0x94..0x98], *b"Wang");
 }
 
 fn build_mini_stream_raw(tsq_xml: &str) -> Vec<u8> {
@@ -1184,11 +1214,38 @@ fn round_three_probes_are_refused_or_masked_through_cleaner() {
         TUNE_GDH.with(|t| *t.borrow_mut() = Some(tune));
         let raw = build_synthetic_raw(true, true, None, VALID_TSQ);
         TUNE_GDH.with(|t| *t.borrow_mut() = None);
+        let error = parse_raw_document(&raw)
+            .expect_err("text length")
+            .to_string();
         assert!(
-            parse_raw_document(&raw).is_err(),
-            "TuneGDH type {dtype} length {length:02x?} with no tune records must be refused"
+            error.contains("out-of-range GenericDataDescriptor.length"),
+            "TuneGDH type {dtype} length {length:02x?}: {error}"
         );
     }
+
+    let mut no_records = 1u32.to_le_bytes().to_vec();
+    no_records.extend_from_slice(&10u32.to_le_bytes());
+    no_records.extend_from_slice(&0u32.to_le_bytes());
+    no_records.extend_from_slice(&pstr("Electron Energy:"));
+    TUNE_GDH.with(|t| *t.borrow_mut() = Some(no_records));
+    let raw = build_synthetic_raw(true, true, None, VALID_TSQ);
+    TUNE_GDH.with(|t| *t.borrow_mut() = None);
+    let error = parse_raw_document(&raw)
+        .expect_err("a TuneGDH with no tune records")
+        .to_string();
+    assert!(error.contains("no tune record"), "{error}");
+
+    TUNE_GDH.with(|t| *t.borrow_mut() = Some(0u32.to_le_bytes().to_vec()));
+    let raw = build_synthetic_raw(true, true, None, VALID_TSQ);
+    TUNE_GDH.with(|t| *t.borrow_mut() = None);
+    let error = parse_raw_document(&raw)
+        .expect_err("a TuneGDH with no fields")
+        .to_string();
+    assert!(error.contains("no tune record"), "{error}");
+
+    let doc = parse_raw_document(&build_synthetic_raw(true, true, None, VALID_TSQ))
+        .expect("one tune record");
+    assert_eq!(doc.ms_controller().expect("MS").tune_records.len(), 1);
 
     let base_raw = build_synthetic_raw(true, false, None, VALID_TSQ);
     let fullwidth_tsq = build_synthetic_raw(
@@ -1253,6 +1310,6 @@ fn round_three_probes_are_refused_or_masked_through_cleaner() {
         .expect("OLE dir ctime/mtime and TSQ8 gzip mtime must clean and pass measure::changed");
     assert!(parse_raw_document(&cleaned_timed).is_ok());
     let cleaned_timed_again = clean_single("timed.raw", &cleaned_timed)
-        .expect("re-cleaning zeroed timestamps must be idempotent");
+        .expect("re-cleaning a run with OLE2 and gzip timestamps must be idempotent");
     assert_eq!(cleaned_timed_again, cleaned_timed);
 }

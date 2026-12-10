@@ -11,12 +11,14 @@ use crate::thermo::schema::{
     SII_XML_ATTRS, SII_XML_PROPERTIES, SII_XML_TAGS, TSQ8_XML_ENUMS, TSQ8_XML_TAGS,
 };
 use crate::thermo::types::{
-    FILE_HEADER_LEN, FILE_TYPE_METHOD, FILE_TYPE_RAW, FILE_TYPE_SLD, FieldKind, GenericField,
-    GenericValue, IndexEntry, MAGIC, PEAK_RECORD_LEN, PacketHeader, ParsedController,
+    FILE_HEADER_LEN, FILE_TYPE_METHOD, FILE_TYPE_RAW, FILE_TYPE_SLD, FieldKind, GdhType,
+    GenericField, GenericValue, IndexEntry, MAGIC, PEAK_RECORD_LEN, PacketHeader, ParsedController,
     ParsedInjectionData, ParsedMethodFile, ParsedOleStream, ParsedReaction, ParsedScan,
-    ParsedScanEvent, ParsedSeqRow, ParsedThermo, RUN_HEADER_LEN, RUN_HEADER_SCAN_POINTERS,
-    SCAN_ENTRY_LEN, SampleInfo, ScanBounds, ScanPointers, StringEncoding, StringField, StringRole,
-    ThermoKind, VERSION, domain, peak_pairs, scan_count,
+    ParsedScanEvent, ParsedSeqRow, ParsedThermo, RAW_FILE_INFO_FIXED_LEN, RUN_HEADER_LEN,
+    RUN_HEADER_SCAN_POINTERS, SCAN_ENTRY_LEN, SCAN_EVENT_PREAMBLE_LEN,
+    SEQ_ROW_MID_WORD_BEFORE_STRING, SEQ_ROW_MIN_LEN, SEQ_ROW_STRING_COUNT, SampleInfo, ScanBounds,
+    ScanPointers, StringEncoding, StringField, StringRole, ThermoKind, VERSION, domain, peak_pairs,
+    scan_count,
 };
 use crate::written::pattern;
 
@@ -25,6 +27,39 @@ const LOGIN_SLOT_BYTES: usize = 50;
 const FILE_HEADER_TAG_BYTES: usize = 1028;
 const RUN_HEADER_PATH_SLOT_BYTES: usize = 520;
 const SLD_COLUMN_COUNT: usize = 21;
+const SEQ_ROW_ROLES: [StringRole; SEQ_ROW_STRING_COUNT] = {
+    use StringRole::{
+        SeqRowComment as Comment, SeqRowExtra as Extra, SeqRowPath as Path,
+        SeqRowSampleId as SampleId, SeqRowSampleName as SampleName, SeqRowUserLabel as Label,
+        SeqRowVial as Vial,
+    };
+    [
+        Extra, SampleName, SampleId, Comment, Label, Label, Label, Label, Label, Path, Path, Path,
+        Path, Vial, Path, Path, Extra, Extra, Extra, Extra, Extra, Extra, Extra, Extra, Extra,
+        Extra, Extra, Extra, Extra, Extra, Extra,
+    ]
+};
+#[derive(Clone, Copy)]
+enum OleMethodStream {
+    AuditData,
+    LcqHeader,
+    SiiData,
+    SiiText,
+    TsqData,
+    TsqText,
+}
+const OLE_METHOD_STREAMS: [(&str, OleMethodStream); 6] = [
+    ("AuditData", OleMethodStream::AuditData),
+    ("LCQ Header", OleMethodStream::LcqHeader),
+    ("SiiXcalibur/Data", OleMethodStream::SiiData),
+    ("SiiXcalibur/Text", OleMethodStream::SiiText),
+    ("TSQ8/Data", OleMethodStream::TsqData),
+    ("TSQ8/Text", OleMethodStream::TsqText),
+];
+const RAW_FILE_INFO_CONTROLLER_COUNT_AT: usize = 0x1C;
+const RAW_FILE_INFO_RESERVED_AT: usize = 0x24;
+const RAW_FILE_INFO_DATA_ADDR_AT: usize = 0x328;
+const RAW_FILE_INFO_TRAILER_FLAGS_AT: usize = 0x730;
 const MAX_GDH_STRING_LENGTH: u32 = 1024;
 const FILETIME_1990: u64 = 122_756_256_000_000_000;
 const FILETIME_2100: u64 = 157_469_184_000_000_000;
@@ -131,7 +166,6 @@ pub fn parse_raw_document(data: &[u8]) -> Result<ParsedThermo> {
         controllers,
         spans: state.spans,
         strings: state.strings,
-        zero_masked: state.zero_masked,
     };
     doc.verify_full_coverage()?;
     Ok(doc)
@@ -158,9 +192,7 @@ pub fn parse_sld_document(data: &[u8]) -> Result<ParsedThermo> {
         ));
     }
     cur.fixed_zeros(4, "SequencePreamble.reserved_0")?;
-    let widths_start = cur.pos;
     cur.fixed(2 * SLD_COLUMN_COUNT, "SequencePreamble.column_widths")?;
-    cur.state.record_zero_masked(widths_start, cur.pos);
     for _ in 0..SLD_COLUMN_COUNT {
         let at = cur.pos;
         let order = cur.u16("SequencePreamble.column_order")?;
@@ -182,8 +214,7 @@ pub fn parse_sld_document(data: &[u8]) -> Result<ParsedThermo> {
 
     cur.fixed_zeros(64, "Sld.pre_rows_reserved")?;
     let row_count = cur.u32_fixed("Sld.row_count")? as usize;
-    let min_row_bytes = 64 + 31 * 4 + 4;
-    if row_count > cur.rem() / min_row_bytes {
+    if row_count > cur.rem() / SEQ_ROW_MIN_LEN {
         return Err(cur.err(
             cur.pos,
             format!(
@@ -241,7 +272,6 @@ pub fn parse_sld_document(data: &[u8]) -> Result<ParsedThermo> {
         controllers: Vec::new(),
         spans: state.spans,
         strings: state.strings,
-        zero_masked: state.zero_masked,
     };
     doc.verify_full_coverage()?;
     Ok(doc)
@@ -293,7 +323,6 @@ fn parse_file_header(cur: &mut Cursor<'_, '_>, expected_file_type: u16) -> Resul
         "FileHeader.audit1.tag2",
     )?);
     let _tag1_val = cur.u32_fixed("FileHeader.audit1.value")?;
-    cur.state.record_zero_masked(base + 0x94, base + 0x98);
 
     let second_ticks = cur.u64_fixed("FileHeader.audit2.time")?;
     check_filetime(second_ticks, base + 0x98, "FileHeader.audit2.time")?;
@@ -333,7 +362,15 @@ fn parse_file_header(cur: &mut Cursor<'_, '_>, expected_file_type: u16) -> Resul
         "FileHeader.tag",
     )?;
 
-    debug_assert_eq!(cur.pos - base, FILE_HEADER_LEN);
+    if cur.pos - base != FILE_HEADER_LEN {
+        return Err(cur.err(
+            base,
+            format!(
+                "FileHeader is {} bytes, not {FILE_HEADER_LEN}",
+                cur.pos - base
+            ),
+        ));
+    }
     Ok(ParsedHeader {
         file_type,
         version,
@@ -394,11 +431,11 @@ fn parse_seq_row(cur: &mut Cursor<'_, '_>) -> Result<ParsedSeqRow> {
         dilution_factor,
     };
 
-    let mut strs = Vec::with_capacity(31);
+    let mut strs = Vec::with_capacity(SEQ_ROW_STRING_COUNT);
     let mut mid_u32 = 0u32;
     let mut mid_at = 0;
-    for i in 0..31 {
-        if i == 16 {
+    for (i, role) in SEQ_ROW_ROLES.into_iter().enumerate() {
+        if i == SEQ_ROW_MID_WORD_BEFORE_STRING {
             mid_at = cur.pos;
             mid_u32 = cur.u32_fixed("SeqRow.mid_u32")?;
             if mid_u32 != 0 {
@@ -408,15 +445,6 @@ fn parse_seq_row(cur: &mut Cursor<'_, '_>) -> Result<ParsedSeqRow> {
                 ));
             }
         }
-        let role = match i {
-            1 => StringRole::SeqRowSampleName,
-            2 => StringRole::SeqRowSampleId,
-            3 => StringRole::SeqRowComment,
-            4..=8 => StringRole::SeqRowUserLabel,
-            9 | 10 | 11 | 12 | 14 | 15 => StringRole::SeqRowPath,
-            13 => StringRole::SeqRowVial,
-            _ => StringRole::SeqRowExtra,
-        };
         strs.push(cur.pascal_utf16(role, "SeqRow.string")?);
     }
 
@@ -533,16 +561,23 @@ fn parse_raw_file_info(cur: &mut Cursor<'_, '_>) -> Result<ParsedRawFileInfo> {
     let n_controllers_2 = cur.u32_fixed("RawFileInfo.controller_count_2")? as usize;
     if n_controllers > MAX_CONTROLLERS || n_controllers_2 != n_controllers {
         return Err(cur.err(
-            base + 0x1C,
+            base + RAW_FILE_INFO_CONTROLLER_COUNT_AT,
             format!("invalid RawFileInfo controller counts ({n_controllers}, {n_controllers_2})"),
         ));
     }
 
-    cur.fixed_zeros(0x328 - 0x24, "RawFileInfo.reserved_24")?;
+    cur.fixed_zeros(
+        RAW_FILE_INFO_DATA_ADDR_AT - RAW_FILE_INFO_RESERVED_AT,
+        "RawFileInfo.reserved_24",
+    )?;
 
     let data_addr_u64 = cur.u64_fixed("RawFileInfo.data_addr")?;
-    let data_addr = usize::try_from(data_addr_u64)
-        .map_err(|_| cur.err(base + 0x328, "RawFileInfo.data_addr overflows usize"))?;
+    let data_addr = usize::try_from(data_addr_u64).map_err(|_| {
+        cur.err(
+            base + RAW_FILE_INFO_DATA_ADDR_AT,
+            "RawFileInfo.data_addr overflows usize",
+        )
+    })?;
 
     let mut controllers = Vec::with_capacity(n_controllers);
     for i in 0..MAX_CONTROLLERS {
@@ -563,13 +598,21 @@ fn parse_raw_file_info(cur: &mut Cursor<'_, '_>) -> Result<ParsedRawFileInfo> {
     let flag_734 = cur.u32_fixed("RawFileInfo.flag_734")?;
     if !matches!(flag_730, 0 | u32::MAX) || !matches!(flag_734, 0 | u32::MAX) {
         return Err(cur.err(
-            base + 0x730,
+            base + RAW_FILE_INFO_TRAILER_FLAGS_AT,
             format!("unexpected RawFileInfo trailer flags (0x{flag_730:x}, 0x{flag_734:x})"),
         ));
     }
     cur.fixed_zeros(8, "RawFileInfo.reserved_738")?;
 
-    debug_assert_eq!(cur.pos - base, 0x740);
+    if cur.pos - base != RAW_FILE_INFO_FIXED_LEN {
+        return Err(cur.err(
+            base,
+            format!(
+                "RawFileInfo fixed part is {} bytes, not {RAW_FILE_INFO_FIXED_LEN}",
+                cur.pos - base
+            ),
+        ));
+    }
 
     let h0 = cur.pascal_utf16(StringRole::UserLabelHeading, "RawFileInfo.user_label[0]")?;
     let h1 = cur.pascal_utf16(StringRole::UserLabelHeading, "RawFileInfo.user_label[1]")?;
@@ -623,8 +666,7 @@ fn parse_method_file(cur: &mut Cursor<'_, '_>) -> Result<ParsedMethodFile> {
             )
         })?;
     let ole_bytes = &cur.data[ole_start..ole_end];
-    let (ole_streams, ole_unallocated) =
-        parse_ole_method_container(ole_bytes, ole_start, cur.state)?;
+    let ole_streams = parse_ole_method_container(ole_bytes, ole_start, cur.state)?;
     cur.pos = ole_end;
 
     Ok(ParsedMethodFile {
@@ -635,28 +677,23 @@ fn parse_method_file(cur: &mut Cursor<'_, '_>) -> Result<ParsedMethodFile> {
         ole_start,
         ole_len: ole_size,
         ole_streams,
-        ole_unallocated,
     })
 }
-
-type OleContainerParts = (Vec<ParsedOleStream>, Vec<(usize, usize)>);
 
 fn parse_ole_method_container(
     ole_bytes: &[u8],
     ole_base: usize,
     state: &mut ParseState,
-) -> Result<OleContainerParts> {
+) -> Result<Vec<ParsedOleStream>> {
     let ole = OleFile::parse(ole_bytes)?;
-    validate_ole_framing(ole_bytes, ole_base, &ole, state)?;
+    validate_ole_framing(ole_bytes, ole_base, &ole)?;
     let ole_len = ole_bytes.len();
 
     let mut occupied: Vec<(usize, usize)> = Vec::new();
-    let mut ole_unallocated = Vec::new();
     for &(a, b) in ole.unallocated() {
         if a < b {
             occupied.push((a, b));
             state.record_span(ole_base + a, ole_base + b, FieldKind::Fixed);
-            ole_unallocated.push((ole_base + a, ole_base + b));
         }
     }
 
@@ -667,9 +704,18 @@ fn parse_ole_method_container(
                 occupied.push((a, b));
             }
         }
+        let Some(&(_, stream)) = OLE_METHOD_STREAMS
+            .iter()
+            .find(|(name, _)| *name == info.name)
+        else {
+            return Err(InstrumentError::InvalidThermo(format!(
+                "byte {ole_base}: unknown OLE2 MethodFile stream {:?}",
+                info.name
+            )));
+        };
         let stream_data = ole.require_stream(&info.name)?;
-        match info.name.as_str() {
-            "AuditData" => {
+        match stream {
+            OleMethodStream::AuditData => {
                 if stream_data.len() != 4 || stream_data.as_ref() != [0, 0, 0, 0] {
                     return Err(InstrumentError::InvalidThermo(format!(
                         "byte {ole_base}: unexpected OLE2 AuditData stream ({} bytes)",
@@ -685,22 +731,17 @@ fn parse_ole_method_container(
                     state,
                 );
             }
-            "LCQ Header" => {
+            OleMethodStream::LcqHeader => {
                 parse_ole_lcq_header(&stream_data, ole_base, &info.extents, state)?;
             }
-            "SiiXcalibur/Data" => {
+            OleMethodStream::SiiData => {
                 parse_ole_sii_xml(&stream_data, ole_base, &info.extents, state)?;
             }
-            "SiiXcalibur/Text" | "TSQ8/Text" => {
+            OleMethodStream::SiiText | OleMethodStream::TsqText => {
                 parse_ole_utf16_text(&info.name, &stream_data, ole_base, &info.extents, state)?;
             }
-            "TSQ8/Data" => {
+            OleMethodStream::TsqData => {
                 parse_ole_tsq_gzip_xml(&stream_data, ole_base, &info.extents, state)?;
-            }
-            unknown => {
-                return Err(InstrumentError::InvalidThermo(format!(
-                    "byte {ole_base}: unknown OLE2 MethodFile stream {unknown:?}"
-                )));
             }
         }
         parsed_streams.push(ParsedOleStream {
@@ -732,7 +773,7 @@ fn parse_ole_method_container(
         state.record_span(ole_base + cursor, ole_base + ole_len, FieldKind::Fixed);
     }
 
-    Ok((parsed_streams, ole_unallocated))
+    Ok(parsed_streams)
 }
 
 fn read_ole_u16(b: &[u8], off: usize) -> u16 {
@@ -756,12 +797,7 @@ fn read_ole_u64(b: &[u8], off: usize) -> u64 {
     ])
 }
 
-fn validate_ole_framing(
-    ole: &[u8],
-    ole_base: usize,
-    parsed: &OleFile<'_>,
-    state: &mut ParseState,
-) -> Result<()> {
+fn validate_ole_framing(ole: &[u8], ole_base: usize, parsed: &OleFile<'_>) -> Result<()> {
     if ole.len() < 512 {
         return Err(InstrumentError::InvalidThermo(format!(
             "byte {ole_base}: OLE2 container shorter than 512 bytes"
@@ -996,8 +1032,12 @@ fn validate_ole_framing(
         })?;
         let name_ok = match etype {
             5 => name == "Root Entry",
-            1 => matches!(name.as_str(), "SiiXcalibur" | "TSQ8"),
-            2 => matches!(name.as_str(), "AuditData" | "LCQ Header" | "Data" | "Text"),
+            1 => OLE_METHOD_STREAMS
+                .iter()
+                .any(|(path, _)| path.split_once('/').is_some_and(|(dir, _)| dir == name)),
+            2 => OLE_METHOD_STREAMS
+                .iter()
+                .any(|(path, _)| path.rsplit('/').next() == Some(name.as_str())),
             _ => false,
         };
         if !name_ok {
@@ -1054,7 +1094,6 @@ fn validate_ole_framing(
         } else {
             check_filetime(ctime, ole_base + slot_off + 100, "OLE2.ctime")?;
             check_filetime(mtime, ole_base + slot_off + 108, "OLE2.mtime")?;
-            state.record_zero_masked(ole_base + slot_off + 100, ole_base + slot_off + 116);
         }
         let start_sec = read_ole_u32(e, 116);
         let size_lo = read_ole_u32(e, 120) as usize;
@@ -1288,11 +1327,6 @@ fn parse_ole_lcq_header(
             role: sf.role,
             text: sf.text,
         });
-    }
-    for (a, b) in sub_state.zero_masked {
-        for (oa, ob) in map_ole_extents(extents, ole_base, a, b) {
-            state.record_zero_masked(oa, ob);
-        }
     }
     Ok(())
 }
@@ -1826,9 +1860,6 @@ fn parse_ole_tsq_gzip_xml(
     }
     validate_tsq_xml_lexical(&xml_str[decl_end..], ole_base)?;
 
-    for (oa, ob) in map_ole_extents(extents, ole_base, 4, 8) {
-        state.record_zero_masked(oa, ob);
-    }
     record_ole_span(
         extents,
         ole_base,
@@ -2324,7 +2355,7 @@ fn parse_controller(
         total_scan_events = total_scan_events.saturating_add(n_events as u32);
         for _ in 0..n_events {
             let pre_at = cur.pos;
-            let preamble = cur.fixed(136, "ScanEvent.preamble")?;
+            let preamble = cur.fixed(SCAN_EVENT_PREAMBLE_LEN, "ScanEvent.preamble")?;
             for &word_idx in &SCAN_EVENT_ZERO_WORDS {
                 let off = 4 * word_idx;
                 if preamble[off..off + 4] != [0, 0, 0, 0] {
@@ -2419,30 +2450,24 @@ fn parse_controller(
     let trailer_gdh = parse_generic_data_header(&mut cur, "TrailerGDH")?;
     let tune_gdh = parse_generic_data_header(&mut cur, "TuneGDH")?;
     let tune_row_size = generic_row_size(&tune_gdh)?;
-    let mut tune_records = Vec::new();
-    if tune_row_size == 0 {
-        if cur.pos != scan_index_addr {
-            return Err(cur.err(
-                cur.pos,
-                format!(
-                    "zero-size TuneGDH has {} trailing bytes before scan_index_addr",
-                    scan_index_addr - cur.pos
-                ),
-            ));
-        }
-    } else {
-        let rem = scan_index_addr - cur.pos;
-        if !rem.is_multiple_of(tune_row_size) {
-            return Err(cur.err(
-                cur.pos,
-                format!("TuneRecords region ({rem} bytes) is not a multiple of TuneGDH row size ({tune_row_size})"),
-            ));
-        }
-        let n_tune = rem / tune_row_size;
-        for _ in 0..n_tune {
-            tune_records.push(parse_generic_record(&mut cur, &tune_gdh, false)?);
-        }
+    let rem = scan_index_addr - cur.pos;
+    if tune_row_size == 0 || rem == 0 {
+        return Err(cur.err(
+            cur.pos,
+            format!(
+                "no tune record: TuneGDH rows are {tune_row_size} bytes and {rem} bytes remain"
+            ),
+        ));
     }
+    if !rem.is_multiple_of(tune_row_size) {
+        return Err(cur.err(
+            cur.pos,
+            format!("TuneRecords region ({rem} bytes) is not a multiple of TuneGDH row size ({tune_row_size})"),
+        ));
+    }
+    let tune_records = (0..rem / tune_row_size)
+        .map(|_| parse_generic_record(&mut cur, &tune_gdh, false))
+        .collect::<Result<Vec<_>>>()?;
     debug_assert_eq!(cur.pos, scan_index_addr);
 
     let scan_count_usize = scan_count as usize;
@@ -2733,26 +2758,34 @@ fn parse_generic_data_header(cur: &mut Cursor<'_, '_>, what: &str) -> Result<Vec
     let mut descs = Vec::with_capacity(count);
     for _ in 0..count {
         let dtype_at = cur.pos;
-        let dtype = cur.u32_fixed("GenericDataDescriptor.type")?;
-        if dtype > 13 {
+        let wire_type = cur.u32_fixed("GenericDataDescriptor.type")?;
+        let Some(dtype) = GdhType::from_wire(wire_type) else {
             return Err(cur.err(
                 dtype_at,
-                format!("unsupported GenericDataDescriptor type {dtype} in {what}"),
+                format!("unsupported GenericDataDescriptor type {wire_type} in {what}"),
             ));
-        }
+        };
         let length_at = cur.pos;
         let length_u32 = cur.u32_fixed("GenericDataDescriptor.length")?;
         let length_ok = match dtype {
-            0 => length_u32 == 0,
-            1..=9 | 11 => length_u32 <= 1,
-            10 => (length_u32 >> 16) <= 1 && (length_u32 & 0xFFFF) <= 8,
-            12 | 13 => length_u32 <= MAX_GDH_STRING_LENGTH,
-            _ => false,
+            GdhType::Heading => length_u32 == 0,
+            GdhType::F32 => (length_u32 >> 16) <= 1 && (length_u32 & 0xFFFF) <= 8,
+            GdhType::Ascii | GdhType::Utf16 => length_u32 <= MAX_GDH_STRING_LENGTH,
+            GdhType::Boolean
+            | GdhType::OnOff
+            | GdhType::YesNo
+            | GdhType::I8
+            | GdhType::U8
+            | GdhType::I16
+            | GdhType::U16
+            | GdhType::I32
+            | GdhType::U32
+            | GdhType::F64 => length_u32 <= 1,
         };
         if !length_ok {
             return Err(cur.err(
                 length_at,
-                format!("out-of-range GenericDataDescriptor.length {length_u32} for type {dtype} in {what}"),
+                format!("out-of-range GenericDataDescriptor.length {length_u32} for type {wire_type} in {what}"),
             ));
         }
         let length = length_u32 as usize;
@@ -2770,29 +2803,12 @@ fn parse_generic_data_header(cur: &mut Cursor<'_, '_>, what: &str) -> Result<Vec
 }
 
 fn generic_row_size(descs: &[GenericField]) -> Result<usize> {
-    let mut total = 0usize;
-    for d in descs {
-        let add = match d.dtype {
-            0 => 0,
-            1..=5 => 1,
-            6 | 7 => 2,
-            8..=10 => 4,
-            11 => 8,
-            12 => d.length,
-            13 => d.length.checked_mul(2).ok_or_else(|| {
-                InstrumentError::InvalidThermo("GDH UTF-16 length overflow".to_owned())
-            })?,
-            other => {
-                return Err(InstrumentError::InvalidThermo(format!(
-                    "unsupported GenericDataDescriptor type {other}"
-                )));
-            }
-        };
-        total = total
-            .checked_add(add)
-            .ok_or_else(|| InstrumentError::InvalidThermo("GDH row size overflow".to_owned()))?;
-    }
-    Ok(total)
+    descs.iter().try_fold(0usize, |total, d| {
+        d.dtype
+            .record_len(d.length)
+            .and_then(|add| total.checked_add(add))
+            .ok_or_else(|| InstrumentError::InvalidThermo("GDH row size overflow".to_owned()))
+    })
 }
 
 fn parse_generic_record(
@@ -2804,8 +2820,8 @@ fn parse_generic_record(
     let mut values = Vec::with_capacity(descs.len());
     for d in descs {
         let value = match d.dtype {
-            0 => GenericValue::Heading,
-            1..=3 => {
+            GdhType::Heading => GenericValue::Heading,
+            GdhType::Boolean | GdhType::OnOff | GdhType::YesNo => {
                 let at = cur.pos;
                 let b = cur.u8_fixed("GenericRecord.flag")?;
                 if b > 1 {
@@ -2813,10 +2829,12 @@ fn parse_generic_record(
                 }
                 GenericValue::Flag(b == 1)
             }
-            4 => GenericValue::Integer(i64::from(cur.u8("GenericRecord.byte")?.cast_signed())),
-            5 => GenericValue::Integer(i64::from(cur.u8("GenericRecord.byte")?)),
-            6 => GenericValue::Integer(i64::from(cur.i16("GenericRecord.i16")?)),
-            7 => {
+            GdhType::I8 => {
+                GenericValue::Integer(i64::from(cur.u8("GenericRecord.byte")?.cast_signed()))
+            }
+            GdhType::U8 => GenericValue::Integer(i64::from(cur.u8("GenericRecord.byte")?)),
+            GdhType::I16 => GenericValue::Integer(i64::from(cur.i16("GenericRecord.i16")?)),
+            GdhType::U16 => {
                 let at = cur.pos;
                 let v = cur.u16("GenericRecord.u16")?;
                 if v > 4096 {
@@ -2824,9 +2842,9 @@ fn parse_generic_record(
                 }
                 GenericValue::Integer(i64::from(v))
             }
-            8 => GenericValue::Integer(i64::from(cur.i32("GenericRecord.i32")?)),
-            9 => GenericValue::Integer(i64::from(cur.u32("GenericRecord.u32")?)),
-            10 => {
+            GdhType::I32 => GenericValue::Integer(i64::from(cur.i32("GenericRecord.i32")?)),
+            GdhType::U32 => GenericValue::Integer(i64::from(cur.u32("GenericRecord.u32")?)),
+            GdhType::F32 => {
                 let at = cur.pos;
                 let v = cur.f32("GenericRecord.f32")?;
                 if v != 0.0 && (!v.is_finite() || v.abs() < 1e-8 || v.abs() > 1e9) {
@@ -2834,7 +2852,7 @@ fn parse_generic_record(
                 }
                 GenericValue::Float(f64::from(v))
             }
-            11 => {
+            GdhType::F64 => {
                 let at = cur.pos;
                 let v = cur.f64("GenericRecord.f64")?;
                 if v != 0.0 && (!v.is_finite() || v.abs() < 1e-12 || v.abs() > 1e12) {
@@ -2842,7 +2860,7 @@ fn parse_generic_record(
                 }
                 GenericValue::Float(v)
             }
-            12 => {
+            GdhType::Ascii => {
                 let role = generic_string_role(&d.label, &property_name, is_status_log);
                 let val = cur.fixed_ascii_slot(d.length, role, "GenericRecord.ascii")?;
                 if is_status_log && d.label == "Property name" {
@@ -2850,7 +2868,7 @@ fn parse_generic_record(
                 }
                 GenericValue::Text(role, val)
             }
-            13 => {
+            GdhType::Utf16 => {
                 let byte_len = d
                     .length
                     .checked_mul(2)
@@ -2861,12 +2879,6 @@ fn parse_generic_record(
                     property_name.clone_from(&val);
                 }
                 GenericValue::Text(role, val)
-            }
-            other => {
-                return Err(cur.err(
-                    cur.pos,
-                    format!("unsupported GenericDataDescriptor type {other}"),
-                ));
             }
         };
         values.push(value);

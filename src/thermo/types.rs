@@ -9,6 +9,14 @@ pub const FILE_HEADER_LEN: usize = 1356;
 
 pub const INJECTION_LEN: usize = 64;
 
+pub const SEQ_ROW_STRING_COUNT: usize = 31;
+pub const SEQ_ROW_MID_WORD_BEFORE_STRING: usize = 16;
+pub const SEQ_ROW_MIN_LEN: usize = INJECTION_LEN + SEQ_ROW_STRING_COUNT * 4 + 4;
+
+pub const RAW_FILE_INFO_FIXED_LEN: usize = 0x740;
+
+pub const SCAN_EVENT_PREAMBLE_LEN: usize = 136;
+
 pub const SCAN_ENTRY_LEN: usize = 88;
 
 pub const PEAK_RECORD_LEN: usize = 56;
@@ -30,7 +38,6 @@ pub enum StringEncoding {
     Utf16Le,
     Utf8,
     Ascii,
-    Zero,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,7 +168,6 @@ pub struct ParsedMethodFile {
     pub ole_start: usize,
     pub ole_len: usize,
     pub ole_streams: Vec<ParsedOleStream>,
-    pub ole_unallocated: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,9 +203,64 @@ pub struct ParsedController {
     pub scan_params: Vec<Vec<GenericValue>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GdhType {
+    Heading,
+    Boolean,
+    OnOff,
+    YesNo,
+    I8,
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    F32,
+    F64,
+    Ascii,
+    Utf16,
+}
+
+impl GdhType {
+    const WIRE: [Self; 14] = [
+        Self::Heading,
+        Self::Boolean,
+        Self::OnOff,
+        Self::YesNo,
+        Self::I8,
+        Self::U8,
+        Self::I16,
+        Self::U16,
+        Self::I32,
+        Self::U32,
+        Self::F32,
+        Self::F64,
+        Self::Ascii,
+        Self::Utf16,
+    ];
+
+    #[must_use]
+    pub fn from_wire(dtype: u32) -> Option<Self> {
+        Self::WIRE.get(usize::try_from(dtype).ok()?).copied()
+    }
+
+    #[must_use]
+    pub fn record_len(self, length: usize) -> Option<usize> {
+        Some(match self {
+            Self::Heading => 0,
+            Self::Boolean | Self::OnOff | Self::YesNo | Self::I8 | Self::U8 => 1,
+            Self::I16 | Self::U16 => 2,
+            Self::I32 | Self::U32 | Self::F32 => 4,
+            Self::F64 => 8,
+            Self::Ascii => length,
+            Self::Utf16 => length.checked_mul(2)?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GenericField {
-    pub dtype: u32,
+    pub dtype: GdhType,
     pub length: usize,
     pub label: String,
 }
@@ -269,7 +330,6 @@ pub struct ParsedThermo {
     pub controllers: Vec<ParsedController>,
     pub spans: Vec<ByteSpan>,
     pub strings: Vec<StringField>,
-    pub zero_masked: Vec<(usize, usize)>,
 }
 
 impl ParsedThermo {

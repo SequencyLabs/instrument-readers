@@ -66,7 +66,6 @@ impl From<thermo::StringEncoding> for MaskEncoding {
         match encoding {
             thermo::StringEncoding::Utf16Le => Self::Utf16Le,
             thermo::StringEncoding::Utf8 | thermo::StringEncoding::Ascii => Self::Bytes,
-            thermo::StringEncoding::Zero => Self::Zero,
         }
     }
 }

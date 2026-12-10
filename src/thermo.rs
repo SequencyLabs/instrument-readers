@@ -12,11 +12,12 @@ pub use mask::{MaskedField, select_fields_to_mask};
 pub use parser::{parse_document, parse_raw_document, parse_sld_document};
 pub use types::{
     ByteSpan, Domain, FILE_HEADER_LEN, FILE_TYPE_METHOD, FILE_TYPE_RAW, FILE_TYPE_SLD, FieldKind,
-    GenericField, GenericValue, INJECTION_LEN, PEAK_RECORD_LEN, ParsedController,
+    GdhType, GenericField, GenericValue, INJECTION_LEN, PEAK_RECORD_LEN, ParsedController,
     ParsedInjectionData, ParsedMethodFile, ParsedOleStream, ParsedReaction, ParsedScan,
-    ParsedScanEvent, ParsedSeqRow, ParsedThermo, RUN_HEADER_LEN, RUN_HEADER_SCAN_BOUNDS,
-    RUN_HEADER_SCAN_POINTERS, SCAN_ENTRY_LEN, StringEncoding, StringField, StringRole, ThermoKind,
-    VERSION, domain,
+    ParsedScanEvent, ParsedSeqRow, ParsedThermo, RAW_FILE_INFO_FIXED_LEN, RUN_HEADER_LEN,
+    RUN_HEADER_SCAN_BOUNDS, RUN_HEADER_SCAN_POINTERS, SCAN_ENTRY_LEN, SCAN_EVENT_PREAMBLE_LEN,
+    SEQ_ROW_MID_WORD_BEFORE_STRING, SEQ_ROW_MIN_LEN, SEQ_ROW_STRING_COUNT, StringEncoding,
+    StringField, StringRole, ThermoKind, VERSION, domain,
 };
 
 use crate::binary::{file_name, format_unix_timestamp};
