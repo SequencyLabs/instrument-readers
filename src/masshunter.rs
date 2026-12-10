@@ -20,14 +20,69 @@ mod xml_tables;
 mod xml_vocab;
 
 pub use binner::{MassHunterBinner, MassHunterTraces};
-pub use cd::{ParsedCd, parse_cd};
+pub use cd::{ParsedCd, check_cg, parse_cd};
 pub use qual_result::parse_qual_result;
 pub use run::{MassHunterRun, MassHunterWorklistRow, read_run, read_worklist};
 pub use stg::{ParsedStg, parse_stg};
 pub use types::{ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, StringRole};
 pub use xml_schema::parse_xml_file;
 
-const MAX_SPECTRUM_BLOCKS: usize = 8;
+pub const AGILENT_HEADER_LEN: usize = 68;
+pub const MSSCAN_TYPE: [u8; 2] = [0x01, 0x01];
+pub const MSPROFILE_TYPE: [u8; 2] = [0x02, 0x01];
+pub const MSPEAK_TYPE: [u8; 2] = [0x03, 0x01];
+pub const MSPERIODIC_ACTUALS_TYPE: [u8; 2] = [0x09, 0x01];
+pub const CD_TYPE: [u8; 2] = [0x00, 0x02];
+pub const CG_TYPE: [u8; 2] = [0x01, 0x02];
+
+const MSSCAN_BLOCK_COUNT_AT: usize = 0x4C;
+const MSSCAN_RECORD_START_AT: usize = 0x58;
+const MSSCAN_FIELD_TABLE_LEN: usize = 160;
+pub const MSSCAN_RECORD_START: usize = AGILENT_HEADER_LEN + MSSCAN_FIELD_TABLE_LEN;
+const SPECTRUM_BLOCK_COUNTS: std::ops::RangeInclusive<u32> = 1..=2;
+const MSSCAN_FIELD_TABLE_BLOCKS_SLOT: usize = 2;
+const MSSCAN_FIELD_TABLE: [u32; MSSCAN_FIELD_TABLE_LEN / 4] = [
+    1,
+    6,
+    0,
+    2,
+    0,
+    228,
+    1,
+    2,
+    4096,
+    1,
+    2,
+    1,
+    7,
+    0,
+    0x3FF0_0000,
+    6,
+    3,
+    2,
+    15,
+    0,
+    0x3FF0_0000,
+    3,
+    2,
+    2,
+    3,
+    0,
+    8,
+    2,
+    1,
+    7,
+    0,
+    0x3FF0_0000,
+    6,
+    2,
+    2,
+    15,
+    0,
+    0x3FF0_0000,
+    5,
+    2,
+];
 const MAX_RLE_POINTS: u32 = 0x00FF_FFFF;
 const PROFILE_FORMAT_ID: i64 = 1;
 const PEAK_FORMAT_ID: i64 = 2;
@@ -234,8 +289,7 @@ pub fn read_bundle(files: &[(&str, &[u8])]) -> Result<InstrumentReading> {
         find("Devices.xml"),
         find("MSTS.xml"),
         find("AcqMethod.xml"),
-    )
-    .unwrap_or_default();
+    )?;
 
     Ok(InstrumentReading {
         technique: Technique::LcMs,
@@ -264,8 +318,11 @@ pub fn profile_spans(
     msts_xml: Option<&[u8]>,
 ) -> Result<Vec<(usize, usize)>> {
     let layout = resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?;
-    let (offsets, n_blocks) =
-        scan_record_layout(msscan_bin, &layout, msts_xml.and_then(count_scans_msts))?;
+    let (offsets, n_blocks) = scan_record_layout(
+        msscan_bin,
+        &layout,
+        msts_xml.map(count_scans_msts).transpose()?,
+    )?;
     let mut spans = Vec::new();
     for rec_pos in offsets {
         for blk in 0..n_blocks {
@@ -296,8 +353,11 @@ pub fn peak_spans(
     msts_xml: Option<&[u8]>,
 ) -> Result<Vec<(usize, usize)>> {
     let layout = resolve_scan_layout(&parse_scan_xsd(msscan_xsd)?)?;
-    let (offsets, n_blocks) =
-        scan_record_layout(msscan_bin, &layout, msts_xml.and_then(count_scans_msts))?;
+    let (offsets, n_blocks) = scan_record_layout(
+        msscan_bin,
+        &layout,
+        msts_xml.map(count_scans_msts).transpose()?,
+    )?;
     let mut spans = Vec::new();
     for rec_pos in offsets {
         for blk in 0..n_blocks {
@@ -347,8 +407,8 @@ pub fn parse_profile_scans(
 ) -> Result<Vec<MassHunterScan>> {
     let schema = parse_scan_xsd(msscan_xsd)?;
     let layout = resolve_scan_layout(&schema)?;
-    let num_hint = msts_xml.and_then(count_scans_msts);
-    let rec_offsets = scan_record_offsets(msscan_bin, &layout, num_hint)?;
+    let msts_scans = msts_xml.map(count_scans_msts).transpose()?;
+    let rec_offsets = scan_record_layout(msscan_bin, &layout, msts_scans)?.0;
 
     let mut calib_ids = Vec::with_capacity(rec_offsets.len());
     for &rec_pos in &rec_offsets {
@@ -446,10 +506,52 @@ pub fn parse_profile_scans(
     Ok(scans)
 }
 
-pub const PROFILE_HEADER: usize = 68;
+pub fn check_agilent_header(data: &[u8], type_code: [u8; 2], what: &str) -> Result<()> {
+    let header = data.get(..AGILENT_HEADER_LEN).ok_or_else(|| {
+        invalid(format!(
+            "{what} is shorter than its {AGILENT_HEADER_LEN}-byte header"
+        ))
+    })?;
+    if header[..2] != type_code {
+        return Err(invalid(format!(
+            "{what} has type code {:02x?}, expected {type_code:02x?}",
+            &header[..2]
+        )));
+    }
+    if let Some(at) = header[2..].iter().position(|&b| b != 0) {
+        return Err(invalid(format!(
+            "{what} header byte {} is not zero",
+            at + 2
+        )));
+    }
+    Ok(())
+}
+
+pub fn check_peak_file(mspeak: &[u8], spans: &[(usize, usize)]) -> Result<()> {
+    check_agilent_header(mspeak, MSPEAK_TYPE, "MSPeak.bin")?;
+    let mut cursor = AGILENT_HEADER_LEN;
+    for &(start, end) in spans {
+        if start != cursor {
+            return Err(invalid(format!(
+                "MSPeak.bin centroid scan starts at byte {start}, expected {cursor}"
+            )));
+        }
+        cursor = end;
+    }
+    if cursor != mspeak.len() {
+        return Err(invalid(format!(
+            "MSPeak.bin centroid scans end at byte {cursor}, file has {} bytes",
+            mspeak.len()
+        )));
+    }
+    Ok(())
+}
 
 pub fn profile_blocks(data: &[u8]) -> std::result::Result<Vec<(usize, usize)>, usize> {
-    let mut at = PROFILE_HEADER;
+    if check_agilent_header(data, MSPROFILE_TYPE, "MSProfile.bin").is_err() {
+        return Err(0);
+    }
+    let mut at = AGILENT_HEADER_LEN;
     let mut out = Vec::new();
     while at < data.len() {
         let end = profile_block_end(data, at).ok_or(at)?;
@@ -615,20 +717,22 @@ fn parse_scan_xsd(xsd: &[u8]) -> Result<SchemaMap> {
     Ok(schema)
 }
 
-fn count_scans_msts(xml: &[u8]) -> Option<usize> {
+fn count_scans_msts(xml: &[u8]) -> Result<usize> {
     let text = decode_text_auto(xml);
-    let doc = parse_xml(&text).ok()?;
-    let mut sum = 0usize;
-    let mut any = false;
+    let doc = parse_xml(&text).map_err(|e| InstrumentError::Xml(e.to_string()))?;
+    let mut sum = None::<usize>;
     for node in elements(doc.root(), "NumOfScans") {
-        if let Some(txt) = trimmed_text(node)
-            && let Ok(n) = txt.parse::<usize>()
-        {
-            sum = sum.saturating_add(n);
-            any = true;
-        }
+        let txt = trimmed_text(node).unwrap_or_default();
+        let n = txt
+            .parse::<usize>()
+            .map_err(|_| invalid(format!("MSTS.xml gives {txt:?} scans")))?;
+        sum = Some(
+            sum.unwrap_or(0)
+                .checked_add(n)
+                .ok_or_else(|| invalid("MSTS.xml scan count overflow"))?,
+        );
     }
-    any.then_some(sum)
+    sum.ok_or_else(|| invalid("MSTS.xml has no NumOfScans"))
 }
 
 fn flatten_fields(
@@ -705,86 +809,62 @@ fn resolve_scan_layout(schema: &SchemaMap) -> Result<ScanLayout> {
     })
 }
 
-fn scan_record_offsets(
-    msscan_bin: &[u8],
-    layout: &ScanLayout,
-    num_hint: Option<usize>,
-) -> Result<Vec<usize>> {
-    Ok(scan_record_layout(msscan_bin, layout, num_hint)?.0)
-}
-
 fn scan_record_layout(
     msscan_bin: &[u8],
     layout: &ScanLayout,
-    num_hint: Option<usize>,
+    msts_scans: Option<usize>,
 ) -> Result<(Vec<usize>, usize)> {
-    let rec_start = read_u32_le(msscan_bin, 0x58)
-        .ok_or_else(|| invalid("truncated MSScan.bin header"))? as usize;
-    if rec_start > msscan_bin.len() {
-        return Err(invalid("MSScan.bin record start past EOF"));
+    check_agilent_header(msscan_bin, MSSCAN_TYPE, "MSScan.bin")?;
+    let rec_start = read_u32_le(msscan_bin, MSSCAN_RECORD_START_AT)
+        .ok_or_else(|| invalid("truncated MSScan.bin field table"))? as usize;
+    if rec_start != MSSCAN_RECORD_START {
+        return Err(invalid(format!(
+            "MSScan.bin records start at byte {rec_start}, expected {MSSCAN_RECORD_START}"
+        )));
     }
+    let n_blocks = read_u32_le(msscan_bin, MSSCAN_BLOCK_COUNT_AT)
+        .ok_or_else(|| invalid("truncated MSScan.bin field table"))?;
+    if !SPECTRUM_BLOCK_COUNTS.contains(&n_blocks) {
+        return Err(invalid(format!(
+            "MSScan.bin declares {n_blocks} spectrum blocks per record, expected {SPECTRUM_BLOCK_COUNTS:?}"
+        )));
+    }
+    let table = msscan_bin
+        .get(AGILENT_HEADER_LEN..MSSCAN_RECORD_START)
+        .ok_or_else(|| invalid("truncated MSScan.bin field table"))?;
+    if table != msscan_field_table(n_blocks) {
+        return Err(invalid(format!(
+            "MSScan.bin field table differs from the vendor table for {n_blocks} spectrum blocks"
+        )));
+    }
+    let n_blocks = n_blocks as usize;
+    let stride = n_blocks
+        .checked_mul(layout.block_size)
+        .and_then(|b| b.checked_add(layout.scalar_size))
+        .filter(|&s| s > 0)
+        .ok_or_else(|| invalid("invalid MSScan.bin record stride"))?;
     let body = msscan_bin.len() - rec_start;
-
-    if layout.full_rec == 0 || layout.block_size == 0 {
-        return Err(invalid("zero MSScan.bin record stride"));
+    if !body.is_multiple_of(stride) {
+        return Err(invalid(format!(
+            "MSScan.bin body ({body} bytes) is not a whole number of {stride}-byte records"
+        )));
     }
-
-    let candidates: Vec<(usize, usize)> = (1..=MAX_SPECTRUM_BLOCKS)
-        .filter_map(|n| {
-            let stride = layout
-                .scalar_size
-                .checked_add(n.checked_mul(layout.block_size)?)?;
-            (stride > 0).then_some((stride, n))
-        })
-        .collect();
-
-    let mut resolved: Option<(usize, usize)> = None;
-    if let Some(n) = num_hint
-        && n > 0
-        && body.is_multiple_of(n)
+    let records = body / stride;
+    if let Some(declared) = msts_scans
+        && declared > records
     {
-        let hinted = body / n;
-        resolved = candidates.iter().copied().find(|&(s, _)| s == hinted);
+        return Err(invalid(format!(
+            "MSTS.xml declares {declared} scans, MSScan.bin holds only {records}"
+        )));
     }
-    if resolved.is_none()
-        && let Some(declared_blocks) = read_u32_le(msscan_bin, 0x4C)
-            .map(|n| n as usize)
-            .filter(|&n| (1..=MAX_SPECTRUM_BLOCKS).contains(&n))
-        && let Some(declared_stride) = layout
-            .scalar_size
-            .checked_add(declared_blocks.saturating_mul(layout.block_size))
-        && declared_stride > 0
-        && body.is_multiple_of(declared_stride)
-    {
-        resolved = Some((declared_stride, declared_blocks));
-    }
-    if resolved.is_none() {
-        resolved = candidates
-            .iter()
-            .copied()
-            .filter(|&(s, _)| body.is_multiple_of(s))
-            .min_by_key(|&(s, _)| match num_hint {
-                Some(n) => (body / s).abs_diff(n),
-                None => s,
-            });
-    }
-
-    let (step, n_blocks) = resolved.ok_or_else(|| {
-        invalid(format!(
-            "MSScan.bin body ({body} bytes) does not match any record stride for 1..={MAX_SPECTRUM_BLOCKS} spectrum blocks"
-        ))
-    })?;
-
-    let mut offsets = Vec::with_capacity(body / step);
-    let mut pos = rec_start;
-    while let Some(end) = pos.checked_add(step)
-        && end <= msscan_bin.len()
-    {
-        offsets.push(pos);
-        pos = end;
-    }
-
+    let offsets = (0..records).map(|i| rec_start + i * stride).collect();
     Ok((offsets, n_blocks))
+}
+
+fn msscan_field_table(n_blocks: u32) -> Vec<u8> {
+    let mut table = MSSCAN_FIELD_TABLE;
+    table[MSSCAN_FIELD_TABLE_BLOCKS_SLOT] = n_blocks;
+    table.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
 fn load_calibration(
@@ -794,6 +874,7 @@ fn load_calibration(
 ) -> Result<CalibrationSet> {
     let (default_rows, flags) = default_masscal_xml
         .map(parse_default_masscal)
+        .transpose()?
         .unwrap_or_default();
 
     if let Some(bin) = masscal_bin {
@@ -822,28 +903,40 @@ fn load_calibration(
     };
     let rows = calib_ids
         .iter()
-        .map(|cid| {
-            cid.and_then(|id| default_rows.get(&id).copied())
-                .unwrap_or(fallback)
+        .map(|cid| match cid {
+            None => Ok(fallback),
+            Some(id) => default_rows.get(id).copied().ok_or_else(|| {
+                invalid(format!(
+                    "MSScan.bin names CalibrationID {id}, which DefaultMassCal.xml lacks"
+                ))
+            }),
         })
-        .collect();
+        .collect::<Result<_>>()?;
     Ok((rows, flags))
 }
 
-fn parse_default_masscal(xml: &[u8]) -> DefaultMassCal {
+fn masscal_values(step: roxmltree::Node<'_, '_>) -> Result<Vec<f64>> {
+    elements(step, "Value")
+        .map(|v| {
+            let txt = trimmed_text(v).unwrap_or_default();
+            txt.parse::<f64>()
+                .map_err(|_| invalid(format!("DefaultMassCal.xml value {txt:?} is not a number")))
+        })
+        .collect()
+}
+
+fn parse_default_masscal(xml: &[u8]) -> Result<DefaultMassCal> {
     let mut rows = BTreeMap::new();
     let mut flags = BTreeMap::new();
     let text = decode_text_auto(xml);
-    let Ok(doc) = parse_xml(&text) else {
-        return (rows, flags);
-    };
+    let doc = parse_xml(&text).map_err(|e| InstrumentError::Xml(e.to_string()))?;
     for cal in elements(doc.root(), "DefaultCalibration") {
-        let Some(cid) = cal
-            .attribute("DefaultCalibrationID")
-            .and_then(|s| s.trim().parse::<i64>().ok())
-        else {
-            continue;
-        };
+        let raw_id = cal.attribute("DefaultCalibrationID").unwrap_or_default();
+        let cid = raw_id.trim().parse::<i64>().map_err(|_| {
+            invalid(format!(
+                "DefaultMassCal.xml calibration ID {raw_id:?} is not an integer"
+            ))
+        })?;
         let mut traditional = Vec::new();
         let mut polynomial = Vec::new();
         for step in elements(cal, "Step") {
@@ -851,38 +944,48 @@ fn parse_default_masscal(xml: &[u8]) -> DefaultMassCal {
                 .next()
                 .and_then(trimmed_text);
             match formula.as_deref() {
-                Some("Traditional") => {
-                    traditional = elements(step, "Value")
-                        .filter_map(trimmed_text)
-                        .filter_map(|s| s.parse::<f64>().ok())
-                        .collect();
-                }
+                Some("Traditional") => traditional = masscal_values(step)?,
                 Some("Polynomial") => {
-                    polynomial = elements(step, "Value")
-                        .filter_map(trimmed_text)
-                        .filter_map(|s| s.parse::<f64>().ok())
-                        .collect();
-                    let use_flags = elements(step, "ValueUseFlags")
-                        .next()
-                        .and_then(trimmed_text)
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(0);
+                    polynomial = masscal_values(step)?;
+                    let use_flags = match elements(step, "ValueUseFlags").next() {
+                        None => 0,
+                        Some(node) => {
+                            let txt = trimmed_text(node).unwrap_or_default();
+                            txt.parse::<u64>().map_err(|_| {
+                                invalid(format!(
+                                    "DefaultMassCal.xml ValueUseFlags {txt:?} is not an integer"
+                                ))
+                            })?
+                        }
+                    };
                     flags.insert(cid, use_flags);
                 }
-                _ => {}
+                other => {
+                    return Err(invalid(format!(
+                        "DefaultMassCal.xml has unknown calibration formula {other:?}"
+                    )));
+                }
             }
         }
-        if traditional.len() >= 2 {
-            let mut row = [0.0f64; 10];
-            row[0] = traditional[0];
-            row[1] = traditional[1];
-            for (j, &v) in polynomial.iter().take(8).enumerate() {
-                row[2 + j] = v;
-            }
-            rows.insert(cid, row);
+        let [coeff, base] = traditional[..] else {
+            return Err(invalid(format!(
+                "DefaultMassCal.xml calibration {cid} has {} Traditional values, expected 2",
+                traditional.len()
+            )));
+        };
+        if polynomial.len() > 8 {
+            return Err(invalid(format!(
+                "DefaultMassCal.xml calibration {cid} has {} Polynomial values, at most 8 fit",
+                polynomial.len()
+            )));
         }
+        let mut row = [0.0f64; 10];
+        row[0] = coeff;
+        row[1] = base;
+        row[2..2 + polynomial.len()].copy_from_slice(&polynomial);
+        rows.insert(cid, row);
     }
-    (rows, flags)
+    Ok((rows, flags))
 }
 
 fn invalid(msg: impl Into<String>) -> InstrumentError {
@@ -890,19 +993,19 @@ fn invalid(msg: impl Into<String>) -> InstrumentError {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn scan_record_layout_refuses_unmatched_record_stride() {
+    fn layout() -> ScanLayout {
         let slot = FieldSlot {
             offset: 0,
             ty: XsdType::Int,
         };
-        let layout = ScanLayout {
+        ScanLayout {
             full_rec: 16,
             block_size: 4,
-            scalar_size: 8,
+            scalar_size: 12,
             scan_time: slot,
             ion_polarity: slot,
             ms_level: slot,
@@ -912,15 +1015,254 @@ mod tests {
             spectrum_offset: slot,
             byte_count: slot,
             point_count: slot,
-        };
-        let rec_start = 0x60usize;
-        let mut bin = vec![0u8; rec_start + 13];
-        bin[0x58..0x5C].copy_from_slice(&(rec_start as u32).to_le_bytes());
+        }
+    }
 
-        let err = scan_record_layout(&bin, &layout, None).unwrap_err();
-        assert!(
-            matches!(err, InstrumentError::InvalidMassHunter(ref msg) if msg.contains("record stride")),
-            "unexpected error: {err:?}"
+    fn msscan(blocks: u32, records: usize, stride: usize) -> Vec<u8> {
+        let mut bin = vec![0u8; MSSCAN_RECORD_START + records * stride];
+        bin[..2].copy_from_slice(&MSSCAN_TYPE);
+        bin[AGILENT_HEADER_LEN..MSSCAN_RECORD_START].copy_from_slice(&msscan_field_table(blocks));
+        bin
+    }
+
+    #[test]
+    fn msscan_field_tables_are_the_two_vendor_tables() {
+        use sha2::{Digest, Sha256};
+        let sha = |n| {
+            Sha256::digest(msscan_field_table(n))
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        assert_eq!(
+            sha(1),
+            "b6b8cecad8b734a2114576d7ae1ff725379e3ade8e18f37a60b624bb258c7f14"
         );
+        assert_eq!(
+            sha(2),
+            "98d291b8ace80a859a2333375ac6313e69df3f942e0cf9a3b4b4b329a9d8a485"
+        );
+        let table = msscan_field_table(1);
+        let at = |offset: usize| offset - AGILENT_HEADER_LEN;
+        assert_eq!(table[at(MSSCAN_BLOCK_COUNT_AT)], 1);
+        assert_eq!(
+            table[at(MSSCAN_RECORD_START_AT)..at(MSSCAN_RECORD_START_AT) + 4],
+            (MSSCAN_RECORD_START as u32).to_le_bytes()
+        );
+        for i in 0..table.len() {
+            let mut bin = msscan(1, 1, 16);
+            bin[AGILENT_HEADER_LEN + i] ^= 0x10;
+            assert!(
+                scan_record_layout(&bin, &layout(), None).is_err(),
+                "byte {i}"
+            );
+        }
+    }
+
+    fn refusal<T: std::fmt::Debug>(result: Result<T>) -> String {
+        result.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn agilent_header_needs_its_type_code_and_66_zero_bytes() {
+        let mut header = [0u8; AGILENT_HEADER_LEN];
+        header[..2].copy_from_slice(&MSPERIODIC_ACTUALS_TYPE);
+        check_agilent_header(&header, MSPERIODIC_ACTUALS_TYPE, "MSPeriodicActuals.bin").unwrap();
+        assert!(
+            refusal(check_agilent_header(&header, MSSCAN_TYPE, "MSScan.bin")).contains("type code")
+        );
+        assert!(
+            refusal(check_agilent_header(
+                &header[..67],
+                MSPERIODIC_ACTUALS_TYPE,
+                "x"
+            ))
+            .contains("shorter")
+        );
+        header[67] = 1;
+        assert!(
+            refusal(check_agilent_header(&header, MSPERIODIC_ACTUALS_TYPE, "x"))
+                .contains("byte 67")
+        );
+        let codes = [
+            MSSCAN_TYPE,
+            MSPROFILE_TYPE,
+            MSPEAK_TYPE,
+            MSPERIODIC_ACTUALS_TYPE,
+            CD_TYPE,
+            CG_TYPE,
+        ];
+        assert_eq!(
+            codes
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            codes.len()
+        );
+    }
+
+    #[test]
+    fn msscan_layout_takes_its_block_count_from_the_field_table_and_agrees_with_msts() {
+        let one = msscan(1, 3, 16);
+        assert_eq!(
+            scan_record_layout(&one, &layout(), Some(3)).unwrap(),
+            (vec![228, 244, 260], 1)
+        );
+        assert_eq!(
+            scan_record_layout(&one, &layout(), None).unwrap().0.len(),
+            3
+        );
+        let two = msscan(2, 2, 20);
+        assert_eq!(
+            scan_record_layout(&two, &layout(), Some(2)).unwrap(),
+            (vec![228, 248], 2)
+        );
+    }
+
+    #[test]
+    fn msscan_layout_refuses_a_file_cut_inside_its_field_table() {
+        let good = msscan(1, 1, 16);
+        for len in AGILENT_HEADER_LEN..MSSCAN_RECORD_START {
+            assert!(
+                scan_record_layout(&good[..len], &layout(), None).is_err(),
+                "{len}"
+            );
+        }
+    }
+
+    #[test]
+    fn msscan_layout_refuses_when_pointer_block_count_or_msts_disagree() {
+        let good = msscan(1, 3, 16);
+        assert!(
+            refusal(scan_record_layout(&good, &layout(), Some(4))).contains("declares 4 scans")
+        );
+        assert_eq!(
+            scan_record_layout(&good, &layout(), Some(2))
+                .unwrap()
+                .0
+                .len(),
+            3
+        );
+        assert!(
+            refusal(scan_record_layout(&msscan(1, 5, 12), &layout(), None))
+                .contains("whole number")
+        );
+        for blocks in [0u32, 3, 8] {
+            let mut bad = good.clone();
+            bad[MSSCAN_BLOCK_COUNT_AT..MSSCAN_BLOCK_COUNT_AT + 4]
+                .copy_from_slice(&blocks.to_le_bytes());
+            assert!(refusal(scan_record_layout(&bad, &layout(), None)).contains("spectrum blocks"));
+        }
+        let mut moved = good.clone();
+        moved[MSSCAN_RECORD_START_AT..MSSCAN_RECORD_START_AT + 4]
+            .copy_from_slice(&0x60u32.to_le_bytes());
+        assert!(refusal(scan_record_layout(&moved, &layout(), None)).contains("expected 228"));
+        let mut untyped = good;
+        untyped[..2].copy_from_slice(&MSPROFILE_TYPE);
+        assert!(refusal(scan_record_layout(&untyped, &layout(), None)).contains("type code"));
+    }
+
+    #[test]
+    fn msts_scan_counts_must_all_parse() {
+        let msts = |body: &str| format!("<TimeSegments>{body}</TimeSegments>").into_bytes();
+        let seg = |n: &str| format!("<TimeSegment><NumOfScans>{n}</NumOfScans></TimeSegment>");
+        assert_eq!(
+            count_scans_msts(&msts(&(seg("3") + &seg(" 4 ")))).unwrap(),
+            7
+        );
+        assert!(refusal(count_scans_msts(&msts(&(seg("3") + &seg("x"))))).contains("\"x\" scans"));
+        assert!(refusal(count_scans_msts(&msts(&seg("")))).contains("scans"));
+        assert!(refusal(count_scans_msts(&msts(""))).contains("no NumOfScans"));
+        assert!(count_scans_msts(b"<cut").is_err());
+    }
+
+    #[test]
+    fn default_mass_calibration_refuses_values_it_cannot_read() {
+        let cal = |id: &str, traditional: &str, polynomial: &str| {
+            format!(
+                "<DefaultMassCalibration><DefaultCalibration DefaultCalibrationID=\"{id}\">\
+                 <Step><CalibrationFormula>Traditional</CalibrationFormula>{traditional}</Step>\
+                 <Step><CalibrationFormula>Polynomial</CalibrationFormula>{polynomial}</Step>\
+                 </DefaultCalibration></DefaultMassCalibration>"
+            )
+            .into_bytes()
+        };
+        let values = |vs: &[&str]| {
+            vs.iter()
+                .map(|v| format!("<Value>{v}</Value>"))
+                .collect::<String>()
+        };
+        let (rows, flags) = parse_default_masscal(&cal(
+            "1",
+            &values(&["0.001", "0"]),
+            &(values(&["1", "2"]) + "<ValueUseFlags>3</ValueUseFlags>"),
+        ))
+        .unwrap();
+        assert_eq!(rows[&1][..4], [0.001, 0.0, 1.0, 2.0]);
+        assert_eq!(flags[&1], 3);
+
+        let two = values(&["0.001", "0"]);
+        assert!(refusal(parse_default_masscal(&cal("x", &two, ""))).contains("calibration ID"));
+        assert!(
+            refusal(parse_default_masscal(&cal(
+                "1",
+                &values(&["0.001", "y"]),
+                ""
+            )))
+            .contains("not a number")
+        );
+        assert!(
+            refusal(parse_default_masscal(&cal(
+                "1",
+                &values(&["0.001", "0", "1"]),
+                ""
+            )))
+            .contains("expected 2")
+        );
+        assert!(
+            refusal(parse_default_masscal(&cal("1", &values(&["0.001"]), "")))
+                .contains("Traditional")
+        );
+        assert!(
+            refusal(parse_default_masscal(&cal("1", &two, &values(&["1"; 9]))))
+                .contains("Polynomial")
+        );
+        assert!(
+            refusal(parse_default_masscal(&cal(
+                "1",
+                &two,
+                "<ValueUseFlags>-1</ValueUseFlags>"
+            )))
+            .contains("ValueUseFlags")
+        );
+        assert!(parse_default_masscal(b"<cut").is_err());
+        let other_formula = String::from_utf8(cal("1", &two, ""))
+            .unwrap()
+            .replace(">Polynomial<", ">Quadratic<");
+        assert!(refusal(parse_default_masscal(other_formula.as_bytes())).contains("formula"));
+
+        let known = cal("1", &two, "");
+        assert_eq!(
+            load_calibration(None, Some(&known), &[Some(1), None])
+                .unwrap()
+                .0
+                .len(),
+            2
+        );
+        assert!(
+            refusal(load_calibration(None, Some(&known), &[Some(2)])).contains("CalibrationID 2")
+        );
+    }
+
+    #[test]
+    fn mspeak_scans_tile_the_file_from_its_header_to_eof() {
+        let mut peak = vec![0u8; AGILENT_HEADER_LEN + 2 * PEAK_BYTES_PER_POINT];
+        peak[..2].copy_from_slice(&MSPEAK_TYPE);
+        check_peak_file(&peak, &[(68, 80), (80, 92)]).unwrap();
+        assert!(check_peak_file(&peak, &[(68, 80)]).is_err());
+        assert!(check_peak_file(&peak, &[(80, 92), (68, 80)]).is_err());
+        assert!(check_peak_file(&peak, &[(68, 80), (84, 92)]).is_err());
+        peak[0] = MSSCAN_TYPE[0];
+        assert!(check_peak_file(&peak, &[(68, 80), (80, 92)]).is_err());
     }
 }

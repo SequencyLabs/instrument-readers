@@ -1,10 +1,17 @@
 use std::ops::Range;
 
+use super::{AGILENT_HEADER_LEN, CD_TYPE, CG_TYPE, check_agilent_header};
 use crate::binary::{read_f64_le, read_u32_le, read_u64_le};
 use crate::error::{InstrumentError, Result};
 
-const AGILENT_HEADER_LEN: usize = 68;
-const CD_TYPE: [u8; 2] = [0x00, 0x02];
+const CD_VERSION: u32 = 1;
+const SIGNAL_KIND_ANALYTICAL: u32 = 1;
+const SIGNAL_KIND_STATUS: u32 = 2;
+const AXIS_FLAGS: [u32; 4] = [1, 2, 1, 2];
+const UNIT_FLAGS: [u32; 4] = [6, 3, 2, 0];
+const TRAILING_FLAGS: [u32; 2] = [6, 2];
+const AXIS_SCALE: f64 = 1.0;
+const CG_BLOCK_HEADER_LEN: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CdStringRole {
@@ -34,7 +41,7 @@ impl CdSignal {
         if points == 0 {
             Some(0)
         } else {
-            points.checked_mul(8)?.checked_add(16)
+            points.checked_mul(8)?.checked_add(CG_BLOCK_HEADER_LEN)
         }
     }
 }
@@ -250,28 +257,15 @@ fn read_f64_span(data: &[u8], pos: &mut usize, spans: &mut Vec<(usize, usize)>) 
 }
 
 pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
-    if data.len() < AGILENT_HEADER_LEN {
-        return Err(invalid(format!(
-            "*.cd shorter than 68-byte header ({} bytes)",
-            data.len()
-        )));
-    }
-    for (i, &b) in data[..AGILENT_HEADER_LEN].iter().enumerate() {
-        let want = CD_TYPE.get(i).copied().unwrap_or(0);
-        if b != want {
-            return Err(invalid(format!(
-                "*.cd unexpected header byte 0x{b:02x} at byte {i}, expected 0x{want:02x}"
-            )));
-        }
-    }
+    check_agilent_header(data, CD_TYPE, "*.cd")?;
 
     let mut spans = vec![(0, AGILENT_HEADER_LEN)];
     let mut pos = AGILENT_HEADER_LEN;
 
     let version = read_u32_span(data, &mut pos, &mut spans)?;
-    if version != 1 {
+    if version != CD_VERSION {
         return Err(invalid(format!(
-            "*.cd unsupported version {version} at byte 68, expected 1"
+            "*.cd unsupported version {version} at byte {AGILENT_HEADER_LEN}, expected {CD_VERSION}"
         )));
     }
     let device_id = read_u32_span(data, &mut pos, &mut spans)?;
@@ -291,7 +285,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
 
         let kind_at = pos;
         let signal_kind = read_u32_span(data, &mut pos, &mut spans)?;
-        if signal_kind != 1 && signal_kind != 2 {
+        if ![SIGNAL_KIND_ANALYTICAL, SIGNAL_KIND_STATUS].contains(&signal_kind) {
             return Err(invalid(format!(
                 "*.cd unsupported signal kind {signal_kind} at byte {kind_at}"
             )));
@@ -313,7 +307,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
             read_u32_span(data, &mut pos, &mut spans)?,
             read_u32_span(data, &mut pos, &mut spans)?,
         ];
-        if f1 != [1, 2, 1, 2] {
+        if f1 != AXIS_FLAGS {
             return Err(invalid(format!(
                 "*.cd unexpected axis flags {f1:?} at byte {flags1_at}"
             )));
@@ -321,7 +315,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
 
         let xscale_at = pos;
         let x_scale = read_f64_span(data, &mut pos, &mut spans)?;
-        if x_scale.to_bits() != 1.0f64.to_bits() {
+        if x_scale.to_bits() != AXIS_SCALE.to_bits() {
             return Err(invalid(format!(
                 "*.cd invalid x_scale {x_scale} at byte {xscale_at}"
             )));
@@ -334,7 +328,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
             read_u32_span(data, &mut pos, &mut spans)?,
             read_u32_span(data, &mut pos, &mut spans)?,
         ];
-        if f2 != [6, 3, 2, 0] {
+        if f2 != UNIT_FLAGS {
             return Err(invalid(format!(
                 "*.cd unexpected unit flags {f2:?} at byte {flags2_at}"
             )));
@@ -344,7 +338,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
 
         let yscale_at = pos;
         let y_scale = read_f64_span(data, &mut pos, &mut spans)?;
-        if y_scale.to_bits() != 1.0f64.to_bits() {
+        if y_scale.to_bits() != AXIS_SCALE.to_bits() {
             return Err(invalid(format!(
                 "*.cd invalid y_scale {y_scale} at byte {yscale_at}"
             )));
@@ -355,7 +349,7 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
             read_u32_span(data, &mut pos, &mut spans)?,
             read_u32_span(data, &mut pos, &mut spans)?,
         ];
-        if f3 != [6, 2] {
+        if f3 != TRAILING_FLAGS {
             return Err(invalid(format!(
                 "*.cd unexpected trailing flags {f3:?} at byte {flags3_at}"
             )));
@@ -394,6 +388,24 @@ pub fn parse_cd(data: &[u8]) -> Result<ParsedCd> {
     Ok(parsed)
 }
 
+pub fn check_cg(cd: &ParsedCd, cg: &[u8]) -> Result<()> {
+    check_agilent_header(cg, CG_TYPE, "*.cg")?;
+    let mut expected = AGILENT_HEADER_LEN;
+    for signal in &cd.signals {
+        expected = signal
+            .cg_byte_len()
+            .and_then(|n| expected.checked_add(n))
+            .ok_or_else(|| invalid("*.cg signal byte length overflow"))?;
+    }
+    if expected != cg.len() {
+        return Err(invalid(format!(
+            "*.cg has {} bytes, its *.cd declares {expected}",
+            cg.len()
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn measured_bytes(data: &[u8]) -> Result<Vec<u8>> {
     let _ = parse_cd(data)?;
     Ok(data.to_vec())
@@ -423,7 +435,7 @@ mod tests {
     fn build_cd(device_id: u32, channels: &[(&str, &str, u32, u32, &str)]) -> Vec<u8> {
         let mut out = vec![0u8; AGILENT_HEADER_LEN];
         out[0..2].copy_from_slice(&CD_TYPE);
-        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&CD_VERSION.to_le_bytes());
         out.extend_from_slice(&device_id.to_le_bytes());
         out.extend_from_slice(&(channels.len() as u32).to_le_bytes());
         let mut offset = AGILENT_HEADER_LEN as u64;
@@ -433,16 +445,16 @@ mod tests {
             out.extend_from_slice(&kind.to_le_bytes());
             out.extend_from_slice(&offset.to_le_bytes());
             out.extend_from_slice(&points.to_le_bytes());
-            for v in [1u32, 2, 1, 2] {
+            for v in AXIS_FLAGS {
                 out.extend_from_slice(&v.to_le_bytes());
             }
-            out.extend_from_slice(&1.0f64.to_le_bytes());
-            for v in [6u32, 3, 2, 0] {
+            out.extend_from_slice(&AXIS_SCALE.to_le_bytes());
+            for v in UNIT_FLAGS {
                 out.extend_from_slice(&v.to_le_bytes());
             }
             push_str(&mut out, unit);
-            out.extend_from_slice(&1.0f64.to_le_bytes());
-            for v in [6u32, 2] {
+            out.extend_from_slice(&AXIS_SCALE.to_le_bytes());
+            for v in TRAILING_FLAGS {
                 out.extend_from_slice(&v.to_le_bytes());
             }
             offset += 16 + u64::from(points) * 8;
@@ -488,5 +500,93 @@ mod tests {
 
         let unknown = build_cd(1014, &[("A", "Zhang San custom note", 2, 10, "mL/min")]);
         assert!(parse_cd(&unknown).is_err());
+    }
+
+    const VERSION_AT: usize = 68;
+    const DEVICE_AT: usize = 72;
+    const KIND_AT: usize = 88;
+    const CG_OFFSET_AT: usize = 92;
+    const AXIS_FLAGS_AT: usize = 104;
+    const X_SCALE_AT: usize = 120;
+    const UNIT_FLAGS_AT: usize = 128;
+    const UNIT_AT: usize = 144;
+    const Y_SCALE_AT: usize = 151;
+    const TRAILING_FLAGS_AT: usize = 159;
+
+    fn one_channel() -> Vec<u8> {
+        build_cd(1014, &[("A", " Flow", 2, 10, "mL/min")])
+    }
+
+    fn with_u32(mut data: Vec<u8>, at: usize, value: u32) -> Vec<u8> {
+        data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        data
+    }
+
+    fn with_f64(mut data: Vec<u8>, at: usize, value: f64) -> Vec<u8> {
+        data[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        data
+    }
+
+    fn refusal(data: &[u8]) -> String {
+        parse_cd(data).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn refuses_each_pinned_field_that_differs() {
+        let good = one_channel();
+        assert_eq!(&good[UNIT_AT..Y_SCALE_AT], b"\x06mL/min");
+        parse_cd(&good).unwrap();
+
+        let mut wrong_type = good.clone();
+        wrong_type[..2].copy_from_slice(&CG_TYPE);
+        assert!(refusal(&wrong_type).contains("type code"));
+        assert!(refusal(&good[..AGILENT_HEADER_LEN - 1]).contains("shorter"));
+        assert!(refusal(&with_u32(good.clone(), VERSION_AT, 2)).contains("unsupported version 2"));
+        assert!(refusal(&with_u32(good.clone(), DEVICE_AT, 1015)).contains("device_id"));
+        assert!(refusal(&with_u32(good.clone(), KIND_AT, 3)).contains("signal kind"));
+        assert!(refusal(&with_u32(good.clone(), CG_OFFSET_AT, 69)).contains("signal offset"));
+        for at in (0..4).map(|i| AXIS_FLAGS_AT + 4 * i) {
+            assert!(refusal(&with_u32(good.clone(), at, 9)).contains("axis flags"));
+        }
+        for at in (0..4).map(|i| UNIT_FLAGS_AT + 4 * i) {
+            assert!(refusal(&with_u32(good.clone(), at, 9)).contains("unit flags"));
+        }
+        for at in [TRAILING_FLAGS_AT, TRAILING_FLAGS_AT + 4] {
+            assert!(refusal(&with_u32(good.clone(), at, 9)).contains("trailing flags"));
+        }
+        assert!(refusal(&with_f64(good.clone(), X_SCALE_AT, 2.0)).contains("x_scale"));
+        assert!(refusal(&with_f64(good.clone(), Y_SCALE_AT, -1.0)).contains("y_scale"));
+        assert!(
+            refusal(&with_f64(
+                good,
+                Y_SCALE_AT,
+                f64::from_bits(1.0f64.to_bits() + 1)
+            ))
+            .contains("y_scale")
+        );
+    }
+
+    #[test]
+    fn a_cg_must_hold_exactly_the_blocks_its_cd_declares() {
+        let cd = parse_cd(&build_cd(
+            1014,
+            &[
+                ("A", " Flow", 2, 10, "mL/min"),
+                ("B", " Pressure", 2, 0, "bar"),
+            ],
+        ))
+        .unwrap();
+        let mut cg = vec![0u8; AGILENT_HEADER_LEN + CG_BLOCK_HEADER_LEN + 10 * 8];
+        cg[..2].copy_from_slice(&CG_TYPE);
+        check_cg(&cd, &cg).unwrap();
+
+        assert!(check_cg(&cd, &cg[..cg.len() - 1]).is_err());
+        assert!(check_cg(&cd, &[&cg[..], &[0]].concat()).is_err());
+        let mut wrong_type = cg.clone();
+        wrong_type[..2].copy_from_slice(&CD_TYPE);
+        assert!(check_cg(&cd, &wrong_type).is_err());
+        let mut dirty_header = cg;
+        dirty_header[AGILENT_HEADER_LEN - 1] = 1;
+        assert!(check_cg(&cd, &dirty_header).is_err());
     }
 }

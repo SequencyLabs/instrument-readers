@@ -2,9 +2,7 @@
 
 This is a mirror of a folder in our internal codebase. While issues and PRs will be monitored, we won't accept direct contributions to this repository.
 
-`sequency-instruments` parses binary analytical chemistry instrument files in pure Rust, with zero C dependencies and zero unsafe code. Python bindings are included in the `python` package and published to PyPI as `sequency-instruments`.
-
-Each format is moving to one reader and two writers, as [the reader and writer contract](WRITERS.md) describes.
+`sequency-instruments` parses binary analytical chemistry instrument files in pure Rust, with zero C dependencies and zero unsafe code. Python bindings are included in the `python` package and published to PyPI as `sequency-instruments`. Each format is moving to one reader and two writers, as [the reader and writer contract](WRITERS.md) describes.
 
 ## Supported formats
 
@@ -18,6 +16,7 @@ The library extracts unified metadata, method settings, peak tables, and traces 
 - decodes Thermo Chromeleon 7 `SignHdr` `.raw` signal streams (`PtsLL2Df` blocks)
 - reads Waters MassLynx `.raw` LC-MS directories (`_HEADER.TXT`, `_extern.inf`, `_FUNC*.IDX`, and 2-, 4-, 6-, and 8-byte `_FUNC*.DAT` traces)
 - reads Newstyle (Qingbohua) NU3000 prep-HPLC XML datasets (`.Data`, `.FilterData`, `.icm` peaks, and `.sys` device metadata)
+- reads Agilent MassHunter `.d` folders. Its closed tables come from the English and Chinese 10.0.10305.x installs, and the cleaner masks only person fields such as the operator and login
 
 The Bruker reader has been checked on TopSpin 3.5, 4.4 and 4.5 datasets. The binary files under `pdata/<n>/` (`t1_disp`, `t1elim`, `t1peaks`, `t1ints`, `intgap` and `int`) hold numbers only, never text. A closed table takes its values from a vendor manual, a vendor example dataset, or an open reader's code pinned to a commit, never from a lab's files or an open reader's test data.
 

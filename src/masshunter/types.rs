@@ -1,4 +1,3 @@
-use crate::document::contains_han;
 use crate::error::{InstrumentError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,19 +24,6 @@ impl StringRole {
     #[must_use]
     pub const fn is_personal(self) -> bool {
         matches!(self, Self::Person)
-    }
-
-    #[must_use]
-    pub fn should_mask(self, text: &str) -> bool {
-        match self {
-            Self::Person | Self::Path | Self::LabTyped | Self::TrailingSlack => true,
-            Self::LocalizedVendor => contains_han(text),
-            Self::VendorCode
-            | Self::NumericLabel
-            | Self::AssemblyName
-            | Self::ClassName
-            | Self::MemberName => false,
-        }
     }
 }
 

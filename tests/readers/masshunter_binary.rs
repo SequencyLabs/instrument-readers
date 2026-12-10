@@ -428,10 +428,7 @@ fn clean_leaves_stg_and_cd_unchanged_and_refuses_unknown_xml() {
             "\u{8ba1}\u{6570}",
         ),
     ]);
-    let stg = synthetic_stg(
-        "TOFMassCalibration-3200mzRange.tun",
-        Some(b"stale deleted operator bytes"),
-    );
+    let stg = synthetic_stg("TOFMassCalibration-3200mzRange.tun", None);
     let files = [
         ("r.d/AcqData/sample_info.xml", SAMPLE_INFO),
         ("r.d/AcqData/VWD1.cd", cd.as_slice()),

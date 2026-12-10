@@ -14,6 +14,7 @@ use super::types::{ByteSpan, FieldKind, MaskSpan, ParsedFile, StringEncoding, St
 use crate::error::{InstrumentError, Result};
 
 const MAX_DEPTH: usize = 256;
+const QUAL_RESULT_STREAMS: usize = 11;
 
 const STREAM_HEADER: [u8; 17] = [
     0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 0, 0, 0, 0,
@@ -238,8 +239,11 @@ pub fn parse_qual_result(data: &[u8]) -> Result<ParsedFile> {
         p.resolve_stream_strings()?;
     }
 
-    if stream_count == 0 {
-        return Err(invalid(0, "empty QualResult.bin"));
+    if stream_count != QUAL_RESULT_STREAMS {
+        return Err(invalid(
+            0,
+            format!("QualResult.bin holds {stream_count} streams, expected {QUAL_RESULT_STREAMS}"),
+        ));
     }
 
     let parsed = ParsedFile {
@@ -1026,7 +1030,7 @@ impl<'a> Parser<'a> {
                 }
                 _ => {}
             }
-            if role.is_personal() && role.should_mask(text) {
+            if role.is_personal() {
                 self.mask_spans.push(MaskSpan {
                     start: s.text.start,
                     end: s.text.end,

@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use sequency_instruments::masshunter::{
-    FieldKind, StringEncoding, StringRole, parse_qual_result, parse_xml_file,
-};
+use sequency_instruments::masshunter::{FieldKind, parse_qual_result, parse_xml_file};
 use sequency_instruments::written;
 
 fn clean_via_real_cleaner(files: &[(&str, &[u8])], target_path: &str) -> Vec<u8> {
@@ -152,9 +150,19 @@ impl NrbfBuilder {
     }
 
     fn finish(self) -> Vec<u8> {
-        self.buf
+        let mut out = Vec::new();
+        for _ in 1..QUAL_RESULT_STREAMS {
+            out.extend_from_slice(&EMPTY_STREAM);
+        }
+        out.extend_from_slice(&self.buf);
+        out
     }
 }
+
+const QUAL_RESULT_STREAMS: usize = 11;
+const EMPTY_STREAM: [u8; 18] = [
+    0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 0, 0, 0, 0, 11,
+];
 
 const LIB_CORE_TYPES: &str =
     "CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null";
@@ -463,8 +471,6 @@ fn qual_result_masks_its_user_name_and_keeps_paths_vendor_and_numeric_bytes_thro
     b.array_single_primitive_f64(90, &spectrum);
 
     b.message_end();
-    let tail = b"stale-tail C:\\OldLab\\zhangsan\\old.d \xe4\xb8\xad\xe6\x96\x87";
-    b.raw(tail);
 
     let data = b.finish();
     let parsed = parse_qual_result(&data).unwrap();
@@ -474,10 +480,6 @@ fn qual_result_masks_its_user_name_and_keeps_paths_vendor_and_numeric_bytes_thro
             s.kind == FieldKind::NumericArray && (s.end - s.start) == spectrum.len() * 8
         })
     );
-    assert!(parsed.spans.iter().any(|s| {
-        s.kind == FieldKind::String(StringEncoding::RawBytes, StringRole::TrailingSlack)
-            && (s.end - s.start) == tail.len()
-    }));
     assert!(
         parsed
             .mask_spans
@@ -509,7 +511,6 @@ fn qual_result_masks_its_user_name_and_keeps_paths_vendor_and_numeric_bytes_thro
     for kept in [
         &b"D:\\Data\\zhangsan\\run01.d"[..],
         &b"SYN-001.d"[..],
-        &b"stale-tail"[..],
         &b"QTOF"[..],
         &b"FindByFormula"[..],
         &b"12.345"[..],
@@ -861,4 +862,67 @@ fn qual_result_refuses_a_member_type_name_outside_its_closed_tables() {
         ))
         .is_err()
     );
+}
+
+#[test]
+fn xml_refuses_doctype_cdata_and_character_references_in_vendor_labels() {
+    let info = |body: &str| {
+        format!(
+            "<SampleInfo><Field><Name>Sample Type</Name><Value>{body}</Value></Field></SampleInfo>"
+        )
+    };
+    parse_xml_file(info("Sample").as_bytes()).unwrap();
+    parse_xml_file(
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>{}",
+            info("Sample")
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    for refused in [
+        format!(
+            "<!DOCTYPE SampleInfo [<!ENTITY n \"zhangsan\">]>{}",
+            info("Sample")
+        ),
+        format!("<!DOCTYPE SampleInfo>{}", info("Sample")),
+        info("<![CDATA[Sample]]>"),
+        format!("<?xml version=\"1.1\"?>{}", info("Sample")),
+        format!(
+            "<?xml version=\"1.0\" encoding=\"GB2312\"?>{}",
+            info("Sample")
+        ),
+    ] {
+        assert!(
+            parse_xml_file(refused.as_bytes()).is_err(),
+            "expected refusal: {refused}"
+        );
+    }
+
+    let method = |label: &str| {
+        format!(
+            "<Method><QualDAmethodPSetGroup><ParameterSet><Parameters>\
+             <Parameter id=\"ChargeState\"><DisplayName>{label}</DisplayName><Value>3</Value></Parameter>\
+             </Parameters></ParameterSet></QualDAmethodPSetGroup></Method>"
+        )
+    };
+    parse_xml_file(method("最大电荷态").as_bytes()).unwrap();
+    for refused in [
+        method("&#26368;大电荷态"),
+        method("&#x6700;大电荷态"),
+        method("&#77;ax charge"),
+    ] {
+        let err = parse_xml_file(refused.as_bytes()).unwrap_err().to_string();
+        assert!(err.contains("character reference"), "{err}");
+    }
+}
+
+#[test]
+fn qual_result_holds_exactly_eleven_streams() {
+    let streams = |n: usize| EMPTY_STREAM.repeat(n);
+    assert!(parse_qual_result(&streams(QUAL_RESULT_STREAMS)).is_ok());
+    for n in [1, QUAL_RESULT_STREAMS - 1, QUAL_RESULT_STREAMS + 1] {
+        let err = parse_qual_result(&streams(n)).unwrap_err().to_string();
+        assert!(err.contains("expected 11"), "{n}: {err}");
+    }
 }

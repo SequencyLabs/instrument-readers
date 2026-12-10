@@ -16,6 +16,20 @@ const ENTRY_STREAM: u8 = 2;
 const ENTRY_ROOT: u8 = 5;
 
 const MINI_CUTOFF: u32 = 4096;
+const OLE_MINOR_VERSION: u16 = 0x003E;
+const OLE_MAJOR_VERSION: u16 = 0x0003;
+const OLE_BYTE_ORDER: u16 = 0xFFFE;
+const SECTOR_SHIFT: u16 = 9;
+const MINI_SECTOR_SHIFT: u16 = 6;
+const OLE_HEADER_PARAMS: (u16, u16, u16, u16, u16) = (
+    OLE_MINOR_VERSION,
+    OLE_MAJOR_VERSION,
+    OLE_BYTE_ORDER,
+    SECTOR_SHIFT,
+    MINI_SECTOR_SHIFT,
+);
+const HEADER_DIFAT_SLOTS: usize = 109;
+const HEADER_DIFAT_AT: usize = 76;
 
 const FILETIME_1995: u64 = 124_333_920_000_000_000;
 const FILETIME_2100: u64 = 157_469_184_000_000_000;
@@ -210,7 +224,7 @@ fn validate_ole_header(
     let bom = read_u16_le(data, 28).ok_or_else(|| invalid("*.stg truncated header"))?;
     let sec_shift = read_u16_le(data, 30).ok_or_else(|| invalid("*.stg truncated header"))?;
     let mini_shift = read_u16_le(data, 32).ok_or_else(|| invalid("*.stg truncated header"))?;
-    if (minor, major, bom, sec_shift, mini_shift) != (0x003E, 0x0003, 0xFFFE, 9, 6) {
+    if (minor, major, bom, sec_shift, mini_shift) != OLE_HEADER_PARAMS {
         return Err(invalid(format!(
             "*.stg unsupported OLE2 header parameters ({minor:#x}, {major:#x}, {bom:#x}, {sec_shift}, {mini_shift})"
         )));
@@ -231,14 +245,14 @@ fn validate_ole_header(
         || first_difat != END_OF_CHAIN
         || num_difat != 0
         || num_fat == 0
-        || num_fat > 109
+        || num_fat > HEADER_DIFAT_SLOTS
     {
         return Err(invalid("*.stg unsupported OLE2 header table settings"));
     }
 
     let mut fat_sectors = Vec::with_capacity(num_fat);
-    for idx in 0..109 {
-        let entry = read_u32_le(data, 76 + idx * 4)
+    for idx in 0..HEADER_DIFAT_SLOTS {
+        let entry = read_u32_le(data, HEADER_DIFAT_AT + idx * 4)
             .ok_or_else(|| invalid("*.stg truncated DIFAT header array"))?;
         if idx < num_fat {
             if entry >= MAX_REG_SECTOR {
@@ -1558,11 +1572,11 @@ mod tests {
         let mut out = vec![0u8; (total_secs + 1) * SECTOR_SIZE];
 
         out[0..8].copy_from_slice(&OLE_MAGIC);
-        out[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
-        out[26..28].copy_from_slice(&0x0003u16.to_le_bytes());
-        out[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
-        out[30..32].copy_from_slice(&9u16.to_le_bytes());
-        out[32..34].copy_from_slice(&6u16.to_le_bytes());
+        out[24..26].copy_from_slice(&OLE_MINOR_VERSION.to_le_bytes());
+        out[26..28].copy_from_slice(&OLE_MAJOR_VERSION.to_le_bytes());
+        out[28..30].copy_from_slice(&OLE_BYTE_ORDER.to_le_bytes());
+        out[30..32].copy_from_slice(&SECTOR_SHIFT.to_le_bytes());
+        out[32..34].copy_from_slice(&MINI_SECTOR_SHIFT.to_le_bytes());
         out[44..48].copy_from_slice(&1u32.to_le_bytes());
         out[48..52].copy_from_slice(&1u32.to_le_bytes());
         out[56..60].copy_from_slice(&MINI_CUTOFF.to_le_bytes());
@@ -1570,8 +1584,9 @@ mod tests {
         out[64..68].copy_from_slice(&1u32.to_le_bytes());
         out[68..72].copy_from_slice(&END_OF_CHAIN.to_le_bytes());
         out[76..80].copy_from_slice(&0u32.to_le_bytes());
-        for i in 1..109 {
-            out[76 + i * 4..80 + i * 4].copy_from_slice(&FREE_SECTOR.to_le_bytes());
+        for i in 1..HEADER_DIFAT_SLOTS {
+            out[HEADER_DIFAT_AT + i * 4..HEADER_DIFAT_AT + 4 + i * 4]
+                .copy_from_slice(&FREE_SECTOR.to_le_bytes());
         }
 
         let fat_off = SECTOR_SIZE;
@@ -1757,5 +1772,41 @@ mod tests {
             [SECTOR_SIZE + (extra_sec as usize) * 4..SECTOR_SIZE + (extra_sec as usize + 1) * 4]
             .copy_from_slice(&END_OF_CHAIN.to_le_bytes());
         assert!(parse_stg(&extra_mini_sec).is_err());
+    }
+
+    #[test]
+    fn refuses_other_ole_header_parameters_and_difat_slots() {
+        let base = build_stg("TOFMassCalibration-3200mzRange.tun", None);
+        parse_stg(&base).unwrap();
+        let with_u16 = |at: usize, value: u16| {
+            let mut probe = base.clone();
+            probe[at..at + 2].copy_from_slice(&value.to_le_bytes());
+            probe
+        };
+        for (at, value) in [(24, 0x003F), (26, 4), (28, 0xFEFF), (30, 12), (32, 7)] {
+            let err = parse_stg(&with_u16(at, value)).unwrap_err().to_string();
+            assert!(err.contains("OLE2 header parameters"), "{err}");
+        }
+        let with_u32 = |at: usize, value: u32| {
+            let mut probe = base.clone();
+            probe[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            probe
+        };
+        let too_many_fat = with_u32(44, HEADER_DIFAT_SLOTS as u32 + 1);
+        assert!(
+            parse_stg(&too_many_fat)
+                .unwrap_err()
+                .to_string()
+                .contains("table settings")
+        );
+        let last_slot = HEADER_DIFAT_AT + (HEADER_DIFAT_SLOTS - 1) * 4;
+        assert_eq!(last_slot + 4, SECTOR_SIZE);
+        let used_slot = with_u32(last_slot, 3);
+        assert!(
+            parse_stg(&used_slot)
+                .unwrap_err()
+                .to_string()
+                .contains("DIFAT slot 108")
+        );
     }
 }
