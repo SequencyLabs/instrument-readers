@@ -10,6 +10,7 @@ mod andi_types_and_names;
 mod bruker_cleaning;
 mod bruker_document;
 mod bruker_openlab_and_detect;
+mod goldens;
 mod ir_uv_cleaning;
 mod jcamp_nmr_2d_export;
 mod jcamp_nmr_export;

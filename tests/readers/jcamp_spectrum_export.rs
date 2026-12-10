@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
-
 use sequency_instruments::document::Points;
 use sequency_instruments::export::id::{ExportId, NameKind, NamePart};
 use sequency_instruments::export::jcamp_spectrum::{self, Ordinate, Spectrum1D, Technique};
@@ -95,29 +93,17 @@ fn expected(s: &Spectrum1D) -> serde_json::Value {
     })
 }
 
-#[test]
-fn jcamp_spectrum_goldens_are_current() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jcamp_spectrum");
-    let mut want = serde_json::Map::new();
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for (name, spectrum) in cases() {
-        want.insert(name.clone(), expected(&spectrum));
-        files.push((name, jcamp_spectrum::write(&spectrum, &id()).unwrap()));
-    }
-    let json = serde_json::to_string_pretty(&want).unwrap() + "\n";
-    files.push(("expected.json".to_owned(), json.into_bytes()));
-    let mut stale = Vec::new();
-    for (name, bytes) in files {
-        let path = dir.join(&name);
-        if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
-            std::fs::write(&path, bytes).unwrap();
-            stale.push(name);
-        }
-    }
-    assert!(
-        stale.is_empty(),
-        "{stale:?} in tests/jcamp_spectrum were stale, so this test rewrote them: check the change and commit it"
-    );
+pub(crate) fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
+    cases()
+        .into_iter()
+        .map(|(name, spectrum)| {
+            (
+                name,
+                jcamp_spectrum::write(&spectrum, &id()).unwrap(),
+                expected(&spectrum),
+            )
+        })
+        .collect()
 }
 
 #[test]

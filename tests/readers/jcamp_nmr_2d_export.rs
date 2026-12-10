@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
-
 use sequency_instruments::document::{
     FnMode, FrequencyAxis, IndirectAxis, Measurement, NmrNd, NmrParams, Nucleus, Part, Points,
     PulseProgram, Quadrant, Ser, Solvent, SpectrumNd,
@@ -680,7 +678,7 @@ const fn stored_type(points: &Points) -> &'static str {
     }
 }
 
-fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
+pub(crate) fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
     let mut out = Vec::new();
     for (prefix, e) in [("int", experiment()), ("float", float_experiment())] {
         let files = jcamp_nmr_2d::write(&e, &id()).unwrap();
@@ -739,29 +737,4 @@ fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
         }
     }
     out
-}
-
-#[test]
-fn goldens_are_current() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jcamp_nmr_2d");
-    let mut expected = serde_json::Map::new();
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for (name, bytes, want) in golden_cases() {
-        expected.insert(name.clone(), want);
-        files.push((name, bytes));
-    }
-    let json = serde_json::to_string_pretty(&expected).unwrap() + "\n";
-    files.push(("expected.json".to_owned(), json.into_bytes()));
-    let mut stale = Vec::new();
-    for (name, bytes) in files {
-        let path = dir.join(&name);
-        if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
-            std::fs::write(&path, bytes).unwrap();
-            stale.push(name);
-        }
-    }
-    assert!(
-        stale.is_empty(),
-        "{stale:?} in tests/jcamp_nmr_2d were stale, so this test rewrote them: check the change and commit it"
-    );
 }

@@ -254,30 +254,17 @@ fn expected(c: &Channel) -> serde_json::Value {
     })
 }
 
-#[test]
-fn andi_goldens_are_current() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/andi");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut want = serde_json::Map::new();
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for (name, channel) in cases() {
-        want.insert(name.clone(), expected(&channel));
-        files.push((name, andi::write(&channel, &id()).unwrap()));
-    }
-    let json = serde_json::to_string_pretty(&want).unwrap() + "\n";
-    files.push(("expected.json".to_owned(), json.into_bytes()));
-    let mut stale = Vec::new();
-    for (name, bytes) in files {
-        let path = dir.join(&name);
-        if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
-            std::fs::write(&path, bytes).unwrap();
-            stale.push(name);
-        }
-    }
-    assert!(
-        stale.is_empty(),
-        "{stale:?} in tests/andi were stale, so this test rewrote them: check the change and commit it"
-    );
+pub(crate) fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
+    cases()
+        .into_iter()
+        .map(|(name, channel)| {
+            (
+                name,
+                andi::write(&channel, &id()).unwrap(),
+                expected(&channel),
+            )
+        })
+        .collect()
 }
 
 #[test]
