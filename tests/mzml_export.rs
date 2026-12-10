@@ -171,7 +171,7 @@ fn expected_json(run: &AbsorbanceRun) -> serde_json::Value {
 }
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mzml")
+    PathBuf::from("tests/fixtures/mzml")
 }
 
 fn skeleton(xml: &[u8]) -> String {

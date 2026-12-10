@@ -269,7 +269,7 @@ pub(crate) fn golden_cases() -> Vec<(String, Vec<u8>, serde_json::Value)> {
 
 #[test]
 fn the_crate_reader_reads_every_golden_back() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/andi");
+    let dir = Path::new("tests/andi");
     for (name, channel) in cases() {
         let bytes = std::fs::read(dir.join(&name)).unwrap();
         let doc = read_document(&bytes)

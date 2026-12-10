@@ -34,14 +34,15 @@ fn with_expected(cases: Vec<(String, Vec<u8>, Value)>) -> Files {
 
 #[test]
 fn goldens_are_current() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let stale: Vec<String> = goldens()
         .into_iter()
         .flat_map(|(dir, files)| {
             files
                 .into_iter()
                 .filter(move |(name, bytes)| {
-                    std::fs::read(root.join(dir).join(name)).ok().as_deref()
+                    std::fs::read(std::path::Path::new(dir).join(name))
+                        .ok()
+                        .as_deref()
                         != Some(bytes.as_slice())
                 })
                 .map(move |(name, _)| format!("{dir}/{name}"))
