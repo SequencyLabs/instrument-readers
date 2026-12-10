@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::qual_tables::{
-    KNOWN_ALG_NAMES, KNOWN_ALG_VARIATIONS, KNOWN_ALG_VERSIONS, KNOWN_CLASS_MEMBERS, KNOWN_CLASSES,
+    KNOWN_ALG_NAMES, KNOWN_ALG_VARIATIONS, KNOWN_ALG_VERSIONS, KNOWN_CLASS_MEMBERS,
     KNOWN_DELEGATE_ASSEMBLIES, KNOWN_DELEGATE_METHODS, KNOWN_DELEGATE_TARGET_ASSEMBLIES,
     KNOWN_DELEGATE_TARGET_TYPES, KNOWN_DELEGATE_TARGETS, KNOWN_DELEGATE_TYPES,
     KNOWN_MEMBERINFO_ASSEMBLIES, KNOWN_MEMBERINFO_CLASSES, KNOWN_MEMBERINFO_NAMES,
@@ -425,7 +425,7 @@ impl<'a> Parser<'a> {
     fn read_class(&mut self, typed: bool, has_lib: bool) -> Result<(i32, Rc<ClassDef>)> {
         let id = self.i32(FieldKind::Fixed)?;
         let name = self.meta_text(StringRole::ClassName)?;
-        if KNOWN_CLASSES.binary_search(&name.as_ref()).is_err() {
+        if class_members(&name).is_none() {
             return Err(invalid(
                 self.at,
                 format!("unknown QualResult.bin class {name:?}"),
@@ -1052,9 +1052,15 @@ fn is_known_member(class: &str, member: &str) -> bool {
     {
         return true;
     }
+    class_members(class)
+        .is_some_and(|groups| groups.iter().any(|g| g.binary_search(&member).is_ok()))
+}
+
+fn class_members(class: &str) -> Option<&'static [&'static [&'static str]]> {
     KNOWN_CLASS_MEMBERS
         .binary_search_by(|(c, _)| (*c).cmp(class))
-        .is_ok_and(|i| KNOWN_CLASS_MEMBERS[i].1.binary_search(&member).is_ok())
+        .ok()
+        .map(|i| KNOWN_CLASS_MEMBERS[i].1)
 }
 
 fn fixed_primitive_size(kind: u8) -> Option<usize> {
@@ -1352,11 +1358,10 @@ mod tests {
             "ResultAttributeValueDictionaryKey0"
         ));
         assert!(KNOWN_CLASS_MEMBERS.windows(2).all(|w| w[0].0 < w[1].0));
-        assert!(
-            KNOWN_CLASS_MEMBERS
-                .iter()
-                .all(|(c, m)| KNOWN_CLASSES.binary_search(c).is_ok()
-                    && m.windows(2).all(|w| w[0] < w[1]))
-        );
+        assert!(KNOWN_CLASS_MEMBERS.iter().all(|(_, groups)| {
+            let members: Vec<_> = groups.iter().copied().flatten().collect();
+            groups.iter().all(|g| g.windows(2).all(|w| w[0] < w[1]))
+                && members.len() == members.iter().collect::<HashSet<_>>().len()
+        }));
     }
 }

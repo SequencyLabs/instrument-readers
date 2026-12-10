@@ -820,6 +820,71 @@ fn qual_result_fails_closed_on_unknown_keys_empty_values_and_name_probes() {
     assert!(parse_qual_result(&b.finish()).is_err());
 }
 
+fn qual_result_with_int_member(class: &str, member: &str) -> Vec<u8> {
+    let mut b = NrbfBuilder::new();
+    b.header().library(2, LIB_CORE_TYPES);
+    b.u8(5)
+        .i32(1)
+        .lps(class)
+        .i32(1)
+        .lps(member)
+        .u8(0)
+        .u8(8)
+        .i32(2)
+        .i32(7)
+        .message_end();
+    b.finish()
+}
+
+#[test]
+fn qual_result_reads_peak_list_annotation_and_integrator_class_layouts() {
+    for (class, member) in [
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.MsPeakList`1[[Agilent.MassSpectrometry.DataAnalysis.MsPeak, CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null]]",
+            "PeakListBase+m_lastId",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.ChromPeakList`1[[Agilent.MassSpectrometry.DataAnalysis.MsChromPeak, CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null]]",
+            "ChromPeakList+m_lastError",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.MsChromPeak",
+            "ChromPeak+m_startFlags",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.MsPeak",
+            "PeakBase+m_version",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.TextAnnotation",
+            "GenericAnnotation+m_id",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.AnchoredProperties",
+            "m_lineWeight",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.PSetRTEIntegrator",
+            "ParameterSet+m_version",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.EnumParameter`1[[Agilent.MassSpectrometry.DataAnalysis.TangentSkimModeType, CoreDefinitions, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null]]",
+            "m_value",
+        ),
+        (
+            "Agilent.MassSpectrometry.DataAnalysis.IntegrationEventType",
+            "value__",
+        ),
+    ] {
+        parse_qual_result(&qual_result_with_int_member(class, member))
+            .unwrap_or_else(|e| panic!("{class} {member}: {e}"));
+        let err = parse_qual_result(&qual_result_with_int_member(class, "m_operator"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown member"), "{class}: {err}");
+    }
+}
+
 fn qual_result_with_member_type(binary: u8, type_name: &str) -> Vec<u8> {
     let mut b = NrbfBuilder::new();
     b.header().library(4, LIB_QUAL_DEFS);
@@ -842,9 +907,22 @@ fn qual_result_refuses_a_member_type_name_outside_its_closed_tables() {
     for (binary, known) in [
         (3, "System.Collections.ArrayList"),
         (
+            3,
+            "System.Collections.Generic.List`1[[Agilent.MassSpectrometry.DataAnalysis.PSetIntegrationEvent, CoreTypes, Version=10.0.10305.0, Culture=neutral, PublicKeyToken=null]]",
+        ),
+        (
             4,
             "Agilent.MassSpectrometry.DataAnalysis.XYProcessingHistory",
         ),
+        (
+            4,
+            "Agilent.MassSpectrometry.DataAnalysis.PSetIntegrationEvent",
+        ),
+        (
+            4,
+            "Agilent.MassSpectrometry.DataAnalysis.BaselineCorrectionType[]",
+        ),
+        (4, "System.Drawing.Font"),
     ] {
         parse_qual_result(&qual_result_with_member_type(binary, known))
             .unwrap_or_else(|e| panic!("type {binary} {known}: {e}"));
