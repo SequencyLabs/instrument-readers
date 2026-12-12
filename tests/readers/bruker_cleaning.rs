@@ -610,3 +610,57 @@ fn a_title_in_an_8bit_encoding_ships_as_written() {
         assert!(title.changed.is_none());
     }
 }
+
+#[test]
+fn topshimreport_accepts_topspin_45_status_lines_and_refuses_free_text() {
+    let report = b"New TopShim run:\n\
+D:/nmr_data/zhangsan/SAMPLE-1/1\n\
+Performing tune after shimming\n\
+tune lock level increase = 1.0\n\
+tune lock level increase = 1.1\n\
+TopShim3D::performShimming - MapMeasure::waitForEvent line 335: TopshimWaitForEvent failed\n\
+TopShim1D::performShimming - Topshim1D::measureB0Maps2 failed during iteration 1:\n\
+aborted\n\
+TopshimLock::getLiftStatus - lift is on: please switch off for shimming\n\
+Shim succeeded\n";
+    let clean = clean_and_verify("E-1/1/topshimreport", report, BrukerFileKind::TopShimReport);
+    let clean_str = std::str::from_utf8(&clean).unwrap();
+    assert!(clean_str.contains("Performing tune after shimming\n"));
+    assert!(clean_str.contains("tune lock level increase = 1.0\n"));
+    assert!(clean_str.contains("tune lock level increase = 1.1\n"));
+    assert!(clean_str.contains(
+        "TopShim3D::performShimming - MapMeasure::waitForEvent line 335: TopshimWaitForEvent failed\n"
+    ));
+    assert!(clean_str.contains("aborted\n"));
+    assert!(
+        clean_str
+            .contains("TopshimLock::getLiftStatus - lift is on: please switch off for shimming\n")
+    );
+
+    let must_refuse = [
+        "Performing tune after shimming secret",
+        "tune lock level increase = secret",
+        "tune lock level increase = 1.0 zhangsan",
+        "tune lock level increase =",
+        "aborted by zhangsan",
+        "TopShim3D::performShimming - MapMeasure::waitForEvent line abc: TopshimWaitForEvent failed",
+        "TopShim3D::performShimming - MapMeasure::waitForEvent line 335: secret",
+        "TopshimLock::getLiftStatus - lift is on: please switch off for shimming secret",
+        "chemist note: sample 42",
+    ];
+    for line in must_refuse {
+        let data = format!("New TopShim run:\n{line}\n");
+        let files = [
+            ("E-1/1/acqus", MINIMAL_ACQUS),
+            ("E-1/1/topshimreport", data.as_bytes()),
+        ];
+        assert!(
+            parse_file("E-1/1/topshimreport", data.as_bytes()).is_err(),
+            "expected parse refusal for topshimreport line {line:?}"
+        );
+        assert!(
+            written::clean(&files).is_err(),
+            "expected clean refusal for topshimreport line {line:?}"
+        );
+    }
+}

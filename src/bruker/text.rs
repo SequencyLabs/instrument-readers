@@ -3352,7 +3352,9 @@ fn is_exact_topshim_line(body: &str) -> bool {
             | "FULL SHIMMING"
             | "Parameters:"
             | "Results:"
+            | "Performing tune after shimming"
             | "Shim succeeded"
+            | "aborted"
             | "completed successfully"
             | "completed with failure"
             | "shim changes:"
@@ -3375,6 +3377,7 @@ fn is_exact_topshim_line(body: &str) -> bool {
             | "TopshimData1D::checkRawData - no signal at all"
             | "TopshimData1D::checkRawData - the Z gradient does not work"
             | "TopshimLock::autoLock - could not lock in successfully"
+            | "TopshimLock::getLiftStatus - lift is on: please switch off for shimming"
             | "TopshimLock::getLockAndSweepStatus - lock is pending: please fully lock out prior to shimming"
             | "TopshimMap1D::setup: no valid data in sample centre"
             | "TopshimShimSystem::getAndSetShimLimitsFromBsms - Cannot get shim limits:"
@@ -3459,6 +3462,9 @@ fn is_exact_topshim_line(body: &str) -> bool {
     }
     if let Some(rest) = norm
         .strip_prefix("TopShim1D::performShimming - MapMeasure::waitForEvent line ")
+        .or_else(|| {
+            norm.strip_prefix("TopShim3D::performShimming - MapMeasure::waitForEvent line ")
+        })
         .and_then(|s| s.strip_suffix(": TopshimWaitForEvent failed"))
     {
         return is_digits(rest);
@@ -3522,6 +3528,9 @@ fn is_exact_topshim_line(body: &str) -> bool {
         .or_else(|| norm.strip_prefix("selective excitation width = "))
         .and_then(|s| s.strip_suffix(" ppm"))
     {
+        return is_number_token(rest);
+    }
+    if let Some(rest) = norm.strip_prefix("tune lock level increase = ") {
         return is_number_token(rest);
     }
     if let Some(rest) = norm.strip_prefix("version = topshim ") {
