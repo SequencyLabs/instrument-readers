@@ -1,0 +1,521 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use crate::tests::common;
+
+use common::{build_acaml, build_zip, chemstation_ch, encode_utf16le};
+use sequency_instruments::bruker::{
+    Experiment, extract_integrals, parse_acqus, read as read_experiment,
+};
+use sequency_instruments::openlab::{parse_acaml, parse_rx_peaks, read_dx};
+use sequency_instruments::{
+    Error, Kind, Technique, VendorFormat, detect, minmax_bins, read, read_files,
+};
+
+fn read_pdata(
+    acqus: Option<&[u8]>,
+    procs: &[u8],
+    data_1r: &[u8],
+) -> sequency_instruments::Result<sequency_instruments::InstrumentReading> {
+    read_experiment(pdata(acqus, procs, data_1r))
+}
+
+fn pdata<'a>(acqus: Option<&'a [u8]>, procs: &'a [u8], data_1r: &'a [u8]) -> Experiment<'a> {
+    Experiment {
+        acqus,
+        procs: Some(procs),
+        data_1r: Some(data_1r),
+        title: None,
+    }
+}
+
+fn build_rx(peaks: &[(f64, f64, f64, f64, &str)], login: &str) -> Vec<u8> {
+    let mut found = String::new();
+    let mut compounds = String::new();
+    for (n, &(rt, area, pct, height, name)) in peaks.iter().enumerate() {
+        found.push_str(&format!(
+            "<Peak id=\"p{n}\"><RetentionTime val=\"{rt}\" unit=\"min\" />\
+             <Area val=\"{area}\" unit=\"pA·s\" /><AreaPercent val=\"{pct}\" />\
+             <Height val=\"{height}\" unit=\"pA\" /></Peak>"
+        ));
+        compounds.push_str(&format!(
+            "<InjectionCompound><CompoundName>{name}</CompoundName><Identification><Qualified>\
+             <Peaks><Peak_ID id=\"p{n}\" /></Peaks></Qualified></Identification></InjectionCompound>"
+        ));
+    }
+    let xml = format!(
+        "<ACAML xmlns=\"urn:schemas-agilent-com:acaml21\"><Doc><DocInfo>\
+         <CreatedByUser>{login}</CreatedByUser></DocInfo><Content><Injections><Result>\
+         <SignalResult>{found}</SignalResult>{compounds}</Result></Injections></Content></Doc></ACAML>"
+    );
+    build_zip(&[
+        ("Base/InjectionACAML", xml.as_bytes(), true),
+        ("Base/AuditTrail", b"\x0a\x06SYSTEM", false),
+    ])
+}
+
+fn build_dx(sample: &str, values: &[f64], scale: f64, signal_desc: &str, unit: &str) -> Vec<u8> {
+    let mut ch = chemstation_ch(
+        b"179",
+        scale,
+        &[
+            (0x35A, sample),
+            (0xA0E, "D:\\CDS\\TBP\\HPLC_DAD_254.amx"),
+            (0xC11, "Agilent 1260 LC"),
+            (0x104C, unit),
+            (0x1075, signal_desc),
+        ],
+    );
+    ch.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+
+    let acmd = format!(
+        "<ACMD><InjectionInfo><SampleName>{sample}</SampleName>\
+         <AcquisitionMethod>D:\\CDS\\TBP\\HPLC_DAD_254.amx</AcquisitionMethod></InjectionInfo></ACMD>"
+    );
+
+    build_zip(&[
+        ("12af0742.CH", &ch, true),
+        ("injection.acmd", acmd.as_bytes(), true),
+    ])
+}
+
+#[test]
+fn bruker_acqus_and_1r_respect_bytordp_endianness_and_nc_proc_scaling() {
+    let acqus_text = concat!(
+        "##TITLE= Parameter file, TopSpin 4.5.0\n",
+        "##$INSTRUM= <Avance NEO 600>\n",
+        "##$NUC1= <1H>\n",
+        "##$PULPROG= <noesyigld1d>\n",
+        "##$SOLVENT= <CDCl3>\n",
+        "##$NS= 16\n",
+        "##$D= (0..3)\n",
+        "0 10 0.002 0\n",
+        "$$ 2026-05-29 14:52:03.540 +0800  root@CZC2439XZZ\n",
+        "$$ D:/nmr_data/DB/20260529/operator/20260529-DB-TBP-260474-D1/1/acqus\n",
+        "##END=\n"
+    );
+
+    let acqus = parse_acqus(acqus_text).unwrap();
+    assert_eq!(
+        acqus.acquired_at.as_deref(),
+        Some("2026-05-29 14:52:03 +0800")
+    );
+    assert_eq!(acqus.nucleus.as_deref(), Some("1H"));
+    assert_eq!(acqus.pulse_program.as_deref(), Some("noesyigld1d"));
+    assert_eq!(acqus.instrument.as_deref(), Some("Avance NEO 600"));
+    assert_eq!(acqus.solvent.as_deref(), Some("CDCl3"));
+    assert_eq!(acqus.scans, Some(16));
+    assert_eq!(acqus.relaxation_delay_s, Some(10.0));
+    assert_eq!(
+        acqus.data_path.as_deref(),
+        Some("D:/nmr_data/DB/20260529/operator/20260529-DB-TBP-260474-D1/1")
+    );
+
+    let raw_points = [100i32, -40, 2000, 512];
+    let le_1r: Vec<u8> = raw_points.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let be_1r: Vec<u8> = raw_points.iter().flat_map(|v| v.to_be_bytes()).collect();
+
+    let procs_le = b"##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 3\n##$OFFSET= 12\n##$SF= 600\n##$SI= 4\n##$SW_p= 7200\n##END=\n";
+    let procs_be = b"##$BYTORDP= 1\n##$DTYPP= 0\n##$NC_proc= -2\n##$OFFSET= 12\n##$SF= 600\n##$SI= 4\n##$SW_p= 7200\n##END=\n";
+    let trace_le = read_pdata(Some(acqus_text.as_bytes()), procs_le, &le_1r)
+        .unwrap()
+        .traces
+        .remove(0);
+    let trace_be = read_pdata(Some(acqus_text.as_bytes()), procs_be, &be_1r)
+        .unwrap()
+        .traces
+        .remove(0);
+
+    assert_eq!(trace_le.label, "1H NMR");
+    assert_eq!(trace_le.x_unit, "ppm");
+    assert_eq!(
+        trace_le.points,
+        vec![(12.0, 800.0), (9.0, -320.0), (6.0, 16_000.0), (3.0, 4096.0)]
+    );
+    assert_eq!(
+        trace_be.points,
+        vec![(12.0, 25.0), (9.0, -10.0), (6.0, 500.0), (3.0, 128.0)]
+    );
+}
+
+#[test]
+fn bruker_qnmr_synthetic_spectrum_integrates_and_reads_from_directory() {
+    let size = 4096usize;
+    let mhz = 600.13_f64;
+    let offset = 12.0_f64;
+    let width_ppm = 12.0_f64;
+    let sweep_hz = width_ppm * mhz;
+    let sfo1 = mhz + (offset * mhz - sweep_hz / 2.0) / 1.0e6;
+
+    let mut data_1r = Vec::with_capacity(size * 4);
+    for i in 0..size {
+        let ppm = offset - (i as f64) * width_ppm / (size as f64);
+        let std_peak = 300_000.0 / (1.0 + ((ppm - 6.08) / 0.004).powi(2));
+        let smp_peak = 100_000.0 / (1.0 + ((ppm - 7.50) / 0.004).powi(2));
+        let y = (std_peak + smp_peak).round() as i32;
+        data_1r.extend_from_slice(&y.to_le_bytes());
+    }
+
+    let acqus = format!(
+        "##TITLE= qNMR\n##$INSTRUM= <Avance NEO 600>\n##$NUC1= <1H>\n##$PULPROG= <zg30>\n\
+         ##$SOLVENT= <DMSO>\n##$NS= 32\n##$SW_h= {sweep_hz}\n##$SFO1= {sfo1}\n\
+         $$ 2026-08-07 10:00:00.000 +0800  user@host\n"
+    );
+    let procs = format!(
+        "##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 0\n##$OFFSET= {offset}\n\
+         ##$SF= {mhz}\n##$SI= {size}\n##$SW_p= {sweep_hz}\n##END=\n"
+    );
+
+    let reading = read_pdata(Some(acqus.as_bytes()), procs.as_bytes(), &data_1r).unwrap();
+    assert_eq!(reading.technique, Technique::Nmr);
+    assert_eq!(reading.vendor_format, VendorFormat::BrukerNmr);
+    assert_eq!(reading.method.nucleus.as_deref(), Some("1H"));
+    assert_eq!(reading.method.frequency_mhz, Some(mhz));
+    assert_eq!(reading.method.solvents, vec!["DMSO"]);
+    assert_eq!(reading.method.scans, Some(32));
+
+    let pts = &reading.traces[0].points;
+    assert!((pts[0].0 - 12.0).abs() < 1e-6);
+    assert!(pts[0].0 > pts[size - 1].0);
+
+    let areas = extract_integrals(
+        b"7.56 7.44\n6.14 6.02\n",
+        pdata(Some(acqus.as_bytes()), procs.as_bytes(), &data_1r),
+    )
+    .unwrap();
+    let (smp_area, std_area) = (areas[0].area, areas[1].area);
+    assert_eq!(std_area, 1.0);
+    assert!((std_area / smp_area - 3.0).abs() < 0.05);
+
+    let titled = read_files(&[
+        ("1/acqus", acqus.as_bytes()),
+        ("1/pdata/1/procs", procs.as_bytes()),
+        ("1/pdata/1/1r", &data_1r),
+        ("1/pdata/1/title", b"TBP-260474-Q\nsecond line\n"),
+    ])
+    .unwrap();
+    assert_eq!(titled.sample_name.as_deref(), Some("TBP-260474-Q"));
+    assert_eq!(titled.traces[0].points.len(), size);
+}
+
+#[test]
+fn openlab_acaml_rx_and_dx_extract_metadata_peaks_and_signals() {
+    let acaml = build_acaml(
+        &[
+            ("B1", "Blank", "Blank", "1601-01-01T00:00:00Z", "Aborted"),
+            (
+                "S1",
+                "  TBP-250401 ",
+                "Sample",
+                "2025-04-01T04:21:26.904Z",
+                "Completed",
+            ),
+        ],
+        "chemist1",
+    );
+
+    let parsed = parse_acaml(&acaml).unwrap();
+    assert_eq!(parsed.injections.len(), 2);
+    assert!(parsed.logins.contains("chemist1"));
+    assert_eq!(parsed.injections[0].acquired_utc, None);
+    assert_eq!(parsed.injections[0].status.as_deref(), Some("Aborted"));
+    assert_eq!(parsed.injections[1].data_file.as_deref(), Some("S1"));
+    assert_eq!(
+        parsed.injections[1].sample_name.as_deref(),
+        Some("TBP-250401")
+    );
+    assert_eq!(
+        parsed.injections[1].acquired_utc.as_deref(),
+        Some("2025-04-01T04:21:26.904Z")
+    );
+    assert_eq!(parsed.injections[1].status.as_deref(), Some("Completed"));
+    assert_eq!(parsed.injections[1].result_file.as_deref(), Some("S1.rx"));
+    assert_eq!(parsed.injections[1].injection_volume_ul, Some(1.5));
+
+    let acaml_str = std::str::from_utf8(&acaml).unwrap();
+    let mut acaml_utf16 = vec![0xFF, 0xFE];
+    acaml_utf16.extend(acaml_str.encode_utf16().flat_map(u16::to_le_bytes));
+    assert_eq!(parse_acaml(&acaml_utf16).unwrap(), parsed);
+
+    let rx = build_rx(
+        &[
+            (5.1204, 796.836, 61.919, 42.1256, "TBP-250401"),
+            (2.38078, 203.164, 38.081, 1.5, "乙醇"),
+        ],
+        "SYSTEM",
+    );
+    let peaks = parse_rx_peaks(&rx).unwrap();
+    assert_eq!(peaks.len(), 2);
+    assert_eq!(
+        (
+            peaks[0].rt_min,
+            peaks[0].area,
+            peaks[0].area_pct,
+            peaks[0].compound.as_deref()
+        ),
+        (Some(2.381), Some(203.164), Some(38.08), Some("乙醇"))
+    );
+    assert_eq!(
+        (peaks[1].rt_min, peaks[1].compound.as_deref()),
+        (Some(5.12), Some("TBP-250401"))
+    );
+
+    let dx = build_dx(
+        "TBP-250401",
+        &[10.0, 25.0, 5.0],
+        2.0,
+        "DAD1A,Sig=254.0,4.0 Ref=off",
+        "mAU",
+    );
+    let dx_info = read_dx(&dx).unwrap();
+    assert_eq!(dx_info.sample_name.as_deref(), Some("TBP-250401"));
+    assert_eq!(dx_info.method.name.as_deref(), Some("HPLC_DAD_254.amx"));
+    assert_eq!(dx_info.method.wavelength_nm, Some(254.0));
+    assert_eq!(dx_info.traces.len(), 1);
+    assert_eq!(dx_info.traces[0].y_unit, "mAU");
+    assert_eq!(
+        dx_info.traces[0].points,
+        vec![(0.0, 20.0), (0.5, 50.0), (1.0, 10.0)]
+    );
+
+    let snapshot_dx = build_dx("SNAP", &[1.0, 2.0], 1.0, "FID1A", "pA");
+    let combined = read_files(&[
+        ("R.rslt/R.acaml", &acaml),
+        ("R.rslt/S1.rx", &rx),
+        ("R.rslt/S1.dx", &dx),
+        ("R.rslt/snapshot-01.dx", &snapshot_dx),
+    ])
+    .unwrap();
+    assert_eq!(combined.vendor_format, VendorFormat::OpenLabAcaml);
+    assert_eq!(combined.sample_name.as_deref(), Some("TBP-250401"));
+    assert_eq!(combined.method.wavelength_nm, Some(254.0));
+    assert_eq!(combined.peaks.len(), 2);
+    assert_eq!(combined.traces.len(), 1);
+    assert_eq!(combined.traces[0].points[1], (0.5, 50.0));
+
+    let mut corrupt_rx = rx.clone();
+    let mid = corrupt_rx.len() / 2;
+    corrupt_rx[mid] ^= 0xFF;
+    assert!(matches!(
+        parse_rx_peaks(&corrupt_rx),
+        Err(Error::Invalid {
+            format: VendorFormat::OpenLabRx,
+            kind: Kind::Malformed(_),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn detect_identifies_formats_by_magic_bytes_and_filenames() {
+    let acaml = build_acaml(
+        &[("S1", "TBP-1", "Sample", "2026-01-01T00:00:00Z", "Completed")],
+        "SYSTEM",
+    );
+    let rx = build_rx(&[(1.0, 100.0, 100.0, 10.0, "A")], "SYSTEM");
+    let dx = build_dx("TBP-1", &[1.0, 2.0], 1.0, "FID1A", "pA");
+    let acqus = b"##TITLE= Parameter file, TopSpin 4.5.0\n##$NUC1= <1H>\n";
+
+    assert_eq!(detect(None, &acaml), VendorFormat::OpenLabAcaml);
+    assert_eq!(detect(None, &rx), VendorFormat::OpenLabRx);
+    assert_eq!(detect(None, &dx), VendorFormat::OpenLabDx);
+    assert_eq!(detect(None, acqus), VendorFormat::BrukerNmr);
+    assert_eq!(
+        detect(Some("exp/1/pdata/1/1r"), &[0, 0, 0, 1]),
+        VendorFormat::BrukerNmr
+    );
+
+    let mut finnigan = vec![0x01, 0xA1];
+    for ch in "Finnigan".encode_utf16() {
+        finnigan.extend_from_slice(&ch.to_le_bytes());
+    }
+    assert_eq!(detect(None, &finnigan), VendorFormat::ThermoRaw);
+    assert_eq!(
+        detect(None, b"Mestrelab Research S.L.\xf1\xe2\xd3\xc4"),
+        VendorFormat::MestReNova
+    );
+    assert_eq!(detect(None, b"SignHdr\0extra"), VendorFormat::ChromeleonRaw);
+    assert_eq!(detect(None, b"CDF\x01\x00\x00"), VendorFormat::AndiCdf);
+    assert_eq!(detect(Some("TBP-1.spa"), b""), VendorFormat::OmnicSpa);
+    assert_eq!(detect(Some("TBP-1.all"), b"200 0.1"), VendorFormat::UvText);
+    assert_eq!(detect(None, b"random bytes"), VendorFormat::Unknown);
+    assert_eq!(detect(Some("q.SP2"), b"x"), VendorFormat::UvSpe);
+    let emoji_member = build_zip(&[("\u{1F9EA}.x", b"hello", false)]);
+    assert_eq!(
+        detect(Some("archive.zip"), &emoji_member),
+        VendorFormat::Unknown
+    );
+
+    for (name, data, format) in [
+        (
+            "a.mnova",
+            &b"Mestrelab Research S.L.\xf1\xe2\xd3\xc4"[..],
+            VendorFormat::MestReNova,
+        ),
+        (
+            "run.d/sample_info.xml",
+            b"<x/>",
+            VendorFormat::AgilentMassHunter,
+        ),
+        (
+            "odd.bin",
+            &sequency_instruments::ole::OLE_MAGIC[..],
+            VendorFormat::Ole2,
+        ),
+        ("q.spe", b"too short", VendorFormat::UvSpe),
+    ] {
+        assert_eq!(detect(Some(name), data), format, "{name}");
+        let err = read(Some(name), data).unwrap_err();
+        assert!(
+            matches!(err, sequency_instruments::Error::Invalid { format: f, .. } if f == format),
+            "{name}: {err}"
+        );
+    }
+    assert!(matches!(
+        read(Some("notes.bin"), b"random bytes"),
+        Err(sequency_instruments::Error::Unrecognized)
+    ));
+
+    let reading = read(Some("R.acaml"), &acaml).unwrap();
+    let json = serde_json::to_string(&reading).unwrap();
+    let roundtrip: sequency_instruments::InstrumentReading = serde_json::from_str(&json).unwrap();
+    assert_eq!(roundtrip, reading);
+}
+
+#[test]
+fn min_max_bins_keep_sharp_peaks() {
+    let points: Vec<(f64, f64)> = (0..1000)
+        .map(|i| {
+            let x = f64::from(i) * 0.01;
+            let y = match i {
+                350 => 950.0,
+                351 => -120.0,
+                720 => 420.0,
+                _ => (x * 0.5).sin(),
+            };
+            (x, y)
+        })
+        .collect();
+    let binned = minmax_bins(&points, 50);
+    assert!(binned.len() <= 100);
+    let ys = binned.iter().map(|p| p.1);
+    assert_eq!(ys.clone().fold(f64::NEG_INFINITY, f64::max), 950.0);
+    assert_eq!(ys.fold(f64::INFINITY, f64::min), -120.0);
+    assert!(binned.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    assert!(minmax_bins(&points, 0).is_empty());
+    assert_eq!(minmax_bins(&points[..5], 10).len(), 5);
+}
+
+#[test]
+fn bruker_19f_negative_offset_float64_and_validation_errors() {
+    let acqus = b"##TITLE= 19F\n##$NUC1= <19F>\n##$PULPROG= <zgfhigqn.2>\n##$SOLVENT= <CDCl3>\n";
+    let procs = b"##$BYTORDP= 1\n##$DTYPP= 2\n##$NC_proc= -1\n##$OFFSET= -50\n##$SF= 564.6\n##$SI= 3\n##$SW_p= 56460\n";
+    let raw_f64 = [100.0_f64, -20.0_f64, 50.0_f64];
+    let data_1r: Vec<u8> = raw_f64.iter().flat_map(|v| v.to_be_bytes()).collect();
+
+    let reading = read_pdata(Some(acqus), procs, &data_1r).unwrap();
+    assert_eq!(reading.method.nucleus.as_deref(), Some("19F"));
+    let pts = &reading.traces[0].points;
+    assert_eq!(pts.len(), 3);
+    assert!((pts[0].0 - (-50.0)).abs() < 1e-9);
+    assert!((pts[0].1 - 50.0).abs() < 1e-9);
+    assert!(pts[1].0 < pts[0].0);
+
+    assert!(matches!(
+        read_pdata(None, procs, &[0u8; 8]),
+        Err(Error::Invalid {
+            format: VendorFormat::BrukerNmr,
+            ..
+        })
+    ));
+    assert!(matches!(
+        read_pdata(None, procs, &[0u8; 7]),
+        Err(Error::Invalid {
+            format: VendorFormat::BrukerNmr,
+            ..
+        })
+    ));
+    assert!(matches!(
+        read_pdata(None, b"##$BYTORDP= 9\n##$DTYPP= 2\n##$SI= 3\n", &data_1r),
+        Err(Error::Invalid {
+            format: VendorFormat::BrukerNmr,
+            ..
+        })
+    ));
+    assert!(matches!(
+        read(Some("exp/1/pdata/1/1r"), &data_1r),
+        Err(Error::Invalid {
+            format: VendorFormat::BrukerNmr,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn openlab_dx_decodes_chemstation_130_single_delta_and_181_double_delta() {
+    let mut ch130 = chemstation_ch(
+        b"130",
+        0.5,
+        &[
+            (0x35A, "TBP-130"),
+            (0x104C, "mAU"),
+            (0x1075, "VWD1A, Wavelength=210 nm"),
+        ],
+    );
+    ch130.extend_from_slice(&[0x10, 3]);
+    ch130.extend_from_slice(&i16::MIN.to_be_bytes());
+    ch130.extend_from_slice(&1000i32.to_be_bytes());
+    ch130.extend_from_slice(&200i16.to_be_bytes());
+    ch130.extend_from_slice(&(-400i16).to_be_bytes());
+    ch130.push(0x00);
+
+    let dx130 = build_zip(&[("chan1.CH", &ch130, true)]);
+    let info130 = read_dx(&dx130).unwrap();
+    assert_eq!(info130.sample_name.as_deref(), Some("TBP-130"));
+    assert_eq!(info130.method.wavelength_nm, Some(210.0));
+    assert_eq!(
+        info130.traces[0].points,
+        vec![(0.0, 500.0), (0.5, 600.0), (1.0, 400.0)]
+    );
+
+    let mut ch181 = chemstation_ch(b"181", 1.0, &[(0x104C, "pA")]);
+    ch181.extend_from_slice(&i16::MAX.to_be_bytes());
+    ch181.extend_from_slice(&0i16.to_be_bytes());
+    ch181.extend_from_slice(&100i32.to_be_bytes());
+    ch181.extend_from_slice(&10i16.to_be_bytes());
+    ch181.extend_from_slice(&5i16.to_be_bytes());
+
+    let dx181 = build_zip(&[("fid1.CH", &ch181, false)]);
+    let info181 = read_dx(&dx181).unwrap();
+    assert_eq!(info181.traces[0].y_unit, "pA");
+    assert_eq!(
+        info181.traces[0].points,
+        vec![(0.0, 100.0), (0.5, 110.0), (1.0, 125.0)]
+    );
+}
+
+#[test]
+fn utf16le_masking_in_shared_cleaner_never_produces_u5858() {
+    use sequency_instruments::written::{self, measure};
+
+    let xml = "<?xml version=\"1.0\" encoding=\"utf-16\"?><Root><RunOperator>\u{5f20}\u{4f1f}</RunOperator></Root>";
+    let mut xml_bytes = b"\xff\xfe".to_vec();
+    xml_bytes.extend_from_slice(&encode_utf16le(xml));
+    let zip = build_zip(&[("method.xml", &xml_bytes, false)]);
+    let result = written::clean(&[("run.rslt/S1.amx", zip.as_slice())])
+        .expect("OpenLab UTF-16LE XML should clean");
+    let cleaned = result[0]
+        .changed
+        .as_deref()
+        .expect("UTF-16LE operator should be masked");
+    let expected = encode_utf16le("<RunOperator>XX</RunOperator>");
+    assert!(cleaned.windows(expected.len()).any(|w| w == expected));
+    let han_5858 = encode_utf16le("\u{5858}");
+    assert!(!cleaned.windows(han_5858.len()).any(|w| w == han_5858));
+    let diffs = measure::changed(&[measure::Shipped {
+        path: "run.rslt/S1.amx",
+        lab: zip.as_slice(),
+        copy: Some(cleaned),
+    }])
+    .expect("measure::changed should succeed on UTF-16LE masked output");
+    assert!(diffs.is_empty(), "unexpected measure diffs: {diffs:?}");
+}

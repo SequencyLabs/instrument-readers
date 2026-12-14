@@ -1,0 +1,34 @@
+pub(super) const CHROMELEON: &str = r#"(?-u)((?:Name|Url|Filename|<UserName value)=")([^"]*)(")"#;
+pub(super) const PERSONAL: &str = r#"(?i-u)user|operator|owner|creator|login|submitter|analyst|(?:\b|_)sign(?:ed|er|ature)|(?-i:[a-z]Sign(?:ed|er|ature))"#;
+pub(super) const MFX_FILE: &str =
+    r#"(?-u)(<File Path=")([^"]+)(" IdentifierAlgorithm="MD5" Identifier=")([0-9a-fA-F]{32})(")"#;
+pub(super) const ANDI: &[&[u8]] = &[b"operator_name", b"dataset_owner"];
+
+#[cfg(test)]
+mod tests {
+    use super::PERSONAL;
+
+    #[test]
+    fn a_signer_or_a_signature_names_a_person_and_a_signal_or_a_design_does_not() {
+        let personal = regex::bytes::Regex::new(PERSONAL).unwrap_or_else(|e| panic!("{e}"));
+        for named in [
+            "Signer=",
+            "signature: ",
+            "SignedBy=\"",
+            "ReviewSigner",
+            "approval_signature",
+            "Operator Name: ",
+        ] {
+            assert!(personal.is_match(named.as_bytes()), "{named}");
+        }
+        for unnamed in [
+            "Signal Name: ",
+            "SIGNAL",
+            "Design=",
+            "Designer=",
+            "signal_id",
+        ] {
+            assert!(!personal.is_match(unnamed.as_bytes()), "{unnamed}");
+        }
+    }
+}

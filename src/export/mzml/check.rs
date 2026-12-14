@@ -1,0 +1,456 @@
+use roxmltree::{Document, Node, NodeType, ParsingOptions};
+
+use super::cv::{self, Value};
+use super::{
+    CV_MS, CV_UO, DATA_PROCESSING_ID, DECLARATION, INSTRUMENT_CONFIGURATION_ID, NAMESPACE,
+    SOFTWARE_ID, SOFTWARE_VERSION, SOURCE_FILE_ID, SOURCE_LOCATION, Withheld, base64,
+};
+use crate::export::id::ExportId;
+
+pub(crate) const MAX_DOCUMENT_BYTES: usize = u32::MAX as usize;
+
+fn fail<T>(at: usize, why: &'static str) -> Result<T, Withheld> {
+    Err(Withheld::SelfCheck { at, why })
+}
+
+pub(crate) fn check(xml: &[u8], id: &ExportId) -> Result<Vec<usize>, Withheld> {
+    if xml.len() > MAX_DOCUMENT_BYTES {
+        return Err(Withheld::TooLarge);
+    }
+    if !xml.starts_with(DECLARATION.as_bytes()) {
+        return fail(0, "the declaration is not the writer's");
+    }
+    if let Some(at) = xml
+        .iter()
+        .position(|&b| b != b'\n' && !(0x20..=0x7e).contains(&b))
+    {
+        return fail(at, "a byte is not printable ASCII");
+    }
+    if let Some(at) = memchr::memchr(b'&', xml) {
+        return fail(at, "an entity or character reference");
+    }
+    if let Some(at) = memchr::memmem::find(xml, b"<!") {
+        return fail(at, "a comment, CDATA section or DTD");
+    }
+    if let Some(at) = memchr::memmem::find(&xml[DECLARATION.len()..], b"<?") {
+        return fail(
+            DECLARATION.len() + at,
+            "a processing instruction or second declaration",
+        );
+    }
+    let Ok(text) = std::str::from_utf8(xml) else {
+        return fail(0, "not UTF-8");
+    };
+    let Ok(doc) = Document::parse_with_options(
+        text,
+        ParsingOptions {
+            allow_dtd: false,
+            ..ParsingOptions::default()
+        },
+    ) else {
+        return fail(0, "not well-formed XML");
+    };
+    let mut ctx = Context {
+        run_id: id.as_str(),
+        chromatograms: Vec::new(),
+        array_len: 0,
+        arrays: Vec::new(),
+    };
+    for node in doc.root().children() {
+        ctx.node(node, "")?;
+    }
+    Ok(ctx.chromatograms)
+}
+
+#[derive(Clone, Copy)]
+enum Rule {
+    Literal(&'static str),
+    Count,
+    Index,
+    Run,
+    Source,
+    ChromatogramId,
+}
+
+const COUNT: (&str, Rule) = ("count", Rule::Count);
+
+fn attributes(name: &str) -> &'static [(&'static str, Rule)] {
+    match name {
+        "mzML" => &[("version", Rule::Literal("1.1.0"))],
+        "cvList"
+        | "sourceFileList"
+        | "softwareList"
+        | "instrumentConfigurationList"
+        | "dataProcessingList"
+        | "binaryDataArrayList" => &[COUNT],
+        "spectrumList" | "chromatogramList" => &[
+            COUNT,
+            (
+                "defaultDataProcessingRef",
+                Rule::Literal(DATA_PROCESSING_ID),
+            ),
+        ],
+        "sourceFile" => &[
+            ("id", Rule::Source),
+            ("name", Rule::Source),
+            ("location", Rule::Literal(SOURCE_LOCATION)),
+        ],
+        "software" => &[
+            ("id", Rule::Literal(SOFTWARE_ID)),
+            ("version", Rule::Literal(SOFTWARE_VERSION)),
+        ],
+        "instrumentConfiguration" => &[("id", Rule::Literal(INSTRUMENT_CONFIGURATION_ID))],
+        "dataProcessing" => &[("id", Rule::Literal(DATA_PROCESSING_ID))],
+        "processingMethod" => &[
+            ("order", Rule::Literal("1")),
+            ("softwareRef", Rule::Literal(SOFTWARE_ID)),
+        ],
+        "run" => &[
+            ("id", Rule::Run),
+            (
+                "defaultInstrumentConfigurationRef",
+                Rule::Literal(INSTRUMENT_CONFIGURATION_ID),
+            ),
+            ("defaultSourceFileRef", Rule::Source),
+        ],
+        "chromatogram" => &[
+            ("index", Rule::Index),
+            ("id", Rule::ChromatogramId),
+            ("defaultArrayLength", Rule::Count),
+        ],
+        "binaryDataArray" => &[("encodedLength", Rule::Count)],
+        _ => &[],
+    }
+}
+
+fn children(parent: &str) -> &'static [&'static str] {
+    match parent {
+        "" => &["mzML"],
+        "mzML" => &[
+            "cvList",
+            "fileDescription",
+            "softwareList",
+            "instrumentConfigurationList",
+            "dataProcessingList",
+            "run",
+        ],
+        "cvList" => &["cv"],
+        "fileDescription" => &["fileContent", "sourceFileList"],
+        "sourceFileList" => &["sourceFile"],
+        "softwareList" => &["software"],
+        "instrumentConfigurationList" => &["instrumentConfiguration"],
+        "dataProcessingList" => &["dataProcessing"],
+        "dataProcessing" => &["processingMethod"],
+        "run" => &["spectrumList", "chromatogramList"],
+        "chromatogramList" => &["chromatogram"],
+        "chromatogram" => &["cvParam", "binaryDataArrayList"],
+        "binaryDataArrayList" => &["binaryDataArray"],
+        "binaryDataArray" => &["cvParam", "binary"],
+        "fileContent"
+        | "sourceFile"
+        | "software"
+        | "instrumentConfiguration"
+        | "processingMethod" => &["cvParam"],
+        _ => &[],
+    }
+}
+
+fn counted(list: &str) -> Option<&'static str> {
+    Some(match list {
+        "cvList" => "cv",
+        "sourceFileList" => "sourceFile",
+        "softwareList" => "software",
+        "instrumentConfigurationList" => "instrumentConfiguration",
+        "dataProcessingList" => "dataProcessing",
+        "spectrumList" => "spectrum",
+        "chromatogramList" => "chromatogram",
+        "binaryDataArrayList" => "binaryDataArray",
+        _ => return None,
+    })
+}
+
+fn unsigned(text: &str) -> Option<usize> {
+    let ok = (1..=10).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0'));
+    ok.then(|| text.parse().ok()).flatten()
+}
+
+fn decimal(text: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let body = text.strip_prefix('-').unwrap_or(text);
+    match body.split_once('.') {
+        Some((whole, frac)) => digits(whole) && digits(frac),
+        None => digits(body),
+    }
+}
+
+struct Context<'a> {
+    run_id: &'a str,
+    chromatograms: Vec<usize>,
+    array_len: usize,
+    arrays: Vec<&'static str>,
+}
+
+impl Context<'_> {
+    fn node(&mut self, node: Node<'_, '_>, parent: &str) -> Result<(), Withheld> {
+        let at = node.range().start;
+        match node.node_type() {
+            NodeType::Element => self.element(node, parent),
+            NodeType::Text if parent == "binary" => Ok(()),
+            NodeType::Text => {
+                if node
+                    .text()
+                    .unwrap_or_default()
+                    .bytes()
+                    .all(|b| b == b'\n' || b == b' ')
+                {
+                    Ok(())
+                } else {
+                    fail(at, "text outside a binary array")
+                }
+            }
+            NodeType::Comment => fail(at, "a comment"),
+            NodeType::PI => fail(at, "a processing instruction"),
+            NodeType::Root => fail(at, "a second root"),
+        }
+    }
+
+    fn element(&mut self, node: Node<'_, '_>, parent: &str) -> Result<(), Withheld> {
+        let at = node.range().start;
+        let name = node.tag_name().name();
+        if node.tag_name().namespace() != Some(NAMESPACE) {
+            return fail(at, "an element outside the mzML namespace");
+        }
+        let mut namespaces = node.namespaces();
+        if !matches!(namespaces.next(), Some(ns) if ns.name().is_none() && ns.uri() == NAMESPACE)
+            || namespaces.next().is_some()
+        {
+            return fail(at, "a namespace declaration but the default mzML one");
+        }
+        if !children(parent).contains(&name) {
+            return fail(at, "an element out of place");
+        }
+        if node.attributes().any(|a| a.namespace().is_some()) {
+            return fail(at, "an attribute in a namespace");
+        }
+        match name {
+            "cvParam" => self.cv_param(node)?,
+            "cv" => cv_entry(node)?,
+            _ => self.attributes(node, name)?,
+        }
+        if let Some(child) = counted(name) {
+            let n = node
+                .children()
+                .filter(|c| c.is_element() && c.tag_name().name() == child)
+                .count();
+            if node.attribute("count").and_then(unsigned) != Some(n) {
+                return fail(at, "a count differs from the list's length");
+            }
+        }
+        if name == "chromatogram" {
+            self.array_len = node
+                .attribute("defaultArrayLength")
+                .and_then(unsigned)
+                .unwrap_or_default();
+            self.arrays.clear();
+        }
+        if name == "binaryDataArray" {
+            self.binary_array(node)?;
+        }
+        for child in node.children() {
+            self.node(child, name)?;
+        }
+        if name != "chromatogram" {
+            return Ok(());
+        }
+        if self.arrays != [cv::TIME_ARRAY.accession, cv::INTENSITY_ARRAY.accession] {
+            return fail(at, "a chromatogram lacks its pair of arrays");
+        }
+        self.chromatograms.push(self.array_len);
+        Ok(())
+    }
+
+    fn attributes(&self, node: Node<'_, '_>, name: &str) -> Result<(), Withheld> {
+        let at = node.range().start;
+        let rules = attributes(name);
+        for attr in node.attributes() {
+            let Some(&(_, rule)) = rules.iter().find(|(n, _)| *n == attr.name()) else {
+                return fail(at, "an attribute the writer does not write");
+            };
+            let value = attr.value();
+            let ok = match rule {
+                Rule::Literal(lit) => value == lit,
+                Rule::Count => unsigned(value).is_some(),
+                Rule::Index => unsigned(value) == Some(self.chromatograms.len()),
+                Rule::Run => value == self.run_id,
+                Rule::Source => value == SOURCE_FILE_ID,
+                Rule::ChromatogramId => {
+                    value.strip_prefix("chromatogram=").and_then(unsigned)
+                        == Some(self.chromatograms.len() + 1)
+                }
+            };
+            if !ok {
+                return fail(at, "an attribute value the writer does not write there");
+            }
+        }
+        if rules.iter().any(|(n, _)| node.attribute(*n).is_none()) {
+            return fail(at, "a required attribute is missing");
+        }
+        Ok(())
+    }
+
+    fn cv_param(&self, node: Node<'_, '_>) -> Result<(), Withheld> {
+        let at = node.range().start;
+        const ALLOWED: [&str; 7] = [
+            "cvRef",
+            "accession",
+            "name",
+            "value",
+            "unitCvRef",
+            "unitAccession",
+            "unitName",
+        ];
+        if node.attributes().any(|a| !ALLOWED.contains(&a.name())) {
+            return fail(at, "a cvParam attribute the writer does not write");
+        }
+        let Some(term) = node.attribute("accession").and_then(cv::term) else {
+            return fail(at, "an accession not in the writer's table");
+        };
+        if node.attribute("name") != Some(term.name)
+            || node.attribute("cvRef") != Some(term.cv_ref())
+        {
+            return fail(at, "a cvParam name or cvRef differs from its accession's");
+        }
+        let value_ok = match (term.value, node.attribute("value")) {
+            (Value::None, None | Some("")) => true,
+            (Value::Number, Some(v)) => decimal(v),
+            _ => false,
+        };
+        if !value_ok {
+            return fail(at, "a cvParam value is not what its term takes");
+        }
+        match (
+            node.attribute("unitAccession"),
+            node.attribute("unitName"),
+            node.attribute("unitCvRef"),
+        ) {
+            (None, None, None) => Ok(()),
+            (Some(acc), Some(name), Some(cv_ref)) => match cv::unit(acc) {
+                Some(u) if u.name == name && u.cv_ref() == cv_ref => Ok(()),
+                _ => fail(at, "a unit not in the writer's table"),
+            },
+            _ => fail(at, "a partial unit"),
+        }
+    }
+
+    fn binary_array(&mut self, node: Node<'_, '_>) -> Result<(), Withheld> {
+        let at = node.range().start;
+        let params: Vec<&str> = node
+            .children()
+            .filter(|c| c.is_element() && c.tag_name().name() == "cvParam")
+            .filter_map(|c| c.attribute("accession"))
+            .collect();
+        let one_of = |terms: &[cv::Term]| {
+            let found: Vec<&'static str> = terms
+                .iter()
+                .map(|t| t.accession)
+                .filter(|a| params.contains(a))
+                .collect();
+            (found.len() == 1).then(|| found[0])
+        };
+        let (Some(_), Some(_), Some(kind)) = (
+            one_of(&[cv::FLOAT_64]),
+            one_of(&[cv::NO_COMPRESSION]),
+            one_of(&[cv::INTENSITY_ARRAY, cv::TIME_ARRAY]),
+        ) else {
+            return fail(
+                at,
+                "a binary array's terms are not one precision, compression and kind",
+            );
+        };
+        if params.len() != 3 {
+            return fail(
+                at,
+                "a binary array has a term the writer does not write there",
+            );
+        }
+        let binaries: Vec<Node<'_, '_>> = node
+            .children()
+            .filter(|c| c.is_element() && c.tag_name().name() == "binary")
+            .collect();
+        let [binary] = binaries[..] else {
+            return fail(at, "a binary array has no single binary");
+        };
+        if binary.children().any(|c| !c.is_text()) {
+            return fail(binary.range().start, "a binary holding more than text");
+        }
+        let text = binary.text().unwrap_or_default();
+        if node.attribute("encodedLength").and_then(unsigned) != Some(text.len()) {
+            return fail(
+                binary.range().start,
+                "an encodedLength differs from the base64's length",
+            );
+        }
+        let Some(bytes) = base64::decode(text.as_bytes()) else {
+            return fail(
+                binary.range().start,
+                "a binary that is not canonical base64",
+            );
+        };
+        if bytes.len() != self.array_len.saturating_mul(8) {
+            return fail(
+                binary.range().start,
+                "an array's length differs from defaultArrayLength",
+            );
+        }
+        self.arrays.push(kind);
+        Ok(())
+    }
+}
+
+fn cv_entry(node: Node<'_, '_>) -> Result<(), Withheld> {
+    let at = node.range().start;
+    let attrs: Vec<(&str, &str)> = node.attributes().map(|a| (a.name(), a.value())).collect();
+    let ok = [CV_MS, CV_UO]
+        .iter()
+        .any(|&(id, full, uri)| attrs == [("id", id), ("fullName", full), ("URI", uri)]);
+    if ok {
+        Ok(())
+    } else {
+        fail(at, "a cv entry the writer does not write")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_ascii_decimals_only() {
+        for good in ["0", "1", "-0", "12.5", "-3.25", "100000"] {
+            assert!(decimal(good), "{good}");
+        }
+        for bad in [
+            "",
+            "-",
+            ".5",
+            "5.",
+            "1e5",
+            "NaN",
+            "inf",
+            "１２",
+            "1,5",
+            "+1",
+            "0x10",
+            "NB-2401-A",
+        ] {
+            assert!(!decimal(bad), "{bad}");
+        }
+        assert_eq!(unsigned("0"), Some(0));
+        assert_eq!(unsigned("42"), Some(42));
+        for bad in ["", "01", "-1", "１", "12345678901", "4 2"] {
+            assert_eq!(unsigned(bad), None, "{bad}");
+        }
+    }
+}
