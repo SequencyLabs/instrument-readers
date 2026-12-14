@@ -1,0 +1,426 @@
+use super::*;
+
+#[test]
+fn one_d_fid_and_every_procno_decode_at_the_counts_their_headers_declare() {
+    let doc = read(&one_d()).unwrap();
+
+    let acq = doc.acquisition.as_ref().unwrap();
+    assert_eq!(acq.axes.len(), 1);
+    let axis = &acq.axes[0];
+    assert_eq!(axis.nucleus, Some(Named::Constant("1H")));
+    assert_eq!(axis.td.map(|q| q.value()), Some(Value::Int(200)));
+    assert_eq!(axis.sfo1.unwrap().as_f64(), 600.1337005);
+    assert_eq!(axis.sw_h.unwrap().as_f64(), 12335.5);
+    assert_eq!(axis.o1.unwrap().as_f64(), 3700.5);
+    assert_eq!(acq.pulse_program, Some(Named::Constant("zg30")));
+    assert_eq!(acq.solvent, Some(Named::Constant("CDCl3")));
+    assert_eq!(acq.instrument.as_deref(), Some("spect"));
+    assert_eq!(acq.temperature.unwrap().as_f64(), 298.1);
+    assert_eq!(acq.relaxation_delay(), Some(1.5));
+    let delays: Vec<f64> = acq.delays.iter().flatten().map(|d| d.as_f64()).collect();
+    assert_eq!(delays, [0.0, 1.5, 0.002, 0.0]);
+    assert_eq!(acq.group_delay.unwrap().as_f64(), 67.98);
+    assert_eq!(acq.scans.map(|q| q.value()), Some(Value::Int(16)));
+    assert_eq!(acq.acquisition_mode, Some(AcquisitionMode::Dqd));
+
+    let fid = doc.fid.as_ref().unwrap();
+    assert_eq!(fid.kind, FidKind::Fid);
+    assert_eq!(fid.rows, 1);
+    assert_eq!(fid.points_per_row, 100);
+    assert_eq!(complex(fid).len(), 100);
+    assert_eq!(fid.storage.number_type, NumberType::Int32);
+    assert_eq!(fid.storage.exponent, Some(2));
+    assert_eq!(fid.td_source, TdSource::Acqus);
+    assert_eq!(fid.storage.factor(), 4.0);
+    assert_eq!(complex(fid)[0], Complex { re: 0.0, im: 1.0 });
+    assert_eq!(
+        complex(fid)[99],
+        Complex {
+            re: 198.0,
+            im: 199.0
+        }
+    );
+
+    assert_eq!(doc.processings.len(), 2);
+    let p1 = &doc.processings[0];
+    assert_eq!(p1.procno, 1);
+    assert_eq!(p1.title.as_deref(), Some("a title\n"));
+    assert_eq!(p1.spectra.len(), 2);
+    assert_eq!(p1.spectra[0].parts, vec![Part::Imaginary]);
+    assert_eq!(p1.spectra[0].shape, vec![8]);
+    assert_eq!(p1.storage.factor(), 0.5);
+    assert_eq!(p1.spectra[0].values[7], -16.0);
+    assert_eq!(p1.spectra[1].parts, vec![Part::Real]);
+    assert_eq!(
+        p1.spectra[1].values,
+        vec![2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0]
+    );
+    assert_eq!(p1.axes[0].nucleus, Some(Named::Constant("1H")));
+    assert_eq!(p1.axes[0].offset.unwrap().as_f64(), 12.5);
+
+    let p2 = &doc.processings[1];
+    assert_eq!(p2.procno, 2);
+    assert_eq!(p2.storage.byte_order, ByteOrder::BigEndian);
+    assert_eq!(p2.storage.number_type, NumberType::Float64);
+    assert_eq!(p2.spectra.len(), 1);
+    assert_eq!(p2.spectra[0].values, vec![0.5, -1.25, 3.0, 1e9]);
+
+    assert!(doc.refused.is_empty());
+}
+
+fn two_d() -> Vec<(&'static str, Vec<u8>)> {
+    let acqus = "##$BYTORDA= 1\n##$DTYPA= 2\n##$NC= 0\n##$NUC1= <13C>\n##$PULPROG= <hsqcedetgp>\n\
+##$SOLVENT= <a lab mix>\n##$AQ_mod= 3\n##$TD= 6\n##$SFO1= 150.9\n##$GRPDLY= 76\n##END=\n";
+    let acqu2s = "##$NUC1= <1H>\n##$TD= 3\n##$FnMODE= 6\n##$SFO1= 600.1\n##END=\n";
+    let mut ser = Vec::new();
+    for row in 0..3 {
+        let mut r = f64_be((0..6).map(|k| f64::from(row * 100 + k)));
+        r.resize(1024, 0);
+        ser.extend(r);
+    }
+    let procs = "##$BYTORDP= 0\n##$DTYPP= 0\n##$NC_proc= 0\n##$SI= 8\n##$XDIM= 4\n##END=\n";
+    let proc2s = "##$SI= 4\n##$XDIM= 2\n##END=\n";
+    let (rows, cols, xr, xc): (i32, i32, i32, i32) = (4, 8, 2, 4);
+    let mut tiled = Vec::new();
+    for br in 0..rows / xr {
+        for bc in 0..cols / xc {
+            for r in 0..xr {
+                for c in 0..xc {
+                    tiled.push((br * xr + r) * cols + bc * xc + c);
+                }
+            }
+        }
+    }
+    vec![
+        ("acqus", acqus.as_bytes().to_vec()),
+        ("acqu2s", acqu2s.as_bytes().to_vec()),
+        ("ser", ser),
+        ("pdata/1/procs", procs.as_bytes().to_vec()),
+        ("pdata/1/proc2s", proc2s.as_bytes().to_vec()),
+        ("pdata/1/2rr", i32_le(tiled.iter().copied())),
+        ("pdata/1/2ri", i32_le(tiled.iter().map(|v| -v))),
+        ("pdata/1/2ir", i32_le(tiled.iter().copied())),
+        ("pdata/1/2ii", i32_le(tiled.iter().copied())),
+    ]
+}
+
+#[test]
+fn two_d_ser_rows_and_tiled_spectra_decode_in_position() {
+    let doc = read(&two_d()).unwrap();
+    let acq = doc.acquisition.as_ref().unwrap();
+    assert_eq!(acq.axes.len(), 2);
+    assert_eq!(acq.axes[1].td.map(|q| q.as_f64()), Some(3.0));
+    assert_eq!(acq.axes[1].fn_mode.map(|q| q.as_f64()), Some(6.0));
+    assert_eq!(acq.pulse_program, Some(Named::Constant("hsqcedetgp")));
+    let solvent = acq.solvent.clone().unwrap();
+    assert!(solvent.constant().is_none());
+    assert_eq!(solvent.value(), "a lab mix");
+    assert!(doc.stored().is_none());
+
+    let fid = doc.fid.as_ref().unwrap();
+    assert_eq!(fid.kind, FidKind::Ser);
+    assert_eq!(fid.rows, 3);
+    assert_eq!(fid.points_per_row, 3);
+    assert_eq!(complex(fid).len(), 9);
+    assert_eq!(
+        complex(fid)[3 + 2],
+        Complex {
+            re: 104.0,
+            im: 105.0
+        }
+    );
+    assert_eq!(
+        complex(fid)[2 * 3],
+        Complex {
+            re: 200.0,
+            im: 201.0
+        }
+    );
+
+    let p = &doc.processings[0];
+    assert_eq!(p.axes.len(), 2);
+    assert_eq!(p.spectra.len(), 4);
+    let names: Vec<Vec<Part>> = p.spectra.iter().map(|s| s.parts.clone()).collect();
+    assert_eq!(
+        names,
+        vec![
+            vec![Part::Imaginary, Part::Imaginary],
+            vec![Part::Imaginary, Part::Real],
+            vec![Part::Real, Part::Imaginary],
+            vec![Part::Real, Part::Real],
+        ]
+    );
+    for s in &p.spectra {
+        assert_eq!(s.shape, vec![4, 8]);
+        assert_eq!(s.values.len(), 32);
+    }
+    let rr = &p.spectra[3];
+    assert_eq!(rr.values, (0..32).map(f64::from).collect::<Vec<_>>());
+    let ri = &p.spectra[2];
+    assert_eq!(
+        ri.values,
+        (0..32).map(|v| -f64::from(v)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn sizes_and_storage_other_than_the_headers_declare_are_refused() {
+    let refused = |files: &[(&str, Vec<u8>)], reason: &str| {
+        let why = refusal(files);
+        assert!(why.contains(reason), "{why}");
+    };
+    let mut short = one_d();
+    short[1].1.truncate(800);
+    short[1].1.pop();
+    refused(&short, "in fid: 799 bytes is not the 1 rows of TD 200");
+
+    let mut long = one_d();
+    long[3].1.extend([0; 4]);
+    refused(&long, "bytes is not the SI points");
+
+    let mut odd = one_d();
+    odd[0].1 = ACQUS_1D.replace("TD= 200", "TD= 201").into_bytes();
+    refused(&odd, "an odd TD for complex points (AQ_mod 1 or 3)");
+
+    let mut float32 = one_d();
+    float32[0].1 = ACQUS_1D.replace("DTYPA= 0", "DTYPA= 1").into_bytes();
+    refused(&float32, "in acqus: unsupported DTYPA 1");
+
+    let mut no_type = one_d();
+    no_type[0].1 = ACQUS_1D.replace("##$DTYPA= 0\n", "").into_bytes();
+    refused(&no_type, "in acqus: missing DTYPA");
+
+    let mut no_procs = one_d();
+    no_procs.retain(|(p, _)| *p != "pdata/2/procs");
+    refused(&no_procs, "a processed spectrum with no procs");
+
+    let mut ser_alone = two_d();
+    ser_alone.retain(|(p, _)| *p != "acqu2s");
+    refused(&ser_alone, "a ser with no acqu2s");
+
+    let mut untileable = two_d();
+    untileable[4].1 = b"##$SI= 4\n##$XDIM= 3\n##END=\n".to_vec();
+    refused(&untileable, "an XDIM that does not divide SI");
+
+    let mut wide = two_d();
+    wide[4].1 = b"##$SI= 4\n##$XDIM= 8\n##END=\n".to_vec();
+    refused(&wide, "an XDIM above SI");
+
+    let mut zero = two_d();
+    zero[4].1 = b"##$SI= 4\n##$XDIM= 0\n##END=\n".to_vec();
+    refused(&zero, "an XDIM of zero on a multidimensional spectrum");
+
+    for xdim in ["0", "8"] {
+        let mut unused = two_d();
+        unused.retain(|(p, _)| !p.starts_with("pdata/1/2"));
+        unused[4].1 = format!("##$SI= 4\n##$XDIM= {xdim}\n##END=\n").into_bytes();
+        let doc = read(&unused).unwrap();
+        assert_eq!(doc.processings[0].axes.len(), 2);
+        assert!(
+            doc.refused.is_empty(),
+            "XDIM= {xdim} with no spectrum to tile"
+        );
+    }
+
+    let mut no_td = one_d();
+    no_td[0].1 = ACQUS_1D.replace("TD= 200", "TD= 0").into_bytes();
+    refused(
+        &no_td,
+        "in acqus: a TD of 0, and no acqu TD that fits the 1024-byte fid",
+    );
+
+    let mut no_mode = one_d();
+    no_mode[0].1 = ACQUS_1D.replace("##$AQ_mod= 3\n", "").into_bytes();
+    refused(&no_mode, "in acqus: missing AQ_mod");
+
+    let mut hot = one_d();
+    hot[0].1 = ACQUS_1D.replace("TE= 298.1", "TE= 5000").into_bytes();
+    refused(&hot, "in acqus: TE is outside its domain");
+}
+
+#[test]
+fn a_point_the_scaling_does_not_keep_exactly_is_refused() {
+    let acqus = |nc: i32| {
+        format!(
+            "##$AQ_mod= 3\n##$BYTORDA= 0\n##$DTYPA= 2\n##$NC= {nc}\n##$SW_h= 100\n##$TD= 2\n##END=\n"
+        )
+            .into_bytes()
+    };
+    let fid = |re: f64| [re.to_le_bytes(), 1.0_f64.to_le_bytes()].concat();
+    for (nc, re) in [
+        (1, f64::MAX),
+        (-1, f64::from_bits(1)),
+        (0, f64::NAN),
+        (0, f64::INFINITY),
+    ] {
+        let files = vec![("acqus", acqus(nc)), ("fid", fid(re))];
+        let err = refusal(&files);
+        assert!(
+            err.contains("in fid: a point its scaling exponent does not keep exactly"),
+            "{nc} {re}: {err}"
+        );
+    }
+    let kept = read(&[("acqus", acqus(-1)), ("fid", fid(f64::from_bits(2)))]).unwrap();
+    let kept = kept.fid.unwrap();
+    assert_eq!(complex(&kept)[0].re, f64::from_bits(2));
+    assert_eq!(
+        complex(&kept)[0].re * kept.storage.factor(),
+        f64::from_bits(1)
+    );
+}
+
+#[test]
+fn submatrices_untile_as_nmrglue_reorders_them() {
+    let files = vec![
+        (
+            "pdata/1/procs",
+            b"##$BYTORDP= 0\n##$DTYPP= 0\n##$SI= 9\n##$XDIM= 3\n##END=\n".to_vec(),
+        ),
+        ("pdata/1/proc2s", b"##$SI= 4\n##$XDIM= 2\n##END=\n".to_vec()),
+        ("pdata/1/2rr", i32_le(0..36)),
+    ];
+    let doc = read(&files).unwrap();
+    let nmrglue: [[i32; 9]; 4] = [
+        [0, 1, 2, 6, 7, 8, 12, 13, 14],
+        [3, 4, 5, 9, 10, 11, 15, 16, 17],
+        [18, 19, 20, 24, 25, 26, 30, 31, 32],
+        [21, 22, 23, 27, 28, 29, 33, 34, 35],
+    ];
+    let spectrum = &doc.processings[0].spectra[0];
+    assert_eq!(spectrum.shape, vec![4, 9]);
+    assert_eq!(
+        spectrum.values,
+        nmrglue
+            .as_flattened()
+            .iter()
+            .copied()
+            .map(f64::from)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn paths_ignore_case_and_separator() {
+    let upper: Vec<(String, Vec<u8>)> = one_d()
+        .into_iter()
+        .map(|(p, b)| (p.to_uppercase().replace('/', "\\"), b))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = upper
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
+    let upper_doc = read_document(&refs).unwrap();
+    assert_eq!(
+        format!("{upper_doc:?}"),
+        format!("{:?}", read(&one_d()).unwrap())
+    );
+}
+
+#[test]
+fn a_three_d_spectrum_untiles_every_axis() {
+    let (n3, n2, n1, x3, x2, x1): (i32, i32, i32, i32, i32, i32) = (2, 2, 4, 1, 2, 2);
+    let mut tiled = Vec::new();
+    for b3 in 0..n3 / x3 {
+        for b2 in 0..n2 / x2 {
+            for b1 in 0..n1 / x1 {
+                for w3 in 0..x3 {
+                    for w2 in 0..x2 {
+                        for w1 in 0..x1 {
+                            let (i3, i2, i1) = (b3 * x3 + w3, b2 * x2 + w2, b1 * x1 + w1);
+                            tiled.push((i3 * n2 + i2) * n1 + i1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let files = vec![
+        (
+            "pdata/1/procs",
+            b"##$BYTORDP= 0\n##$DTYPP= 0\n##$OFFSET= 10\n##$SF= 400\n##$SI= 4\n##$SW_p= 4000\n\
+##$XDIM= 2\n##END=\n"
+                .to_vec(),
+        ),
+        ("pdata/1/proc2s", b"##$SI= 2\n##$XDIM= 2\n##END=\n".to_vec()),
+        ("pdata/1/proc3s", b"##$SI= 2\n##$XDIM= 1\n##END=\n".to_vec()),
+        ("pdata/1/3rrr", i32_le(tiled)),
+        ("pdata/1/1r", i32_le([1, 2, 3, 4])),
+    ];
+    let doc = read(&files).unwrap();
+    assert!(doc.acquisition.is_none());
+    assert!(doc.fid.is_none());
+    let p = &doc.processings[0];
+    assert_eq!(p.axes.len(), 3);
+    assert_eq!(p.spectra.len(), 2);
+    assert_eq!(p.spectra[0].shape, vec![4]);
+    assert_eq!(p.spectra[1].parts, vec![Part::Real; 3]);
+    assert_eq!(p.spectra[1].shape, vec![2, 2, 4]);
+    assert_eq!(
+        p.spectra[1].values,
+        (0..16).map(f64::from).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn real_acquisition_modes_decode_one_point_per_value() {
+    let acqus = |mode: &str, td: u8| {
+        format!(
+            "##$AQ_mod= {mode}\n##$BYTORDA= 0\n##$DTYPA= 0\n##$SW_h= 100\n##$TD= {td}\n##END=\n"
+        )
+        .into_bytes()
+    };
+    for (mode, expected) in [("0", AcquisitionMode::Qf), ("2", AcquisitionMode::Qseq)] {
+        let doc = read(&[("acqus", acqus(mode, 3)), ("fid", i32_le([1, 2, 3]))]).unwrap();
+        assert_eq!(doc.acquisition.unwrap().acquisition_mode, Some(expected));
+        let fid = doc.fid.unwrap();
+        assert_eq!(fid.points_per_row, 3);
+        assert_eq!(fid.points, Points::Real(vec![1.0, 2.0, 3.0]));
+    }
+    let doc = read(&[("acqus", acqus("1", 4)), ("fid", i32_le([1, 2, 3, 4]))]).unwrap();
+    assert_eq!(
+        doc.acquisition.unwrap().acquisition_mode,
+        Some(AcquisitionMode::Qsim)
+    );
+    let fid = doc.fid.unwrap();
+    assert_eq!(
+        fid.points,
+        Points::Complex(vec![
+            Complex { re: 1.0, im: 2.0 },
+            Complex { re: 3.0, im: 4.0 }
+        ])
+    );
+    for code in ["4", "-1", "7"] {
+        let files = [("acqus", acqus(code, 2)), ("fid", i32_le([1, 2]))];
+        let why = refusal(&files);
+        assert!(
+            why.contains(&format!("in acqus: unsupported AQ_mod {code}")),
+            "{code}: {why}"
+        );
+    }
+}
+
+#[test]
+fn a_td_of_zero_takes_acqu_td_only_when_it_fits() {
+    let acqus = ACQUS_1D.replace("TD= 200", "TD= 0");
+    let mut files = one_d();
+    files[0].1 = acqus.clone().into_bytes();
+    files.push(("acqu", b"##$TD= 200\n##END=\n".to_vec()));
+    let doc = read(&files).unwrap();
+    let fid = doc.fid.as_ref().unwrap();
+    assert_eq!(fid.td_source, TdSource::Acqu);
+    assert_eq!(fid.td, 200);
+    assert_eq!(fid.points_per_row, 100);
+    assert!(reason(&doc, 10).is_none());
+
+    files.last_mut().unwrap().1 = b"##$TD= 300\n##END=\n".to_vec();
+    let doc = read(&files).unwrap();
+    assert!(doc.fid.is_none());
+    assert!(matches!(reason(&doc, 1), Some(r) if r.to_string().contains("a TD of 0")));
+    assert_eq!(doc.processings.len(), 2);
+    assert_eq!(doc.processings[0].spectra.len(), 2);
+}
+
+fn reason(doc: &BrukerDocument, file: u32) -> Option<&sequency_instruments::Error> {
+    let refused = doc.refused.iter().find(|f| f.file == FileIndex(file));
+    refused.map(|f| &f.error)
+}

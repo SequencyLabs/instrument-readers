@@ -1,0 +1,93 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Value {
+    None,
+    Number,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Term {
+    pub(crate) accession: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) value: Value,
+}
+
+impl Term {
+    pub(crate) fn cv_ref(self) -> &'static str {
+        if self.accession.starts_with("UO:") {
+            "UO"
+        } else {
+            "MS"
+        }
+    }
+}
+
+const fn flag(accession: &'static str, name: &'static str) -> Term {
+    Term {
+        accession,
+        name,
+        value: Value::None,
+    }
+}
+
+const fn number(accession: &'static str, name: &'static str) -> Term {
+    Term {
+        accession,
+        name,
+        value: Value::Number,
+    }
+}
+
+pub(crate) const ABSORPTION_CHROMATOGRAM: Term = flag("MS:1000812", "absorption chromatogram");
+pub(crate) const DETECTION_WAVELENGTH: Term = number("MS:1004058", "detection wavelength");
+
+pub(crate) const INTENSITY_ARRAY: Term = flag("MS:1000515", "intensity array");
+pub(crate) const TIME_ARRAY: Term = flag("MS:1000595", "time array");
+pub(crate) const FLOAT_64: Term = flag("MS:1000523", "64-bit float");
+pub(crate) const NO_COMPRESSION: Term = flag("MS:1000576", "no compression");
+
+pub(crate) const SCAN_NUMBER_NATIVE_ID: Term =
+    flag("MS:1000776", "scan number only nativeID format");
+pub(crate) const THERMO_RAW_FORMAT: Term = flag("MS:1000563", "Thermo RAW format");
+pub(crate) const WATERS_RAW_FORMAT: Term = flag("MS:1000526", "Waters raw format");
+pub(crate) const MASSHUNTER_FORMAT: Term = flag("MS:1001509", "Agilent MassHunter format");
+pub(crate) const CUSTOM_SOFTWARE: Term = flag("MS:1000799", "custom unreleased software tool");
+pub(crate) const CONVERSION_TO_MZML: Term = flag("MS:1000544", "Conversion to mzML");
+
+pub(crate) const INSTRUMENT_MODEL: Term = flag("MS:1000031", "instrument model");
+pub(crate) const THERMO_MODEL: Term =
+    flag("MS:1000483", "Thermo Fisher Scientific instrument model");
+pub(crate) const WATERS_MODEL: Term = flag("MS:1000126", "Waters instrument model");
+pub(crate) const AGILENT_MODEL: Term = flag("MS:1000490", "Agilent instrument model");
+
+pub(crate) const MINUTE: Term = flag("UO:0000031", "minute");
+pub(crate) const ABSORBANCE_UNIT: Term = flag("UO:0000269", "absorbance unit");
+pub(crate) const NANOMETER: Term = flag("UO:0000018", "nanometer");
+
+pub(crate) const TERMS: &[Term] = &[
+    ABSORPTION_CHROMATOGRAM,
+    DETECTION_WAVELENGTH,
+    INTENSITY_ARRAY,
+    TIME_ARRAY,
+    FLOAT_64,
+    NO_COMPRESSION,
+    SCAN_NUMBER_NATIVE_ID,
+    THERMO_RAW_FORMAT,
+    WATERS_RAW_FORMAT,
+    MASSHUNTER_FORMAT,
+    CUSTOM_SOFTWARE,
+    CONVERSION_TO_MZML,
+    INSTRUMENT_MODEL,
+    THERMO_MODEL,
+    WATERS_MODEL,
+    AGILENT_MODEL,
+];
+
+pub(crate) const UNITS: &[Term] = &[MINUTE, ABSORBANCE_UNIT, NANOMETER];
+
+pub(crate) fn term(accession: &str) -> Option<Term> {
+    TERMS.iter().copied().find(|t| t.accession == accession)
+}
+
+pub(crate) fn unit(accession: &str) -> Option<Term> {
+    UNITS.iter().copied().find(|t| t.accession == accession)
+}

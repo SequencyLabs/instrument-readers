@@ -1,0 +1,46 @@
+[package]
+name = "sequency-instruments-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sequency-instruments = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "read"
+path = "fuzz_targets/read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_files"
+path = "fuzz_targets/read_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "written"
+path = "fuzz_targets/written.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "export"
+path = "fuzz_targets/export.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,64 @@
+[package]
+name = "sequency-instruments"
+version = "2.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust readers for analytical chemistry instrument files: HPLC, LC-MS, NMR, IR and UV data from Shimadzu, Agilent, Bruker, Thermo, Waters, Mestrelab, Chromeleon, Newstyle and ANDI netCDF, with open-format writers."
+repository = "https://github.com/SequencyLabs/instruments"
+homepage = "https://sequencylabs.com"
+readme = "README.md"
+keywords = ["chemistry", "chromatography", "nmr", "hplc", "spectroscopy"]
+categories = ["science", "parser-implementations"]
+exclude = ["python/", ".github/", "fuzz/"]
+
+[package.metadata.docs.rs]
+cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+unnameable_types = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+cloned_instead_of_copied = "deny"
+inefficient_to_string = "deny"
+implicit_clone = "deny"
+needless_pass_by_value = "deny"
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.30.1", optional = true }
+crc32fast = "1.5"
+encoding_rs = "0.8"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+htmlize = { version = "1.1", default-features = false, features = ["entities"] }
+md-5 = "0.11"
+memchr = "2"
+netcdf3 = "=0.6.1"
+rawzip = "0.5"
+regex = "1.11"
+roxmltree = { version = "0.21", default-features = false, features = ["std", "positions"] }
+serde = { version = "1.0.229", features = ["derive"] }
+sha1 = "0.11"
+sha2 = "0.11"
+thiserror = "2.0"
+unicode-casefold = "0.2"
+zlib-rs = { version = "0.6.8", default-features = false, features = ["rust-allocator"] }
+
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+serde_json = "1.0.154"
