@@ -1,0 +1,13 @@
+/target/
+/python/target/
+/python/Cargo.lock
+/dist/
+/python/dist/
+*.whl
+__pycache__/
+*.py[cod]
+/fuzz/target/
+/fuzz/Cargo.lock
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/coverage/

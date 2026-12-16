@@ -1,0 +1,187 @@
+use std::borrow::Cow;
+
+use encoding_rs::{UTF_16BE, UTF_16LE};
+
+pub(crate) const FILETIME_UNIX_EPOCH_SECS: i64 = 11_644_473_600;
+
+fn bytes_at<const N: usize>(data: &[u8], offset: usize) -> Option<[u8; N]> {
+    data.get(offset..offset.checked_add(N)?)?.try_into().ok()
+}
+
+macro_rules! readers {
+    ($($name:ident: $ty:ty = $decode:ident;)*) => {$(
+        pub(crate) fn $name(data: &[u8], offset: usize) -> Option<$ty> {
+            bytes_at(data, offset).map(<$ty>::$decode)
+        }
+    )*};
+}
+
+readers! {
+    read_u16_le: u16 = from_le_bytes;
+    read_u16_be: u16 = from_be_bytes;
+    read_i16_le: i16 = from_le_bytes;
+    read_i16_be: i16 = from_be_bytes;
+    read_u32_le: u32 = from_le_bytes;
+    read_u32_be: u32 = from_be_bytes;
+    read_i32_le: i32 = from_le_bytes;
+    read_i32_be: i32 = from_be_bytes;
+    read_f32_le: f32 = from_le_bytes;
+    read_f32_be: f32 = from_be_bytes;
+    read_u64_le: u64 = from_le_bytes;
+    read_i64_le: i64 = from_le_bytes;
+    read_f64_le: f64 = from_le_bytes;
+    read_f64_be: f64 = from_be_bytes;
+}
+
+pub(crate) fn file_name(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed)
+}
+
+pub(crate) fn round_digits(val: f64, decimals: i32) -> f64 {
+    let factor = 10.0_f64.powi(decimals);
+    (val * factor).round() / factor
+}
+
+pub(crate) fn latin_1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+pub(crate) fn utf16_units(
+    bytes: &[u8],
+    unit: fn([u8; 2]) -> u16,
+) -> impl Iterator<Item = u16> + '_ {
+    bytes.as_chunks::<2>().0.iter().map(move |&p| unit(p))
+}
+
+pub(crate) fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+    if !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    char::decode_utf16(utf16_units(bytes, unit))
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
+fn decode_utf16(encoding: &'static encoding_rs::Encoding, body: &[u8]) -> String {
+    let even = body.len() & !1;
+    encoding
+        .decode_without_bom_handling(&body[..even])
+        .0
+        .into_owned()
+}
+
+pub(crate) fn decode_utf16le(data: &[u8]) -> String {
+    let body = data.strip_prefix(&[0xFF, 0xFE]).unwrap_or(data);
+    let mut text = decode_utf16(UTF_16LE, body);
+    text.truncate(text.trim_end_matches('\0').len());
+    text
+}
+
+pub(crate) fn decode_text_auto(data: &[u8]) -> Cow<'_, str> {
+    if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
+        return Cow::Owned(decode_utf16(UTF_16LE, rest));
+    }
+    if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
+        return Cow::Owned(decode_utf16(UTF_16BE, rest));
+    }
+    if data.len() >= 4 && data[1] == 0 && data[3] == 0 && data[0] != 0 {
+        return Cow::Owned(decode_utf16(UTF_16LE, data));
+    }
+    let body = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
+    String::from_utf8_lossy(body)
+}
+
+pub(crate) fn is_ascii_digits(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.iter().all(u8::is_ascii_digit)
+}
+
+pub(crate) fn is_ascii_float(bytes: &[u8]) -> bool {
+    bytes.is_ascii()
+        && std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .is_some_and(f64::is_finite)
+}
+
+pub(crate) fn fits_digits(bytes: &[u8], pattern: &[u8]) -> bool {
+    bytes.len() == pattern.len()
+        && bytes.iter().zip(pattern).all(|(&b, &p)| {
+            if p == b'9' {
+                b.is_ascii_digit()
+            } else {
+                b == p
+            }
+        })
+}
+
+pub(crate) fn is_py_space(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
+
+pub(crate) fn py_strip(text: &str) -> &str {
+    text.trim_matches(is_py_space)
+}
+
+pub(crate) fn decode_hex(hex: &[u8]) -> Option<Vec<u8>> {
+    let (pairs, []) = hex.as_chunks::<2>() else {
+        return None;
+    };
+    pairs
+        .iter()
+        .map(|&[hi, lo]| Some((hex_nibble(hi)? << 4) | hex_nibble(lo)?))
+        .collect()
+}
+
+pub(crate) fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub(crate) const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub(crate) const fn civil_from_days(days_since_unix_epoch: i64) -> (i64, u32, u32) {
+    let z = days_since_unix_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m as u32, d as u32)
+}
+
+pub(crate) fn format_unix_timestamp(
+    unix_secs: i64,
+    tz_offset_secs: i64,
+    sep: char,
+    tz_suffix: &str,
+) -> String {
+    let local = unix_secs + tz_offset_secs;
+    let days = local.div_euclid(86_400);
+    let secs_of_day = local.rem_euclid(86_400) as u32;
+    let (year, month, day) = civil_from_days(days);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+    format!("{year:04}-{month:02}-{day:02}{sep}{hour:02}:{minute:02}:{second:02}{tz_suffix}")
+}
+
+pub(crate) fn format_unix_plus_0800(unix_secs: i64) -> String {
+    format_unix_timestamp(unix_secs, 8 * 3600, ' ', " +0800")
+}

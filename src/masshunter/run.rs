@@ -1,0 +1,156 @@
+use roxmltree::Node;
+
+use super::malformed;
+use super::msscan::declared_scans;
+use crate::Polarity;
+use crate::binary::{file_name, py_strip};
+use crate::error::Result;
+use crate::types::{InstrumentMethod, InstrumentReading};
+use crate::xml::{decode_xml, find_text, named_children, named_descendants, parse_strict};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct MassHunterRun {
+    pub(crate) sample_name: Option<String>,
+    pub(crate) sample_type: Option<String>,
+    pub(crate) acquired: Option<String>,
+    pub(crate) operator: String,
+    pub(crate) instrument: Option<String>,
+    pub(crate) polarity: Option<Polarity>,
+    pub(crate) scans: i64,
+}
+
+fn sample_info(content: Option<&[u8]>) -> Vec<(Option<String>, String)> {
+    read_xml(content, |root| {
+        named_descendants(root, "Field")
+            .map(|f| {
+                let value = find_text(f, &["Value"]).unwrap_or_default();
+                (find_text(f, &["Name"]), py_strip(&value).to_owned())
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn method_polarity(content: Option<&[u8]>) -> Option<Polarity> {
+    let raw = String::from_utf8_lossy(content.unwrap_or_default());
+    let text = crate::html::unescape(&raw);
+    let mut found = ion_polarities(&text)
+        .into_iter()
+        .map(|v| match v.to_lowercase().as_str() {
+            "positive" | "pos" => Some(Polarity::Positive),
+            "negative" | "neg" => Some(Polarity::Negative),
+            _ => None,
+        });
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)?
+}
+
+pub(crate) fn parse_run(
+    sample_info_xml: Option<&[u8]>,
+    contents_xml: Option<&[u8]>,
+    devices_xml: Option<&[u8]>,
+    msts_xml: Option<&[u8]>,
+    acq_method_xml: Option<&[u8]>,
+) -> Result<MassHunterRun> {
+    let info = sample_info(sample_info_xml);
+    let field = |name: &str| {
+        info.iter()
+            .rev()
+            .find(|(n, _)| n.as_deref() == Some(name))
+            .map(|(_, v)| v.as_str())
+    };
+    let nonempty = |v: Option<&str>| v.filter(|v| !v.is_empty()).map(str::to_owned);
+    let scans = read_xml(msts_xml, declared_scans)
+        .transpose()
+        .map_err(|e| e.in_file("MSTS.xml"))?
+        .flatten()
+        .unwrap_or(0);
+    let instrument = read_xml(devices_xml, |root| {
+        let device = named_descendants(root, "Device").find(|d| {
+            let name = find_text(*d, &["Name"]).unwrap_or_default();
+            ["TOF", "MS", "QQQ"].iter().any(|n| name.contains(n))
+        })?;
+        let model = find_text(device, &["ModelNumber"]);
+        Some(format!("Agilent {}", model.as_deref().unwrap_or("None")))
+    })
+    .flatten();
+    let acquired = read_xml(contents_xml, |root| {
+        stripped(find_text(root, &["AcquiredTime"]))
+    })
+    .flatten();
+    Ok(MassHunterRun {
+        sample_name: nonempty(field("Sample Name")),
+        sample_type: nonempty(field("Sample Type")),
+        acquired: acquired.or_else(|| nonempty(field("AcqTime"))),
+        operator: field("OperatorName").unwrap_or_default().to_owned(),
+        instrument,
+        polarity: method_polarity(acq_method_xml),
+        scans: i64::try_from(scans).map_err(|_| malformed("NumOfScans total overflows"))?,
+    })
+}
+
+pub(crate) fn read_worklist(content: &[u8]) -> Result<InstrumentReading> {
+    let format = crate::VendorFormat::AgilentMassHunter;
+    let text = decode_xml(content).ok_or_else(|| {
+        crate::Error::invalid(format, crate::Kind::malformed("the worklist is not text"))
+    })?;
+    let doc = parse_strict(&text, format)?;
+    let root = doc.root_element();
+    let runs = named_descendants(root, "JobData")
+        .filter_map(|job| {
+            let s = named_children(job, "SampleInfo").next()?;
+            let text = |tag: &str| stripped(find_text(s, &[tag]));
+            let file = |tag: &str| {
+                text(tag)
+                    .map(|p| file_name(&p).to_owned())
+                    .filter(|f| !f.is_empty())
+            };
+            Some(InstrumentReading {
+                vendor_format: format,
+                acquired_at: text("AcqTime"),
+                sample_name: text("Name"),
+                method: InstrumentMethod {
+                    name: file("AcqMethod"),
+                    ..InstrumentMethod::default()
+                },
+                id: find_text(job, &["ID"]),
+                data_file: file("DataFileName"),
+                sample_type: text("SampleType"),
+                vial: text("SamplePosition"),
+                ..InstrumentReading::default()
+            })
+        })
+        .collect();
+    Ok(InstrumentReading {
+        vendor_format: format,
+        logins: stripped(find_text(root, &["WorklistInfo", "Params", "OperatorName"]))
+            .into_iter()
+            .collect(),
+        runs,
+        ..InstrumentReading::default()
+    })
+}
+
+fn read_xml<T>(content: Option<&[u8]>, read: impl FnOnce(Node<'_, '_>) -> T) -> Option<T> {
+    let text = decode_xml(content.filter(|c| !c.is_empty())?)?;
+    Some(read(
+        parse_strict(&text, crate::VendorFormat::AgilentMassHunter)
+            .ok()?
+            .root_element(),
+    ))
+}
+
+fn stripped(text: Option<String>) -> Option<String> {
+    text.map(|t| py_strip(&t).to_owned())
+        .filter(|t| !t.is_empty())
+}
+
+fn ion_polarities(text: &str) -> Vec<&str> {
+    crate::pattern!(
+        regex::Regex,
+        r"<ID>ionPolarity</ID>[\s\x1c-\x1f]*<Value>([\p{Alphabetic}\p{N}_]+)</Value>"
+    )
+    .captures_iter(text)
+    .filter_map(|c| c.get(1).map(|m| m.as_str()))
+    .collect()
+}

@@ -1,0 +1,58 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "sequency-instruments"
+version = "2.0.0"
+description = "Pure-Rust readers for analytical chemistry instrument files: HPLC, LC-MS, NMR, IR and UV data from Shimadzu, Agilent, Bruker, Thermo, Waters, Mestrelab, Chromeleon, Newstyle and ANDI netCDF, with open-format writers."
+license = "MIT OR Apache-2.0"
+requires-python = ">=3.10"
+keywords = ["chemistry", "chromatography", "nmr", "hplc", "spectroscopy"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+test = [
+    "jcamp==1.2.2",
+    "numpy",
+    "psims>=1.4.0",
+    "pyteomics>=5.0.2",
+    "pytest>=9.1.1",
+    "scipy>=1.18",
+    "xmlschema>=4.3.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/SequencyLabs/instruments"
+Repository = "https://github.com/SequencyLabs/instruments"
+
+[tool.maturin]
+config = ["profile.release.opt-level=3"]
+module-name = "sequency_instruments"
+include = ["sequency_instruments.pyi"]
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "build.rs" },
+    { file = "src/**/*.rs" },
+    { file = "sequency_instruments.pyi" },
+    { file = "../Cargo.toml" },
+    { file = "../src/**/*.rs" },
+    { file = "../../../Cargo.toml" },
+    { file = "../../../Cargo.lock" },
+]
